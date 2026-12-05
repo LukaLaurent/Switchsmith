@@ -415,7 +415,7 @@ namespace SwitchDeck
             { "feat2", new[] { "A terminal with copy on select and right-click paste", "Un terminal avec copie à la sélection et collage au clic droit" } },
             { "feat3", new[] { "Port templates you write once and reuse", "Des modèles de port écrits une fois et réutilisés" } },
             { "feat4", new[] { "Deploy on a range of ports or one port at a time", "Déploiement sur une plage de ports ou port par port" } },
-            { "createdBy", new[] { "Created by Luka LAURENT", "Créé par Luka LAURENT" } },
+            { "createdBy", new[] { "Created by NovaFox", "Créé par NovaFox" } },
 
             { "sampleGroup", new[] { "Lab", "Labo" } },
             { "sampleWifi", new[] { "Wifi access point, trunk with the Wifi VLAN", "Borne Wifi, trunk avec le VLAN Wifi" } },

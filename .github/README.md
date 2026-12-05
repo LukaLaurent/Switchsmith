@@ -1,6 +1,6 @@
 # SwitchDeck
 
-Created by **Luka LAURENT**.
+Made by **NovaFox**.
 
 Connect to your Cisco switches and push saved port templates in a few clicks.
 Save a port configuration once, for example **Wifi-Hotspot** (trunk mode with VLAN 2), then deploy it on a range of
