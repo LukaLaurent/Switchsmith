@@ -199,9 +199,13 @@ namespace SwitchDeck
 
     internal sealed class AboutPage : Pane, IPage
     {
+        private readonly NovaLink nova;
+
         public AboutPage()
         {
             BackColor = Theme.P.Bg;
+            nova = new NovaLink("NovaFox", L.T("novaSub"));
+            Controls.Add(nova);
         }
 
         public void Shown() { }
@@ -219,7 +223,7 @@ namespace SwitchDeck
             int featH = 0;
             string[] feats = { L.T("feat1"), L.T("feat2"), L.T("feat3"), L.T("feat4") };
             foreach (string f in feats) featH += Math.Max(Ui.D(28), Ui.WrapHeight(f, Fonts.Body(13.5f * Ui.Sc), textW - Ui.D(36)) + Ui.D(10));
-            int total = Ui.D(96) + Ui.D(18) + Ui.D(34) + Ui.D(26) + Ui.D(20) + aboutH + Ui.D(26) + featH + Ui.D(30) + Ui.D(24);
+            int total = Ui.D(96) + Ui.D(18) + Ui.D(34) + Ui.D(26) + Ui.D(20) + aboutH + Ui.D(26) + featH + Ui.D(30) + nova.Height;
             int y = Math.Max(Ui.D(28), (Height - total) / 2);
             using (Bitmap icon = Icons.App(Ui.D(96))) g.DrawImage(icon, (w - icon.Width) / 2, y);
             y += Ui.D(96) + Ui.D(18);
@@ -241,7 +245,8 @@ namespace SwitchDeck
                 y += fh;
             }
             y += Ui.D(30);
-            Ui.Text(g, L.T("createdBy"), Fonts.Body(13f * Ui.Sc), new Rectangle(0, Math.Max(y, Height - Ui.D(40)), w, Ui.D(22)), p.Muted, Ui.Center);
+            Point at = new Point((w - nova.Width) / 2, y);
+            if (nova.Location != at) nova.Location = at;
         }
 
         protected override void OnResize(EventArgs e)

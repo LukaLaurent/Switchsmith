@@ -676,6 +676,58 @@ namespace SwitchDeck
                 x += D(26);
             }
             Ui.Text(g, Text, Fonts.Strong(14f * Sc), new Rectangle(x, 0, Width - x, Height), c, Ui.Left);
+            if (Selected)
+            {
+                float bw = Width * 0.36f;
+                Ui.FillRound(g, new RectangleF((Width - bw) / 2f, Height - 4 * Sc, bw, 3 * Sc), 1.5f * Sc, p.Orange);
+            }
+        }
+    }
+
+    internal sealed class NovaLink : Painted
+    {
+        private readonly string title, sub;
+
+        public NovaLink(string title, string sub)
+        {
+            this.title = title;
+            this.sub = sub;
+            SetStyle(ControlStyles.Selectable, true);
+            TabStop = true;
+            AccessibleName = "novafox.fr";
+            AccessibleRole = AccessibleRole.Link;
+            int tw = Math.Max(Ui.Measure(title, Fonts.Strong(14.5f * Sc)).Width, Ui.Measure(sub, Fonts.Body(12.5f * Sc)).Width);
+            Size = new Size(D(14) + D(36) + D(12) + tw + D(22), D(62));
+            Click += delegate { try { System.Diagnostics.Process.Start("https://novafox.fr"); } catch (Exception ex) { Log.Warn("Could not open novafox.fr: " + ex.Message); } };
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) { OnClick(EventArgs.Empty); e.Handled = true; }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = Prepare(e);
+            Palette p = Theme.P;
+            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using (GraphicsPath path = Icons.Rounded(r, 14 * Sc))
+            using (SolidBrush br = new SolidBrush(Hover ? p.Surface2 : p.Surface))
+            using (Pen pen = new Pen(Hover ? p.Orange : p.Border, Math.Max(1f, Sc)))
+            {
+                g.FillPath(br, path);
+                g.DrawPath(pen, path);
+            }
+            RectangleF ib = new RectangleF(D(14), (Height - D(36)) / 2f, D(36), D(36));
+            Icons.Nova(g, ib);
+            int tx = (int)ib.Right + D(12);
+            Ui.Text(g, title, Fonts.Strong(14.5f * Sc), new Rectangle(tx, D(11), Width - tx - D(10), D(22)), p.Text, Ui.Left);
+            Ui.Text(g, sub, Fonts.Body(12.5f * Sc), new Rectangle(tx, D(32), Width - tx - D(10), D(20)), p.Muted, Ui.Left);
+            if (ShowRing) Ring(g, RectangleF.Inflate(r, -1, -1), 14 * Sc);
         }
     }
 

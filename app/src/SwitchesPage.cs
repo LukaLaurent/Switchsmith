@@ -43,13 +43,12 @@ namespace SwitchDeck
             list = new ItemList();
             list.HeightOf = delegate(object o) { return D(58); };
             list.PaintItem = PaintHost;
-            list.EmptyTitle = L.T("noSwitchesTitle");
-            list.EmptyText = L.T("noSwitchesText");
+            list.EmptyNova = false;
             list.SelectionChanged += delegate { Host h = list.SelectedItem as Host; if (h != null) ShowHost(h); };
             list.Activated += delegate(object o) { Host h = o as Host; if (h != null) Connect(h); };
             list.ContextRequested += delegate(object o, Point pt) { if (o is Host) HostMenu((Host)o, list, pt); };
             side.Controls.Add(list);
-            addBtn = new Btn(L.T("addSwitch"), "add", BtnKind.Primary, delegate { AddHost(); });
+            addBtn = new Btn(L.T("addSwitch"), "add", BtnKind.Secondary, delegate { AddHost(); });
             side.Controls.Add(addBtn);
 
             strip = new SessionStrip();
@@ -184,8 +183,9 @@ namespace SwitchDeck
                 if (q.Length > 0 && h.Name.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) < 0 && h.Address.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
                 items.Add(h);
             }
-            list.EmptyTitle = q.Length > 0 ? L.T("noMatch") : L.T("noSwitchesTitle");
-            list.EmptyText = q.Length > 0 ? null : L.T("noSwitchesText");
+            list.EmptyTitle = q.Length > 0 ? L.T("noMatch") : null;
+            list.EmptyText = null;
+            addBtn.Visible = Store.Hosts.Count > 0;
             list.SetItems(items, selected);
         }
 
@@ -269,7 +269,9 @@ namespace SwitchDeck
             Host h = selected;
             if (h == null)
             {
-                EmptyState es = new EmptyState(L.T("welcomeTitle"), L.T("welcomeText"), L.T("addSwitch"), "add", delegate { AddHost(); });
+                EmptyState es = Store.Hosts.Count == 0
+                    ? new EmptyState(L.T("welcomeTitle"), L.T("welcomeText"), L.T("addSwitch"), "add", delegate { AddHost(); })
+                    : new EmptyState(L.T("pickTitle"), L.T("pickText"), null, null, null);
                 es.Name = "empty";
                 c.Controls.Add(es);
                 return;
@@ -747,7 +749,7 @@ namespace SwitchDeck
         {
             get
             {
-                int h = Ui.D(72) + Ui.D(16) + Ui.D(28) + Ui.WrapHeight(text, Fonts.Body(14f * Ui.Sc), Math.Min(Width - Ui.D(40), Ui.D(440))) + Ui.D(22) + Ui.D(40);
+                int h = Ui.D(72) + Ui.D(16) + Ui.D(28) + Ui.WrapHeight(text, Fonts.Body(14f * Ui.Sc), Math.Min(Width - Ui.D(40), Ui.D(540))) + Ui.D(22) + Ui.D(40);
                 return Math.Max(Ui.D(10), (Height - h) / 2);
             }
         }
@@ -756,7 +758,7 @@ namespace SwitchDeck
         {
             base.OnLayout(e);
             if (action == null) return;
-            int tw = Math.Min(Width - Ui.D(40), Ui.D(440));
+            int tw = Math.Min(Width - Ui.D(40), Ui.D(540));
             int y = ContentTop + Ui.D(72) + Ui.D(16) + Ui.D(28) + Ui.WrapHeight(text, Fonts.Body(14f * Ui.Sc), tw) + Ui.D(22);
             int total = action.Width;
             int x = (Width - total) / 2;
@@ -774,7 +776,7 @@ namespace SwitchDeck
             y += s + Ui.D(16);
             Ui.Text(g, title, Fonts.Head(17f * Ui.Sc), new Rectangle(0, y, Width, Ui.D(28)), p.Text, Ui.Center);
             y += Ui.D(28);
-            int tw = Math.Min(Width - Ui.D(40), Ui.D(440));
+            int tw = Math.Min(Width - Ui.D(40), Ui.D(540));
             TextRenderer.DrawText(g, text, Fonts.Body(14f * Ui.Sc), new Rectangle((Width - tw) / 2, y, tw, Ui.WrapHeight(text, Fonts.Body(14f * Ui.Sc), tw) + Ui.D(4)), p.Muted,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
         }

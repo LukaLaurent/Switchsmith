@@ -391,6 +391,7 @@ namespace SwitchDeck
             Store.Settings.WindowW = w;
             Store.Settings.WindowH = h;
             Store.Settings.Maximized = false;
+            if (args.Contains("--samples") && Store.Hosts.Count == 0) { Samples.AddHosts(); Store.SaveHosts(); }
             MainForm f = new MainForm(0);
             f.StartPosition = FormStartPosition.Manual;
             f.Location = new Point(-32000 + 10, 10);

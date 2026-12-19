@@ -402,13 +402,7 @@ namespace SwitchDeck
             foreach (JObj o in Read("templates.json").Objs("templates")) Templates.Add(Template.FromJson(o));
             History.Clear();
             foreach (JObj o in Read("history.json").Objs("entries")) History.Add(HistoryEntry.FromJson(o));
-            if (first) { Samples.AddHosts(); Settings.LabV2 = true; SaveHosts(); SaveSettings(); }
-            else if (!Settings.LabV2)
-            {
-                Settings.LabV2 = true;
-                if (!Hosts.Exists(delegate(Host x) { return x.DemoModel.StartsWith("C9200L"); })) { Samples.AddC9200(); SaveHosts(); }
-                SaveSettings();
-            }
+            if (first || !Settings.LabV2) { Settings.LabV2 = true; SaveHosts(); SaveSettings(); }
             else
             {
                 bool changed = false;

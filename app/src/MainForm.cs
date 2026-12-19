@@ -432,7 +432,7 @@ namespace SwitchDeck
 
         public void Reposition(Form f)
         {
-            Location = new Point((f.ClientSize.Width - Width) / 2, f.ClientSize.Height - Height - D(28));
+            Location = new Point(f.ClientSize.Width - Width - D(24), f.ClientSize.Height - Height - D(24));
         }
 
         protected override void OnPaint(PaintEventArgs e)

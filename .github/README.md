@@ -25,7 +25,8 @@ even on PCs where Smart App Control blocks unsigned `.exe` files. No console win
 - Add a switch with a name, a connection type, its IP or hostname and port, a username and a password.
   The password is also used as the enable secret.
 - Connection types: **SSH** (the OpenSSH client built into Windows), **serial console** (USB or RJ45 console cable)
-  and **lab switch**, a simulated Catalyst to try SwitchDeck without real hardware.
+  and **lab switch**, a simulated Catalyst to try SwitchDeck without real hardware. The list starts empty:
+  pick Lab switch when adding one to practice.
 - Each connection opens in its own tab with a terminal: copy on select, right-click paste, Tab completion,
   `?` help and Ctrl+Shift+6, like PuTTY.
 - On the first connection, SwitchDeck asks whether to read the ports from the switch (`show interfaces status`)
@@ -66,7 +67,7 @@ Start menu shortcuts, and **Uninstall**. SwitchDeck also appears in Windows Sett
 ## Files
 
 - Switches, templates and settings: `data\`
-- Logs: `logs\SwitchDeck.log`
+- Logs: `logs\`, one file per day, kept 14 days
 
 Saved passwords are encrypted with a key stored in `data\key.bin`, so the `data` folder works from any PC,
 for example on a network share. Keep that folder private.

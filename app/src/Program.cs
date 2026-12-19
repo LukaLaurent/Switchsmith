@@ -9,13 +9,13 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("SwitchDeck")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 namespace SwitchDeck
 {
     public static class Program
     {
-        private const string Id = "Local\\SwitchDeck-6c1e2f94";
+        private static readonly string Id = "Local\\SwitchDeck-6c1e2f94" + (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SWITCHDECK_HOME")) ? "" : "-test");
         internal static string Script;
         internal static string Root;
         internal static bool Rendering;
@@ -244,6 +244,24 @@ namespace SwitchDeck
         public static void Warn(string message) { Write("WARN", message); }
         public static void Error(string message) { Write("ERROR", message); }
 
+        private static string current;
+
+        private static void Prune()
+        {
+            try
+            {
+                DateTime limit = DateTime.Now.Date.AddDays(-13);
+                foreach (string f in Directory.GetFiles(Program.LogsDir, "SwitchDeck*.log"))
+                {
+                    string n = Path.GetFileNameWithoutExtension(f);
+                    DateTime d = DateTime.MinValue;
+                    bool dated = n.Length == 21 && DateTime.TryParseExact(n.Substring(11), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out d);
+                    if (dated ? d < limit : File.GetLastWriteTime(f) < limit) File.Delete(f);
+                }
+            }
+            catch { }
+        }
+
         private static void Write(string level, string message)
         {
             try
@@ -252,13 +270,8 @@ namespace SwitchDeck
                 {
                     if (Program.Root == null) return;
                     Directory.CreateDirectory(Program.LogsDir);
-                    string path = Path.Combine(Program.LogsDir, "SwitchDeck.log");
-                    FileInfo fi = new FileInfo(path);
-                    if (fi.Exists && fi.Length > 2 * 1024 * 1024)
-                    {
-                        File.Copy(path, Path.Combine(Program.LogsDir, "SwitchDeck.old.log"), true);
-                        File.Delete(path);
-                    }
+                    string path = Path.Combine(Program.LogsDir, "SwitchDeck-" + DateTime.Now.ToString("yyyy-MM-dd") + ".log");
+                    if (path != current) { current = path; Prune(); }
                     File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + level + " " + message + Environment.NewLine, Encoding.UTF8);
                 }
             }

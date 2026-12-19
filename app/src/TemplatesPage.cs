@@ -60,7 +60,7 @@ namespace SwitchDeck
             };
             list.ContextRequested += delegate(object o, Point pt) { TemplateMenu((Template)o, pt); };
             side.Controls.Add(list);
-            addBtn = new Btn(L.T("newTemplate"), "add", BtnKind.Primary, delegate { NewTemplate(); });
+            addBtn = new Btn(L.T("newTemplate"), "add", BtnKind.Secondary, delegate { NewTemplate(); });
             side.Controls.Add(addBtn);
             area = new Pane();
             Controls.Add(area);
@@ -312,6 +312,7 @@ namespace SwitchDeck
             }
             previewCard.Bounds = new Rectangle(cx, varsCard.Bottom + D(16), colW, area.Height - varsCard.Bottom - D(16));
             preview.Bounds = new Rectangle(D(16), previewCard.HeaderHeight, colW - D(32), previewCard.Height - previewCard.HeaderHeight - D(16));
+            FitPreview();
         }
 
         private void ShowEmpty()
@@ -412,12 +413,25 @@ namespace SwitchDeck
             if (editing == null || preview == null) return;
             Template t = Current();
             List<string> lines = new List<string>();
-            lines.Add("interface range Gi1/0/1 - 4");
+            lines.Add("interface range Gi1/0/1-4");
             Dictionary<string, string> vals = Values();
             foreach (string l in t.Lines) lines.Add(" " + Cisco.Render(l, vals, "Gi1/0/1"));
             lines.Add(" exit");
-            if (t.ResetFirst) lines.Insert(0, "default interface range Gi1/0/1 - 4");
+            if (t.ResetFirst) lines.Insert(0, "default interface range Gi1/0/1-4");
             preview.Text = string.Join("\n", lines.ToArray());
+            FitPreview();
+        }
+
+        private void FitPreview()
+        {
+            if (preview == null || preview.Box.ClientSize.Width <= 0) return;
+            int widest = 0;
+            using (Font f = new Font(Fonts.Mono(13f * Ui.Sc).FontFamily, 13f * Ui.Sc, GraphicsUnit.Pixel))
+                foreach (string l in preview.Text.Split('\n')) widest = Math.Max(widest, TextRenderer.MeasureText(l, f, Size.Empty, TextFormatFlags.NoPadding).Width);
+            float size = 13f;
+            int room = preview.Box.ClientSize.Width - D(8);
+            if (widest > room) size = Math.Max(11f, 13f * room / widest);
+            if (Math.Abs(preview.Box.Font.Size - size * Ui.Sc) > 0.05f) preview.Box.Font = Fonts.Mono(size * Ui.Sc);
         }
 
         private Template Current()

@@ -12,12 +12,14 @@ namespace SwitchDeck
 {
     internal static class Install
     {
-        public static string LocalDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SwitchDeck"); } }
-        public static string DefaultTarget { get { return Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"), "SwitchDeck"); } }
+        private static string TestHome { get { string h = Environment.GetEnvironmentVariable("SWITCHDECK_HOME"); return string.IsNullOrEmpty(h) ? null : h; } }
+        private static string Local { get { return TestHome != null ? Path.Combine(TestHome, "local") : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
+        public static string LocalDir { get { return Path.Combine(Local, "SwitchDeck"); } }
+        public static string DefaultTarget { get { return Path.Combine(Path.Combine(Local, "Programs"), "SwitchDeck"); } }
         private static string FlagPath { get { return Path.Combine(LocalDir, "install.json"); } }
         public static string IconPath { get { return Path.Combine(LocalDir, "SwitchDeck.ico"); } }
-        public static string DesktopPath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "SwitchDeck.lnk"); } }
-        public static string StartMenuPath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "SwitchDeck.lnk"); } }
+        public static string DesktopPath { get { return Path.Combine(TestHome != null ? Path.Combine(TestHome, "desktop") : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "SwitchDeck.lnk"); } }
+        public static string StartMenuPath { get { return Path.Combine(TestHome != null ? Path.Combine(TestHome, "startmenu") : Environment.GetFolderPath(Environment.SpecialFolder.Programs), "SwitchDeck.lnk"); } }
 
         public static bool HasDesktop { get { return File.Exists(DesktopPath); } }
         public static bool HasStartMenu { get { return File.Exists(StartMenuPath); } }
@@ -32,7 +34,7 @@ namespace SwitchDeck
             get { return string.Equals(Path.GetFullPath(Program.AppRoot).TrimEnd('\\'), Path.GetFullPath(DefaultTarget).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase); }
         }
 
-        private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\SwitchDeck";
+        private static string UninstallKey { get { return @"Software\Microsoft\Windows\CurrentVersion\Uninstall\SwitchDeck" + (TestHome != null ? "-Test" : ""); } }
 
         public static void Register(string target, string script)
         {
@@ -206,6 +208,7 @@ namespace SwitchDeck
         private static void Create(string lnk, string script, string root)
         {
             Directory.CreateDirectory(LocalDir);
+            Directory.CreateDirectory(Path.GetDirectoryName(lnk));
             WriteIcon(IconPath);
             string sys = Environment.SystemDirectory;
             Type t = Type.GetTypeFromProgID("WScript.Shell");
