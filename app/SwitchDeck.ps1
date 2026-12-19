@@ -2,7 +2,7 @@
 $scriptPath = $MyInvocation.MyCommand.Path
 $splash = $null
 $argList = @($args)
-$quiet = @('--selftest', '--sshtest', '--render-ui', '--exit', '--demo-shell', '--write-assets') | Where-Object { $argList -contains $_ }
+$quiet = @('--selftest', '--sshtest', '--render-ui', '--exit', '--demo-shell', '--write-assets', '--store-images') | Where-Object { $argList -contains $_ }
 
 function Show-Splash {
     $existing = $null
@@ -5631,7 +5631,7 @@ namespace SwitchDeck
     internal static class Install
     {
         private static string TestHome { get { string h = Environment.GetEnvironmentVariable("SWITCHDECK_HOME"); return string.IsNullOrEmpty(h) ? null : h; } }
-        private static string Local { get { return TestHome != null ? Path.Combine(TestHome, "local") : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
+        private static string Local { get { return Program.Packaged ? Path.Combine(Program.Root, "local") : TestHome != null ? Path.Combine(TestHome, "local") : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
         public static string LocalDir { get { return Path.Combine(Local, "SwitchDeck"); } }
         public static string DefaultTarget { get { return Path.Combine(Path.Combine(Local, "Programs"), "SwitchDeck"); } }
         private static string FlagPath { get { return Path.Combine(LocalDir, "install.json"); } }
@@ -5773,6 +5773,7 @@ namespace SwitchDeck
         public static void Set(bool desktop, bool startMenu, string script, string root)
         {
             if (desktop) Create(DesktopPath, script, root); else Remove(DesktopPath);
+            if (Program.Packaged) return;
             if (startMenu) Create(StartMenuPath, script, root); else Remove(StartMenuPath);
         }
 
@@ -5835,18 +5836,60 @@ namespace SwitchDeck
             {
                 object sc = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
                 Type st = sc.GetType();
-                st.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { Path.Combine(sys, "conhost.exe") });
-                st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] {
-                    "--headless \"" + Path.Combine(sys, @"WindowsPowerShell\v1.0\powershell.exe") + "\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\"" });
-                st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { root });
+                if (Program.Packaged)
+                {
+                    st.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe") });
+                    st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] { "shell:AppsFolder\\" + Program.PackageFamily + "!SwitchDeck" });
+                    st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { Program.DataDir });
+                }
+                else
+                {
+                    st.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { Path.Combine(sys, "conhost.exe") });
+                    st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] {
+                        "--headless \"" + Path.Combine(sys, @"WindowsPowerShell\v1.0\powershell.exe") + "\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\"" });
+                    st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { root });
+                }
                 st.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "SwitchDeck" });
-                st.InvokeMember("WindowStyle", BindingFlags.SetProperty, null, sc, new object[] { 7 });
+                st.InvokeMember("WindowStyle", BindingFlags.SetProperty, null, sc, new object[] { Program.Packaged ? 1 : 7 });
                 st.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { IconPath + ",0" });
                 st.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
                 Marshal.FinalReleaseComObject(sc);
             }
             finally { Marshal.FinalReleaseComObject(shell); }
             Log.Info("Shortcut created: " + lnk);
+        }
+
+        public static void WriteStoreImages(string dir)
+        {
+            Directory.CreateDirectory(dir);
+            Tile(dir, "StoreLogo.png", 50, 50, 1f);
+            Tile(dir, "Square44x44Logo.png", 44, 44, 1f);
+            foreach (int s in new[] { 16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256 })
+            {
+                Tile(dir, "Square44x44Logo.targetsize-" + s + ".png", s, s, 1f);
+                Tile(dir, "Square44x44Logo.targetsize-" + s + "_altform-unplated.png", s, s, 1f);
+                Tile(dir, "Square44x44Logo.targetsize-" + s + "_altform-lightunplated.png", s, s, 1f);
+            }
+            Tile(dir, "SmallTile.png", 71, 71, 0.8f);
+            Tile(dir, "Square150x150Logo.png", 150, 150, 0.66f);
+            Tile(dir, "Wide310x150Logo.png", 310, 150, 0.66f);
+            Tile(dir, "LargeTile.png", 310, 310, 0.66f);
+            Tile(dir, "SplashScreen.png", 620, 300, 0.5f);
+            using (Bitmap b = Icons.App(300)) b.Save(Path.Combine(dir, "store-logo-300.png"), ImageFormat.Png);
+        }
+
+        private static void Tile(string dir, string name, int w, int h, float part)
+        {
+            int s = (int)Math.Round(Math.Min(w, h) * part);
+            using (Bitmap b = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+            using (Graphics g = Graphics.FromImage(b))
+            using (Bitmap icon = Icons.App(s))
+            {
+                g.Clear(Color.Transparent);
+                Icons.Smooth(g);
+                g.DrawImage(icon, (w - s) / 2, (h - s) / 2, s, s);
+                b.Save(Path.Combine(dir, name), ImageFormat.Png);
+            }
         }
 
         public static void WriteIcon(string path)
@@ -7485,6 +7528,11 @@ namespace SwitchDeck
             toast.Show(this, text, kind);
         }
 
+        public void HideToast()
+        {
+            toast.Visible = false;
+        }
+
         public static void OpenFolder(string path)
         {
             try
@@ -7543,7 +7591,7 @@ namespace SwitchDeck
             Visible = false;
             Cursor = Cursors.Default;
             hide = new Timer();
-            hide.Interval = 3200;
+            hide.Interval = 4000;
             hide.Tick += delegate { hide.Stop(); Visible = false; };
             Click += delegate { Visible = false; };
         }
@@ -8509,6 +8557,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -8523,6 +8572,52 @@ namespace SwitchDeck
         private static readonly string Id = "Local\\SwitchDeck-6c1e2f94" + (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SWITCHDECK_HOME")) ? "" : "-test");
         internal static string Script;
         internal static string Root;
+        internal static bool IsExe;
+        internal static string PackageFamily;
+        internal static bool Packaged { get { return PackageFamily != null; } }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern int GetCurrentPackageFamilyName(ref uint length, StringBuilder name);
+
+        private static string FindPackage()
+        {
+            try
+            {
+                uint len = 256;
+                StringBuilder sb = new StringBuilder((int)len);
+                return GetCurrentPackageFamilyName(ref len, sb) == 0 && sb.Length > 0 ? sb.ToString() : null;
+            }
+            catch { return null; }
+        }
+
+        public static int RunFromExe(string exe, string[] args)
+        {
+            IsExe = true;
+            PackageFamily = FindPackage();
+            string home = Environment.GetEnvironmentVariable("SWITCHDECK_HOME");
+            if (Packaged) home = Path.Combine(Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages"), PackageFamily), "LocalState");
+            try { return Run(exe, args, Path.GetDirectoryName(exe), home); }
+            finally { CloseSplash(); }
+        }
+
+        private static void Migrate()
+        {
+            try
+            {
+                string to = DataDir;
+                if (File.Exists(Path.Combine(to, "hosts.json")) || File.Exists(Path.Combine(to, "templates.json"))) return;
+                string from = Path.Combine(Path.Combine(Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"), "SwitchDeck"), "data"));
+                if (!File.Exists(Path.Combine(from, "hosts.json")) && !File.Exists(Path.Combine(from, "templates.json"))) return;
+                Directory.CreateDirectory(to);
+                foreach (string f in Directory.GetFiles(from))
+                {
+                    string n = Path.GetFileName(f);
+                    if (n.EndsWith(".tmp") || n.Contains(".broken-")) continue;
+                    File.Copy(f, Path.Combine(to, n), false);
+                }
+                Log.Info("Switches and templates copied from " + from);
+            }
+            catch (Exception ex) { Log.Warn("Migrate: " + ex.Message); }
+        }
         internal static bool Rendering;
 
         public static string Version
@@ -8591,13 +8686,20 @@ namespace SwitchDeck
 
         private static int Run(string scriptPath, string[] args)
         {
+            return Run(scriptPath, args, Path.GetDirectoryName(Path.GetDirectoryName(scriptPath)), Environment.GetEnvironmentVariable("SWITCHDECK_HOME"));
+        }
+
+        private static int Run(string scriptPath, string[] args, string appRoot, string home)
+        {
             Script = scriptPath;
-            AppRoot = Path.GetDirectoryName(Path.GetDirectoryName(scriptPath));
-            string home = Environment.GetEnvironmentVariable("SWITCHDECK_HOME");
+            AppRoot = appRoot;
             Root = string.IsNullOrEmpty(home) ? AppRoot : home;
             try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
 
             List<string> a = new List<string>(args ?? new string[0]);
+            int si = a.IndexOf("--store-images");
+            if (si >= 0 && si + 1 < a.Count) { Install.WriteStoreImages(a[si + 1]); return 0; }
+            if (Packaged) Migrate();
             if (a.Contains("--exit")) { Signal(Id + "-exit"); return 0; }
             int wa = a.IndexOf("--write-assets");
             if (wa >= 0 && wa + 1 < a.Count) { Install.WriteAssets(a[wa + 1]); return 0; }
@@ -8654,7 +8756,7 @@ namespace SwitchDeck
                 using (EventWaitHandle show = new EventWaitHandle(false, EventResetMode.AutoReset, Id + "-show"))
                 using (EventWaitHandle exit = new EventWaitHandle(false, EventResetMode.AutoReset, Id + "-exit"))
                 {
-                    if (Install.NeedsWelcome)
+                    if (!Packaged && Install.NeedsWelcome)
                     {
                         string launched = null;
                         using (WelcomeForm w = new WelcomeForm())
@@ -8670,7 +8772,7 @@ namespace SwitchDeck
                             return 0;
                         }
                     }
-                    else Install.Refresh();
+                    else if (!Packaged) Install.Refresh();
                     MainForm form = new MainForm(0);
                     form.Shown += delegate { CloseSplash(); };
                     Thread watcher = new Thread(delegate()
@@ -9342,7 +9444,7 @@ namespace SwitchDeck
                     Pump(600);
                     f.SelectTab(0);
                     f.Switches.ShowSessionFor(lab.Id);
-                    Pump(400);
+                    Pump(4800);
                 }
             }
             foreach (string theme in themes)
@@ -9359,8 +9461,16 @@ namespace SwitchDeck
                     for (int t = 0; t < 5; t++)
                     {
                         f.SelectTab(t);
+                        if (t == 0 && lab != null && Sessions.For(lab.Id) != null) f.Switches.ShowSessionFor(lab.Id);
+                        if (t > 0) f.HideToast();
                         Pump(350);
                         Shot(f, prefix + t + "-" + new[] { "switches", "deploy", "templates", "settings", "about" }[t] + ".png");
+                        if (t == 3)
+                        {
+                            foreach (Control c in AllControls(f)) { ScrollPanel sp = c as ScrollPanel; if (sp != null) sp.ScrollTo(sp.Max); }
+                            Pump(300);
+                            Shot(f, prefix + "3b-settings-end.png");
+                        }
                     }
                     if (lab != null)
                     {
@@ -10202,16 +10312,19 @@ namespace SwitchDeck
             Toggle tDesk = new Toggle(Install.HasDesktop);
             tDesk.Changed += delegate { ApplyShortcuts(tDesk.Checked, null); };
             AddRow(pc, L.T("shortcutDesktop"), null, tDesk);
-            Toggle tStart = new Toggle(Install.HasStartMenu);
-            tStart.Changed += delegate { ApplyShortcuts(null, tStart.Checked); };
-            AddRow(pc, L.T("shortcutStart"), null, tStart);
-            Btn un = new Btn(L.T("uninstall"), "delete", BtnKind.Danger, delegate
+            if (!Program.Packaged)
             {
-                if (!Dialogs.Ask(main, L.T("uninstallTitle"), Install.UninstallText(), L.T("uninstall"), L.T("cancel"), "delete", true)) return;
-                Program.Uninstalling = true;
-                main.Close();
-            }).Small();
-            AddRow(pc, L.T("uninstallRow"), L.T("uninstallRowHint"), un);
+                Toggle tStart = new Toggle(Install.HasStartMenu);
+                tStart.Changed += delegate { ApplyShortcuts(null, tStart.Checked); };
+                AddRow(pc, L.T("shortcutStart"), null, tStart);
+                Btn un = new Btn(L.T("uninstall"), "delete", BtnKind.Danger, delegate
+                {
+                    if (!Dialogs.Ask(main, L.T("uninstallTitle"), Install.UninstallText(), L.T("uninstall"), L.T("cancel"), "delete", true)) return;
+                    Program.Uninstalling = true;
+                    main.Close();
+                }).Small();
+                AddRow(pc, L.T("uninstallRow"), L.T("uninstallRowHint"), un);
+            }
 
             Card folders = AddCard(L.T("setFolders"), "folder_open");
             Pane btns = new Pane();

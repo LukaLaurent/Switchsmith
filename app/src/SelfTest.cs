@@ -486,7 +486,7 @@ namespace SwitchDeck
                     Pump(600);
                     f.SelectTab(0);
                     f.Switches.ShowSessionFor(lab.Id);
-                    Pump(400);
+                    Pump(4800);
                 }
             }
             foreach (string theme in themes)
@@ -503,8 +503,16 @@ namespace SwitchDeck
                     for (int t = 0; t < 5; t++)
                     {
                         f.SelectTab(t);
+                        if (t == 0 && lab != null && Sessions.For(lab.Id) != null) f.Switches.ShowSessionFor(lab.Id);
+                        if (t > 0) f.HideToast();
                         Pump(350);
                         Shot(f, prefix + t + "-" + new[] { "switches", "deploy", "templates", "settings", "about" }[t] + ".png");
+                        if (t == 3)
+                        {
+                            foreach (Control c in AllControls(f)) { ScrollPanel sp = c as ScrollPanel; if (sp != null) sp.ScrollTo(sp.Max); }
+                            Pump(300);
+                            Shot(f, prefix + "3b-settings-end.png");
+                        }
                     }
                     if (lab != null)
                     {

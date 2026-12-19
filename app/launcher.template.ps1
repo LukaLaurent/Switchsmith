@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $scriptPath = $MyInvocation.MyCommand.Path
 $splash = $null
 $argList = @($args)
-$quiet = @('--selftest', '--sshtest', '--render-ui', '--exit', '--demo-shell', '--write-assets') | Where-Object { $argList -contains $_ }
+$quiet = @('--selftest', '--sshtest', '--render-ui', '--exit', '--demo-shell', '--write-assets', '--store-images') | Where-Object { $argList -contains $_ }
 
 function Show-Splash {
     $existing = $null

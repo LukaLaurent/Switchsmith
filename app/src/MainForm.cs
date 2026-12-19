@@ -350,6 +350,11 @@ namespace SwitchDeck
             toast.Show(this, text, kind);
         }
 
+        public void HideToast()
+        {
+            toast.Visible = false;
+        }
+
         public static void OpenFolder(string path)
         {
             try
@@ -408,7 +413,7 @@ namespace SwitchDeck
             Visible = false;
             Cursor = Cursors.Default;
             hide = new Timer();
-            hide.Interval = 3200;
+            hide.Interval = 4000;
             hide.Tick += delegate { hide.Stop(); Visible = false; };
             Click += delegate { Visible = false; };
         }

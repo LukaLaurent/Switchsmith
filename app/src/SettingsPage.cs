@@ -67,16 +67,19 @@ namespace SwitchDeck
             Toggle tDesk = new Toggle(Install.HasDesktop);
             tDesk.Changed += delegate { ApplyShortcuts(tDesk.Checked, null); };
             AddRow(pc, L.T("shortcutDesktop"), null, tDesk);
-            Toggle tStart = new Toggle(Install.HasStartMenu);
-            tStart.Changed += delegate { ApplyShortcuts(null, tStart.Checked); };
-            AddRow(pc, L.T("shortcutStart"), null, tStart);
-            Btn un = new Btn(L.T("uninstall"), "delete", BtnKind.Danger, delegate
+            if (!Program.Packaged)
             {
-                if (!Dialogs.Ask(main, L.T("uninstallTitle"), Install.UninstallText(), L.T("uninstall"), L.T("cancel"), "delete", true)) return;
-                Program.Uninstalling = true;
-                main.Close();
-            }).Small();
-            AddRow(pc, L.T("uninstallRow"), L.T("uninstallRowHint"), un);
+                Toggle tStart = new Toggle(Install.HasStartMenu);
+                tStart.Changed += delegate { ApplyShortcuts(null, tStart.Checked); };
+                AddRow(pc, L.T("shortcutStart"), null, tStart);
+                Btn un = new Btn(L.T("uninstall"), "delete", BtnKind.Danger, delegate
+                {
+                    if (!Dialogs.Ask(main, L.T("uninstallTitle"), Install.UninstallText(), L.T("uninstall"), L.T("cancel"), "delete", true)) return;
+                    Program.Uninstalling = true;
+                    main.Close();
+                }).Small();
+                AddRow(pc, L.T("uninstallRow"), L.T("uninstallRowHint"), un);
+            }
 
             Card folders = AddCard(L.T("setFolders"), "folder_open");
             Pane btns = new Pane();

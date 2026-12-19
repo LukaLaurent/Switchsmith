@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -18,6 +19,52 @@ namespace SwitchDeck
         private static readonly string Id = "Local\\SwitchDeck-6c1e2f94" + (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SWITCHDECK_HOME")) ? "" : "-test");
         internal static string Script;
         internal static string Root;
+        internal static bool IsExe;
+        internal static string PackageFamily;
+        internal static bool Packaged { get { return PackageFamily != null; } }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern int GetCurrentPackageFamilyName(ref uint length, StringBuilder name);
+
+        private static string FindPackage()
+        {
+            try
+            {
+                uint len = 256;
+                StringBuilder sb = new StringBuilder((int)len);
+                return GetCurrentPackageFamilyName(ref len, sb) == 0 && sb.Length > 0 ? sb.ToString() : null;
+            }
+            catch { return null; }
+        }
+
+        public static int RunFromExe(string exe, string[] args)
+        {
+            IsExe = true;
+            PackageFamily = FindPackage();
+            string home = Environment.GetEnvironmentVariable("SWITCHDECK_HOME");
+            if (Packaged) home = Path.Combine(Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages"), PackageFamily), "LocalState");
+            try { return Run(exe, args, Path.GetDirectoryName(exe), home); }
+            finally { CloseSplash(); }
+        }
+
+        private static void Migrate()
+        {
+            try
+            {
+                string to = DataDir;
+                if (File.Exists(Path.Combine(to, "hosts.json")) || File.Exists(Path.Combine(to, "templates.json"))) return;
+                string from = Path.Combine(Path.Combine(Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"), "SwitchDeck"), "data"));
+                if (!File.Exists(Path.Combine(from, "hosts.json")) && !File.Exists(Path.Combine(from, "templates.json"))) return;
+                Directory.CreateDirectory(to);
+                foreach (string f in Directory.GetFiles(from))
+                {
+                    string n = Path.GetFileName(f);
+                    if (n.EndsWith(".tmp") || n.Contains(".broken-")) continue;
+                    File.Copy(f, Path.Combine(to, n), false);
+                }
+                Log.Info("Switches and templates copied from " + from);
+            }
+            catch (Exception ex) { Log.Warn("Migrate: " + ex.Message); }
+        }
         internal static bool Rendering;
 
         public static string Version
@@ -86,13 +133,20 @@ namespace SwitchDeck
 
         private static int Run(string scriptPath, string[] args)
         {
+            return Run(scriptPath, args, Path.GetDirectoryName(Path.GetDirectoryName(scriptPath)), Environment.GetEnvironmentVariable("SWITCHDECK_HOME"));
+        }
+
+        private static int Run(string scriptPath, string[] args, string appRoot, string home)
+        {
             Script = scriptPath;
-            AppRoot = Path.GetDirectoryName(Path.GetDirectoryName(scriptPath));
-            string home = Environment.GetEnvironmentVariable("SWITCHDECK_HOME");
+            AppRoot = appRoot;
             Root = string.IsNullOrEmpty(home) ? AppRoot : home;
             try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
 
             List<string> a = new List<string>(args ?? new string[0]);
+            int si = a.IndexOf("--store-images");
+            if (si >= 0 && si + 1 < a.Count) { Install.WriteStoreImages(a[si + 1]); return 0; }
+            if (Packaged) Migrate();
             if (a.Contains("--exit")) { Signal(Id + "-exit"); return 0; }
             int wa = a.IndexOf("--write-assets");
             if (wa >= 0 && wa + 1 < a.Count) { Install.WriteAssets(a[wa + 1]); return 0; }
@@ -149,7 +203,7 @@ namespace SwitchDeck
                 using (EventWaitHandle show = new EventWaitHandle(false, EventResetMode.AutoReset, Id + "-show"))
                 using (EventWaitHandle exit = new EventWaitHandle(false, EventResetMode.AutoReset, Id + "-exit"))
                 {
-                    if (Install.NeedsWelcome)
+                    if (!Packaged && Install.NeedsWelcome)
                     {
                         string launched = null;
                         using (WelcomeForm w = new WelcomeForm())
@@ -165,7 +219,7 @@ namespace SwitchDeck
                             return 0;
                         }
                     }
-                    else Install.Refresh();
+                    else if (!Packaged) Install.Refresh();
                     MainForm form = new MainForm(0);
                     form.Shown += delegate { CloseSplash(); };
                     Thread watcher = new Thread(delegate()

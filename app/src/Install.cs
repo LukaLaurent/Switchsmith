@@ -13,7 +13,7 @@ namespace SwitchDeck
     internal static class Install
     {
         private static string TestHome { get { string h = Environment.GetEnvironmentVariable("SWITCHDECK_HOME"); return string.IsNullOrEmpty(h) ? null : h; } }
-        private static string Local { get { return TestHome != null ? Path.Combine(TestHome, "local") : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
+        private static string Local { get { return Program.Packaged ? Path.Combine(Program.Root, "local") : TestHome != null ? Path.Combine(TestHome, "local") : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
         public static string LocalDir { get { return Path.Combine(Local, "SwitchDeck"); } }
         public static string DefaultTarget { get { return Path.Combine(Path.Combine(Local, "Programs"), "SwitchDeck"); } }
         private static string FlagPath { get { return Path.Combine(LocalDir, "install.json"); } }
@@ -155,6 +155,7 @@ namespace SwitchDeck
         public static void Set(bool desktop, bool startMenu, string script, string root)
         {
             if (desktop) Create(DesktopPath, script, root); else Remove(DesktopPath);
+            if (Program.Packaged) return;
             if (startMenu) Create(StartMenuPath, script, root); else Remove(StartMenuPath);
         }
 
@@ -217,18 +218,60 @@ namespace SwitchDeck
             {
                 object sc = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
                 Type st = sc.GetType();
-                st.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { Path.Combine(sys, "conhost.exe") });
-                st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] {
-                    "--headless \"" + Path.Combine(sys, @"WindowsPowerShell\v1.0\powershell.exe") + "\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\"" });
-                st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { root });
+                if (Program.Packaged)
+                {
+                    st.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe") });
+                    st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] { "shell:AppsFolder\\" + Program.PackageFamily + "!SwitchDeck" });
+                    st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { Program.DataDir });
+                }
+                else
+                {
+                    st.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { Path.Combine(sys, "conhost.exe") });
+                    st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] {
+                        "--headless \"" + Path.Combine(sys, @"WindowsPowerShell\v1.0\powershell.exe") + "\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\"" });
+                    st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { root });
+                }
                 st.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "SwitchDeck" });
-                st.InvokeMember("WindowStyle", BindingFlags.SetProperty, null, sc, new object[] { 7 });
+                st.InvokeMember("WindowStyle", BindingFlags.SetProperty, null, sc, new object[] { Program.Packaged ? 1 : 7 });
                 st.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { IconPath + ",0" });
                 st.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
                 Marshal.FinalReleaseComObject(sc);
             }
             finally { Marshal.FinalReleaseComObject(shell); }
             Log.Info("Shortcut created: " + lnk);
+        }
+
+        public static void WriteStoreImages(string dir)
+        {
+            Directory.CreateDirectory(dir);
+            Tile(dir, "StoreLogo.png", 50, 50, 1f);
+            Tile(dir, "Square44x44Logo.png", 44, 44, 1f);
+            foreach (int s in new[] { 16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256 })
+            {
+                Tile(dir, "Square44x44Logo.targetsize-" + s + ".png", s, s, 1f);
+                Tile(dir, "Square44x44Logo.targetsize-" + s + "_altform-unplated.png", s, s, 1f);
+                Tile(dir, "Square44x44Logo.targetsize-" + s + "_altform-lightunplated.png", s, s, 1f);
+            }
+            Tile(dir, "SmallTile.png", 71, 71, 0.8f);
+            Tile(dir, "Square150x150Logo.png", 150, 150, 0.66f);
+            Tile(dir, "Wide310x150Logo.png", 310, 150, 0.66f);
+            Tile(dir, "LargeTile.png", 310, 310, 0.66f);
+            Tile(dir, "SplashScreen.png", 620, 300, 0.5f);
+            using (Bitmap b = Icons.App(300)) b.Save(Path.Combine(dir, "store-logo-300.png"), ImageFormat.Png);
+        }
+
+        private static void Tile(string dir, string name, int w, int h, float part)
+        {
+            int s = (int)Math.Round(Math.Min(w, h) * part);
+            using (Bitmap b = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+            using (Graphics g = Graphics.FromImage(b))
+            using (Bitmap icon = Icons.App(s))
+            {
+                g.Clear(Color.Transparent);
+                Icons.Smooth(g);
+                g.DrawImage(icon, (w - s) / 2, (h - s) / 2, s, s);
+                b.Save(Path.Combine(dir, name), ImageFormat.Png);
+            }
         }
 
         public static void WriteIcon(string path)
