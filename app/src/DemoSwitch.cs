@@ -5,7 +5,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class DemoIf
     {
@@ -144,7 +144,7 @@ namespace SwitchDeck
             Out("\r\n");
             Out("User Access Verification\r\n\r\n");
             Thread.Sleep(120);
-            Out("*** " + st.Model + " lab switch, simulated by SwitchDeck ***\r\n\r\n");
+            Out("*** " + st.Model + " lab switch, simulated by Switchsmith ***\r\n\r\n");
             Prompt();
         }
 
@@ -787,7 +787,7 @@ namespace SwitchDeck
                     Out("[OK]\r\n");
                     return;
                 case "reload":
-                    Out("% Reload is disabled on the SwitchDeck lab switch.\r\n");
+                    Out("% Reload is disabled on the Switchsmith lab switch.\r\n");
                     return;
                 case "ping":
                     Out("Type escape sequence to abort.\r\nSending 5, 100-byte ICMP Echos to " + p.Values[1] + ", timeout is 2 seconds:\r\n");

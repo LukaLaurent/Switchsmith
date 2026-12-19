@@ -4,7 +4,7 @@ using System.Drawing;
 using System.IO.Ports;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class HostDialog : DialogForm
     {

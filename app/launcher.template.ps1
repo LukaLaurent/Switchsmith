@@ -6,9 +6,9 @@ $quiet = @('--selftest', '--sshtest', '--render-ui', '--exit', '--demo-shell', '
 
 function Show-Splash {
     $existing = $null
-    if ([System.Threading.Mutex]::TryOpenExisting('Local\SwitchDeck-6c1e2f94', [ref]$existing)) { $existing.Dispose(); return $null }
-    $ab = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'SwitchDeckSplash'), 'Run')
-    $tb = $ab.DefineDynamicModule('SwitchDeckSplash').DefineType('SwitchDeckSplash.Native', 'Public,Class')
+    if ([System.Threading.Mutex]::TryOpenExisting('Local\Switchsmith-6c1e2f94', [ref]$existing)) { $existing.Dispose(); return $null }
+    $ab = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'SwitchsmithSplash'), 'Run')
+    $tb = $ab.DefineDynamicModule('SwitchsmithSplash').DefineType('SwitchsmithSplash.Native', 'Public,Class')
     [void]$tb.DefinePInvokeMethod('SetProcessDpiAwarenessContext', 'user32.dll', 'Public,Static,PinvokeImpl', 'Standard', [bool], [Type[]]@([IntPtr]), 'Winapi', 'Auto')
     [void]$tb.DefinePInvokeMethod('DwmSetWindowAttribute', 'dwmapi.dll', 'Public,Static,PinvokeImpl', 'Standard', [int], [Type[]]@([IntPtr], [int], [int].MakeByRefType(), [int]), 'Winapi', 'Auto')
     $native = $tb.CreateType()
@@ -33,7 +33,7 @@ function Show-Splash {
     $form.FormBorderStyle = 'None'
     $form.StartPosition = 'CenterScreen'
     $form.ShowInTaskbar = $true
-    $form.Text = 'SwitchDeck'
+    $form.Text = 'Switchsmith'
     $form.BackColor = $charcoal
     $form.ClientSize = New-Object System.Drawing.Size ([int](360 * $sc)), ([int](250 * $sc))
     $ico = Join-Path $assets 'icon.ico'
@@ -49,7 +49,7 @@ function Show-Splash {
     }
     $title = New-Object System.Windows.Forms.Label
     $title.UseCompatibleTextRendering = $true
-    $title.Text = 'SwitchDeck'
+    $title.Text = 'Switchsmith'
     $title.ForeColor = [System.Drawing.Color]::FromArgb(245, 243, 239)
     $title.Font = New-Object System.Drawing.Font($head, [single](20 * $sc), [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
     $title.TextAlign = 'MiddleCenter'
@@ -106,7 +106,7 @@ try {
     $joined = [string]::Join("`n", [string[]]$sources)
     $sha = [Security.Cryptography.SHA256]::Create()
     $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($joined))).Replace('-', '').Substring(0, 24)
-    $cacheDir = Join-Path $env:LOCALAPPDATA 'SwitchDeck\cache'
+    $cacheDir = Join-Path $env:LOCALAPPDATA 'Switchsmith\cache'
     $cacheFile = Join-Path $cacheDir ($hash + '.bin')
     $assembly = $null
     if (Test-Path $cacheFile) {
@@ -115,7 +115,7 @@ try {
     if ($null -eq $assembly) {
         $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
         $cp = New-Object System.CodeDom.Compiler.CompilerParameters
-        $out = Join-Path ([IO.Path]::GetTempPath()) ('SwitchDeck-' + [Guid]::NewGuid().ToString('N') + '.dll')
+        $out = Join-Path ([IO.Path]::GetTempPath()) ('Switchsmith-' + [Guid]::NewGuid().ToString('N') + '.dll')
         $cp.GenerateInMemory = $false
         $cp.GenerateExecutable = $false
         $cp.OutputAssembly = $out
@@ -127,7 +127,7 @@ try {
         $result = $provider.CompileAssemblyFromSource($cp, [string[]]$sources)
         if ($result.Errors.HasErrors) {
             $msg = ($result.Errors | Where-Object { -not $_.IsWarning } | Select-Object -First 5 | ForEach-Object { $_.ToString() }) -join "`n"
-            throw "SwitchDeck could not start:`n$msg"
+            throw "Switchsmith could not start:`n$msg"
         }
         $bytes = [IO.File]::ReadAllBytes($out)
         Remove-Item $out -ErrorAction SilentlyContinue
@@ -140,7 +140,7 @@ try {
         $assembly = [Reflection.Assembly]::Load($bytes)
     }
     if ($splash) { [System.Windows.Forms.Application]::DoEvents() }
-    $program = $assembly.GetType('SwitchDeck.Program')
+    $program = $assembly.GetType('Switchsmith.Program')
     $method = $program.GetMethod('RunFromScript', [Type[]]@([string], [string[]], [object]))
     $splashObj = $null
     if ($splash) { $splashObj = $splash.psobject.BaseObject }
@@ -154,9 +154,9 @@ catch {
     try {
         $logDir = Join-Path (Split-Path -Parent (Split-Path -Parent $scriptPath)) 'logs'
         New-Item -ItemType Directory -Force $logDir | Out-Null
-        Add-Content -Path (Join-Path $logDir 'SwitchDeck.log') -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff') + ' ERROR launcher: ' + $err.ToString())
+        Add-Content -Path (Join-Path $logDir 'Switchsmith.log') -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff') + ' ERROR launcher: ' + $err.ToString())
     } catch { }
-    if (-not $quiet) { [System.Windows.Forms.MessageBox]::Show($err.Message, 'SwitchDeck', 'OK', 'Error') | Out-Null }
+    if (-not $quiet) { [System.Windows.Forms.MessageBox]::Show($err.Message, 'Switchsmith', 'OK', 'Error') | Out-Null }
     else { Write-Host $err.ToString() }
     exit 1
 }

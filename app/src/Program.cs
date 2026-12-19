@@ -9,14 +9,14 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("SwitchDeck")]
+[assembly: AssemblyTitle("Switchsmith")]
 [assembly: AssemblyVersion("1.1.0.0")]
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     public static class Program
     {
-        private static readonly string Id = "Local\\SwitchDeck-6c1e2f94" + (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SWITCHDECK_HOME")) ? "" : "-test");
+        private static readonly string Id = "Local\\Switchsmith-6c1e2f94" + (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SWITCHSMITH_HOME")) ? "" : "-test");
         internal static string Script;
         internal static string Root;
         internal static bool IsExe;
@@ -40,7 +40,7 @@ namespace SwitchDeck
         {
             IsExe = true;
             PackageFamily = FindPackage();
-            string home = Environment.GetEnvironmentVariable("SWITCHDECK_HOME");
+            string home = Environment.GetEnvironmentVariable("SWITCHSMITH_HOME");
             if (Packaged) home = Path.Combine(Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages"), PackageFamily), "LocalState");
             try { return Run(exe, args, Path.GetDirectoryName(exe), home); }
             finally { CloseSplash(); }
@@ -52,8 +52,15 @@ namespace SwitchDeck
             {
                 string to = DataDir;
                 if (File.Exists(Path.Combine(to, "hosts.json")) || File.Exists(Path.Combine(to, "templates.json"))) return;
-                string from = Path.Combine(Path.Combine(Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"), "SwitchDeck"), "data"));
-                if (!File.Exists(Path.Combine(from, "hosts.json")) && !File.Exists(Path.Combine(from, "templates.json"))) return;
+                string programs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs");
+                string from = null;
+                foreach (string name in Packaged ? new[] { "Switchsmith", "SwitchDeck" } : new[] { "SwitchDeck" })
+                {
+                    string d = Path.Combine(Path.Combine(programs, name), "data");
+                    if (string.Equals(Path.GetFullPath(d).TrimEnd('\\'), Path.GetFullPath(to).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) continue;
+                    if (File.Exists(Path.Combine(d, "hosts.json")) || File.Exists(Path.Combine(d, "templates.json"))) { from = d; break; }
+                }
+                if (from == null) return;
                 Directory.CreateDirectory(to);
                 foreach (string f in Directory.GetFiles(from))
                 {
@@ -128,12 +135,12 @@ namespace SwitchDeck
                 }
                 sp.Close();
             }
-            Log.Info(uninstall ? "SwitchDeck uninstalled" : "SwitchDeck closed");
+            Log.Info(uninstall ? "Switchsmith uninstalled" : "Switchsmith closed");
         }
 
         private static int Run(string scriptPath, string[] args)
         {
-            return Run(scriptPath, args, Path.GetDirectoryName(Path.GetDirectoryName(scriptPath)), Environment.GetEnvironmentVariable("SWITCHDECK_HOME"));
+            return Run(scriptPath, args, Path.GetDirectoryName(Path.GetDirectoryName(scriptPath)), Environment.GetEnvironmentVariable("SWITCHSMITH_HOME"));
         }
 
         private static int Run(string scriptPath, string[] args, string appRoot, string home)
@@ -146,7 +153,7 @@ namespace SwitchDeck
             List<string> a = new List<string>(args ?? new string[0]);
             int si = a.IndexOf("--store-images");
             if (si >= 0 && si + 1 < a.Count) { Install.WriteStoreImages(a[si + 1]); return 0; }
-            if (Packaged) Migrate();
+            if (Packaged || string.IsNullOrEmpty(home)) Migrate();
             if (a.Contains("--exit")) { Signal(Id + "-exit"); return 0; }
             int wa = a.IndexOf("--write-assets");
             if (wa >= 0 && wa + 1 < a.Count) { Install.WriteAssets(a[wa + 1]); return 0; }
@@ -198,7 +205,7 @@ namespace SwitchDeck
                     try { Dialogs.Problem(MainForm.Instance, L.T("oops"), e.Exception.Message); } catch { }
                 };
                 AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e) { Log.Error("Fatal: " + e.ExceptionObject); };
-                Log.Info("SwitchDeck " + Version + " started");
+                Log.Info("Switchsmith " + Version + " started");
 
                 using (EventWaitHandle show = new EventWaitHandle(false, EventResetMode.AutoReset, Id + "-show"))
                 using (EventWaitHandle exit = new EventWaitHandle(false, EventResetMode.AutoReset, Id + "-exit"))
@@ -305,7 +312,7 @@ namespace SwitchDeck
             try
             {
                 DateTime limit = DateTime.Now.Date.AddDays(-13);
-                foreach (string f in Directory.GetFiles(Program.LogsDir, "SwitchDeck*.log"))
+                foreach (string f in Directory.GetFiles(Program.LogsDir, "Switchsmith*.log"))
                 {
                     string n = Path.GetFileNameWithoutExtension(f);
                     DateTime d = DateTime.MinValue;
@@ -324,7 +331,7 @@ namespace SwitchDeck
                 {
                     if (Program.Root == null) return;
                     Directory.CreateDirectory(Program.LogsDir);
-                    string path = Path.Combine(Program.LogsDir, "SwitchDeck-" + DateTime.Now.ToString("yyyy-MM-dd") + ".log");
+                    string path = Path.Combine(Program.LogsDir, "Switchsmith-" + DateTime.Now.ToString("yyyy-MM-dd") + ".log");
                     if (path != current) { current = path; Prune(); }
                     File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + level + " " + message + Environment.NewLine, Encoding.UTF8);
                 }

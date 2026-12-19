@@ -8,18 +8,18 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal static class Install
     {
-        private static string TestHome { get { string h = Environment.GetEnvironmentVariable("SWITCHDECK_HOME"); return string.IsNullOrEmpty(h) ? null : h; } }
+        private static string TestHome { get { string h = Environment.GetEnvironmentVariable("SWITCHSMITH_HOME"); return string.IsNullOrEmpty(h) ? null : h; } }
         private static string Local { get { return Program.Packaged ? Path.Combine(Program.Root, "local") : TestHome != null ? Path.Combine(TestHome, "local") : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
-        public static string LocalDir { get { return Path.Combine(Local, "SwitchDeck"); } }
-        public static string DefaultTarget { get { return Path.Combine(Path.Combine(Local, "Programs"), "SwitchDeck"); } }
+        public static string LocalDir { get { return Path.Combine(Local, "Switchsmith"); } }
+        public static string DefaultTarget { get { return Path.Combine(Path.Combine(Local, "Programs"), "Switchsmith"); } }
         private static string FlagPath { get { return Path.Combine(LocalDir, "install.json"); } }
-        public static string IconPath { get { return Path.Combine(LocalDir, "SwitchDeck.ico"); } }
-        public static string DesktopPath { get { return Path.Combine(TestHome != null ? Path.Combine(TestHome, "desktop") : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "SwitchDeck.lnk"); } }
-        public static string StartMenuPath { get { return Path.Combine(TestHome != null ? Path.Combine(TestHome, "startmenu") : Environment.GetFolderPath(Environment.SpecialFolder.Programs), "SwitchDeck.lnk"); } }
+        public static string IconPath { get { return Path.Combine(LocalDir, "Switchsmith.ico"); } }
+        public static string DesktopPath { get { return Path.Combine(TestHome != null ? Path.Combine(TestHome, "desktop") : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Switchsmith.lnk"); } }
+        public static string StartMenuPath { get { return Path.Combine(TestHome != null ? Path.Combine(TestHome, "startmenu") : Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Switchsmith.lnk"); } }
 
         public static bool HasDesktop { get { return File.Exists(DesktopPath); } }
         public static bool HasStartMenu { get { return File.Exists(StartMenuPath); } }
@@ -34,7 +34,7 @@ namespace SwitchDeck
             get { return string.Equals(Path.GetFullPath(Program.AppRoot).TrimEnd('\\'), Path.GetFullPath(DefaultTarget).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase); }
         }
 
-        private static string UninstallKey { get { return @"Software\Microsoft\Windows\CurrentVersion\Uninstall\SwitchDeck" + (TestHome != null ? "-Test" : ""); } }
+        private static string UninstallKey { get { return @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Switchsmith" + (TestHome != null ? "-Test" : ""); } }
 
         public static void Register(string target, string script)
         {
@@ -44,7 +44,7 @@ namespace SwitchDeck
                 string ico = Path.Combine(Path.Combine(target, "assets"), "icon.ico");
                 using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(UninstallKey))
                 {
-                    k.SetValue("DisplayName", "SwitchDeck");
+                    k.SetValue("DisplayName", "Switchsmith");
                     k.SetValue("DisplayVersion", Program.Version);
                     k.SetValue("DisplayIcon", File.Exists(ico) ? ico : IconPath);
                     k.SetValue("InstallLocation", target);
@@ -164,14 +164,14 @@ namespace SwitchDeck
             string src = Program.AppRoot;
             Directory.CreateDirectory(target);
             Directory.CreateDirectory(Path.Combine(target, "app"));
-            File.Copy(Path.Combine(src, "SwitchDeck.cmd"), Path.Combine(target, "SwitchDeck.cmd"), true);
-            File.Copy(Program.Script, Path.Combine(Path.Combine(target, "app"), "SwitchDeck.ps1"), true);
+            File.Copy(Path.Combine(src, "Switchsmith.cmd"), Path.Combine(target, "Switchsmith.cmd"), true);
+            File.Copy(Program.Script, Path.Combine(Path.Combine(target, "app"), "Switchsmith.ps1"), true);
             CopyDir(Path.Combine(src, "assets"), Path.Combine(target, "assets"), true);
             string dataSrc = Path.Combine(Program.Root, "data");
             string dataDst = Path.Combine(target, "data");
             if (Directory.Exists(dataSrc) && !Directory.Exists(dataDst)) CopyDir(dataSrc, dataDst, false);
             Log.Info("Installed to " + target);
-            return Path.Combine(Path.Combine(target, "app"), "SwitchDeck.ps1");
+            return Path.Combine(Path.Combine(target, "app"), "Switchsmith.ps1");
         }
 
         private static void CopyDir(string from, string to, bool overwrite)
@@ -221,7 +221,7 @@ namespace SwitchDeck
                 if (Program.Packaged)
                 {
                     st.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe") });
-                    st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] { "shell:AppsFolder\\" + Program.PackageFamily + "!SwitchDeck" });
+                    st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] { "shell:AppsFolder\\" + Program.PackageFamily + "!Switchsmith" });
                     st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { Program.DataDir });
                 }
                 else
@@ -231,7 +231,7 @@ namespace SwitchDeck
                         "--headless \"" + Path.Combine(sys, @"WindowsPowerShell\v1.0\powershell.exe") + "\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\"" });
                     st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { root });
                 }
-                st.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "SwitchDeck" });
+                st.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "Switchsmith" });
                 st.InvokeMember("WindowStyle", BindingFlags.SetProperty, null, sc, new object[] { Program.Packaged ? 1 : 7 });
                 st.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { IconPath + ",0" });
                 st.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
@@ -346,7 +346,7 @@ namespace SwitchDeck
             ImageBox logo = new ImageBox(Icons.App(Ui.D(56)));
             logo.Location = new Point(L0, Ui.D(20));
             Body.Controls.Add(logo);
-            Label name = Ui.Label("SwitchDeck", Fonts.Head(21f * Ui.Sc), p.Text);
+            Label name = Ui.Label("Switchsmith", Fonts.Head(21f * Ui.Sc), p.Text);
             name.Location = new Point(Ui.D(96), Ui.D(18));
             Body.Controls.Add(name);
             AddLabel(Body, L.T("about"), Ui.D(98), Ui.D(52), Ui.D(430), false);
@@ -410,7 +410,7 @@ namespace SwitchDeck
                 d.Description = L.T("pickInstallFolder");
                 d.SelectedPath = Path.GetDirectoryName(target);
                 if (d.ShowDialog(this) != DialogResult.OK) return;
-                target = Path.GetFileName(d.SelectedPath).Equals("SwitchDeck", StringComparison.OrdinalIgnoreCase) ? d.SelectedPath : Path.Combine(d.SelectedPath, "SwitchDeck");
+                target = Path.GetFileName(d.SelectedPath).Equals("Switchsmith", StringComparison.OrdinalIgnoreCase) ? d.SelectedPath : Path.Combine(d.SelectedPath, "Switchsmith");
                 pathLabel.Text = target;
                 Pick(true);
             }

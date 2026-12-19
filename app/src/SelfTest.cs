@@ -8,7 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal static class SelfTest
     {
@@ -29,7 +29,7 @@ namespace SwitchDeck
 
         public static int SshTest(int port)
         {
-            string home = Path.Combine(Path.GetTempPath(), "switchdeck-sshtest-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            string home = Path.Combine(Path.GetTempPath(), "switchsmith-sshtest-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Program.Root = home;
             Store.Settings = new Settings();
             Store.Settings.SessionLogs = true;
@@ -112,7 +112,7 @@ namespace SwitchDeck
 
         public static int Run()
         {
-            string home = Path.Combine(Path.GetTempPath(), "switchdeck-selftest-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            string home = Path.Combine(Path.GetTempPath(), "switchsmith-selftest-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Program.Root = home;
             Store.Settings = new Settings();
             Store.Settings.SessionLogs = false;
@@ -243,7 +243,7 @@ namespace SwitchDeck
             string ico = Path.Combine(dir, "t.ico");
             Install.WriteIcon(ico);
             using (Icon i = new Icon(ico, 48, 48)) Eq(i.Width, 48, "ico 48");
-            Program.Script = @"C:\Test Folder\app\SwitchDeck.ps1";
+            Program.Script = @"C:\Test Folder\app\Switchsmith.ps1";
             Program.AppRoot = @"C:\Test Folder";
             string lnk = Path.Combine(dir, "t.lnk");
             typeof(Install).GetMethod("Create", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).Invoke(null, new object[] { lnk, Program.Script, Program.AppRoot });
@@ -253,7 +253,7 @@ namespace SwitchDeck
             object sc = t.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
             string target = (string)sc.GetType().InvokeMember("TargetPath", System.Reflection.BindingFlags.GetProperty, null, sc, null);
             string args = (string)sc.GetType().InvokeMember("Arguments", System.Reflection.BindingFlags.GetProperty, null, sc, null);
-            Ok(target.ToLowerInvariant().EndsWith("conhost.exe") && args.Contains("--headless") && args.Contains("SwitchDeck.ps1"), "shortcut target");
+            Ok(target.ToLowerInvariant().EndsWith("conhost.exe") && args.Contains("--headless") && args.Contains("Switchsmith.ps1"), "shortcut target");
         }
 
         private static void TestDemo()
@@ -534,7 +534,7 @@ namespace SwitchDeck
                     DialogShot(f, new HostDialog(lab), Path.Combine(dir, theme + "-dlg-host.png"));
                     DialogShot(f, new HostDialog(null), Path.Combine(dir, theme + "-dlg-host-new.png"));
                     if (lab != null) DialogShot(f, new ChoiceForm(lab), Path.Combine(dir, theme + "-dlg-choice.png"));
-                    DialogShot(f, new MessageForm("Deploy now?", "Wifi-Hotspot will be applied to 12 ports on Lab Core 9300:\nGi1/0/3-9, Gi1/0/11\n\nSwitchDeck will type 24 commands.", "rocket_launch", Theme.P.Orange, Theme.P.OrangeSoft, false, "Deploy on 12 ports", "Cancel", false), Path.Combine(dir, theme + "-dlg-confirm.png"));
+                    DialogShot(f, new MessageForm("Deploy now?", "Wifi-Hotspot will be applied to 12 ports on Lab Core 9300:\nGi1/0/3-9, Gi1/0/11\n\nSwitchsmith will type 24 commands.", "rocket_launch", Theme.P.Orange, Theme.P.OrangeSoft, false, "Deploy on 12 ports", "Cancel", false), Path.Combine(dir, theme + "-dlg-confirm.png"));
                     StringBuilder cmds = new StringBuilder();
                     cmds.AppendLine("configure terminal");
                     for (int i = 1; i <= 20; i++) { cmds.AppendLine("interface Gi1/0/" + i); cmds.AppendLine(" description Wifi-Hotspot"); cmds.AppendLine(" switchport mode trunk"); cmds.AppendLine(" exit"); }

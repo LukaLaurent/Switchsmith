@@ -2,7 +2,7 @@ using System;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class SplashForm : Form
     {
@@ -15,7 +15,7 @@ namespace SwitchDeck
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
             ShowInTaskbar = true;
-            Text = "SwitchDeck";
+            Text = "Switchsmith";
             BackColor = Theme.Charcoal;
             DoubleBuffered = true;
             AutoScaleMode = AutoScaleMode.None;
@@ -43,7 +43,7 @@ namespace SwitchDeck
             Icons.Smooth(g);
             int w = ClientSize.Width;
             g.DrawImage(logo, (w - logo.Width) / 2, Ui.D(40));
-            Ui.Text(g, "SwitchDeck", Fonts.Head(20f * Ui.Sc), new Rectangle(0, Ui.D(122), w, Ui.D(34)), Theme.OffWhite, Ui.Center);
+            Ui.Text(g, "Switchsmith", Fonts.Head(20f * Ui.Sc), new Rectangle(0, Ui.D(122), w, Ui.D(34)), Theme.OffWhite, Ui.Center);
             Ui.Text(g, text, Fonts.Body(13f * Ui.Sc), new Rectangle(0, Ui.D(158), w, Ui.D(22)), Theme.C(0xA3AAB1), Ui.Center);
             Font f = Fonts.Body(11.5f * Ui.Sc);
             string p = "Powered by Nova";

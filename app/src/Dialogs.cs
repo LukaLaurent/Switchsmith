@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal class DialogForm : Form
     {

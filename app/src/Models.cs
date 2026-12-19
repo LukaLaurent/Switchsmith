@@ -5,7 +5,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class PortInfo
     {

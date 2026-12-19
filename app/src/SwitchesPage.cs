@@ -5,7 +5,7 @@ using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class SwitchesPage : Pane, IPage
     {
@@ -435,6 +435,7 @@ namespace SwitchDeck
             area.Controls.Add(termPanel);
             term.Session = s;
             LayArea();
+            lastToolbarKey = null;
             UpdateToolbar();
             term.Focus();
         }

@@ -4,7 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class SettingsPage : Pane, IPage
     {
@@ -230,7 +230,7 @@ namespace SwitchDeck
             int y = Math.Max(Ui.D(28), (Height - total) / 2);
             using (Bitmap icon = Icons.App(Ui.D(96))) g.DrawImage(icon, (w - icon.Width) / 2, y);
             y += Ui.D(96) + Ui.D(18);
-            Ui.Text(g, "SwitchDeck", Fonts.Head(26f * Ui.Sc), new Rectangle(0, y, w, Ui.D(34)), p.Text, Ui.Center);
+            Ui.Text(g, "Switchsmith", Fonts.Head(26f * Ui.Sc), new Rectangle(0, y, w, Ui.D(34)), p.Text, Ui.Center);
             y += Ui.D(34);
             Ui.Text(g, L.F("version", Program.Version), Fonts.Body(13.5f * Ui.Sc), new Rectangle(0, y, w, Ui.D(22)), p.Muted, Ui.Center);
             y += Ui.D(26) + Ui.D(20);

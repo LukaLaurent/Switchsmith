@@ -6,9 +6,9 @@ $quiet = @('--selftest', '--sshtest', '--render-ui', '--exit', '--demo-shell', '
 
 function Show-Splash {
     $existing = $null
-    if ([System.Threading.Mutex]::TryOpenExisting('Local\SwitchDeck-6c1e2f94', [ref]$existing)) { $existing.Dispose(); return $null }
-    $ab = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'SwitchDeckSplash'), 'Run')
-    $tb = $ab.DefineDynamicModule('SwitchDeckSplash').DefineType('SwitchDeckSplash.Native', 'Public,Class')
+    if ([System.Threading.Mutex]::TryOpenExisting('Local\Switchsmith-6c1e2f94', [ref]$existing)) { $existing.Dispose(); return $null }
+    $ab = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'SwitchsmithSplash'), 'Run')
+    $tb = $ab.DefineDynamicModule('SwitchsmithSplash').DefineType('SwitchsmithSplash.Native', 'Public,Class')
     [void]$tb.DefinePInvokeMethod('SetProcessDpiAwarenessContext', 'user32.dll', 'Public,Static,PinvokeImpl', 'Standard', [bool], [Type[]]@([IntPtr]), 'Winapi', 'Auto')
     [void]$tb.DefinePInvokeMethod('DwmSetWindowAttribute', 'dwmapi.dll', 'Public,Static,PinvokeImpl', 'Standard', [int], [Type[]]@([IntPtr], [int], [int].MakeByRefType(), [int]), 'Winapi', 'Auto')
     $native = $tb.CreateType()
@@ -33,7 +33,7 @@ function Show-Splash {
     $form.FormBorderStyle = 'None'
     $form.StartPosition = 'CenterScreen'
     $form.ShowInTaskbar = $true
-    $form.Text = 'SwitchDeck'
+    $form.Text = 'Switchsmith'
     $form.BackColor = $charcoal
     $form.ClientSize = New-Object System.Drawing.Size ([int](360 * $sc)), ([int](250 * $sc))
     $ico = Join-Path $assets 'icon.ico'
@@ -49,7 +49,7 @@ function Show-Splash {
     }
     $title = New-Object System.Windows.Forms.Label
     $title.UseCompatibleTextRendering = $true
-    $title.Text = 'SwitchDeck'
+    $title.Text = 'Switchsmith'
     $title.ForeColor = [System.Drawing.Color]::FromArgb(245, 243, 239)
     $title.Font = New-Object System.Drawing.Font($head, [single](20 * $sc), [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
     $title.TextAlign = 'MiddleCenter'
@@ -103,7 +103,7 @@ using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class PortStatus
     {
@@ -316,7 +316,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal static class Ui
     {
@@ -1390,7 +1390,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class DemoIf
     {
@@ -1529,7 +1529,7 @@ namespace SwitchDeck
             Out("\r\n");
             Out("User Access Verification\r\n\r\n");
             Thread.Sleep(120);
-            Out("*** " + st.Model + " lab switch, simulated by SwitchDeck ***\r\n\r\n");
+            Out("*** " + st.Model + " lab switch, simulated by Switchsmith ***\r\n\r\n");
             Prompt();
         }
 
@@ -2172,7 +2172,7 @@ namespace SwitchDeck
                     Out("[OK]\r\n");
                     return;
                 case "reload":
-                    Out("% Reload is disabled on the SwitchDeck lab switch.\r\n");
+                    Out("% Reload is disabled on the Switchsmith lab switch.\r\n");
                     return;
                 case "ping":
                     Out("Type escape sequence to abort.\r\nSending 5, 100-byte ICMP Echos to " + p.Values[1] + ", timeout is 2 seconds:\r\n");
@@ -2742,7 +2742,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class DeployPlan
     {
@@ -2761,7 +2761,7 @@ namespace SwitchDeck
             p.TemplateName = t.Name;
             p.Mode = mode;
             p.Reset = t.ResetFirst;
-            foreach (string port in SwitchDeck.Ports.Sorted(ports))
+            foreach (string port in Switchsmith.Ports.Sorted(ports))
             {
                 List<string> lines = new List<string>();
                 foreach (string l in t.Lines) lines.Add(Cisco.Render(l, values, port));
@@ -2800,7 +2800,7 @@ namespace SwitchDeck
             {
                 if (Mode == "range")
                 {
-                    foreach (string spec in SwitchDeck.Ports.RangeCommands(g.Key))
+                    foreach (string spec in Switchsmith.Ports.RangeCommands(g.Key))
                         blocks.Add(new KeyValuePair<string, List<string>>("range " + spec, g.Value));
                 }
                 else blocks.Add(new KeyValuePair<string, List<string>>(g.Key[0], g.Value));
@@ -2827,7 +2827,7 @@ namespace SwitchDeck
         public static List<string> BlockPorts(string block)
         {
             if (!block.StartsWith("range ")) return new List<string> { block };
-            return SwitchDeck.Ports.Expand(block.Substring(6).Replace(" - ", "-").Replace(" , ", ","), null);
+            return Switchsmith.Ports.Expand(block.Substring(6).Replace(" - ", "-").Replace(" , ", ","), null);
         }
     }
 
@@ -3083,7 +3083,7 @@ using System.Drawing;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class DeployState
     {
@@ -3877,7 +3877,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal class DialogForm : Form
     {
@@ -4190,7 +4190,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class Faceplate : Painted
     {
@@ -4569,7 +4569,7 @@ using System.Drawing;
 using System.IO.Ports;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class HostDialog : DialogForm
     {
@@ -4768,7 +4768,7 @@ using System.Drawing.Imaging;
 using System.Globalization;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal static class Icons
     {
@@ -5010,7 +5010,7 @@ using System.Drawing.Drawing2D;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class TextField : Painted
     {
@@ -5626,18 +5626,18 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal static class Install
     {
-        private static string TestHome { get { string h = Environment.GetEnvironmentVariable("SWITCHDECK_HOME"); return string.IsNullOrEmpty(h) ? null : h; } }
+        private static string TestHome { get { string h = Environment.GetEnvironmentVariable("SWITCHSMITH_HOME"); return string.IsNullOrEmpty(h) ? null : h; } }
         private static string Local { get { return Program.Packaged ? Path.Combine(Program.Root, "local") : TestHome != null ? Path.Combine(TestHome, "local") : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
-        public static string LocalDir { get { return Path.Combine(Local, "SwitchDeck"); } }
-        public static string DefaultTarget { get { return Path.Combine(Path.Combine(Local, "Programs"), "SwitchDeck"); } }
+        public static string LocalDir { get { return Path.Combine(Local, "Switchsmith"); } }
+        public static string DefaultTarget { get { return Path.Combine(Path.Combine(Local, "Programs"), "Switchsmith"); } }
         private static string FlagPath { get { return Path.Combine(LocalDir, "install.json"); } }
-        public static string IconPath { get { return Path.Combine(LocalDir, "SwitchDeck.ico"); } }
-        public static string DesktopPath { get { return Path.Combine(TestHome != null ? Path.Combine(TestHome, "desktop") : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "SwitchDeck.lnk"); } }
-        public static string StartMenuPath { get { return Path.Combine(TestHome != null ? Path.Combine(TestHome, "startmenu") : Environment.GetFolderPath(Environment.SpecialFolder.Programs), "SwitchDeck.lnk"); } }
+        public static string IconPath { get { return Path.Combine(LocalDir, "Switchsmith.ico"); } }
+        public static string DesktopPath { get { return Path.Combine(TestHome != null ? Path.Combine(TestHome, "desktop") : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Switchsmith.lnk"); } }
+        public static string StartMenuPath { get { return Path.Combine(TestHome != null ? Path.Combine(TestHome, "startmenu") : Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Switchsmith.lnk"); } }
 
         public static bool HasDesktop { get { return File.Exists(DesktopPath); } }
         public static bool HasStartMenu { get { return File.Exists(StartMenuPath); } }
@@ -5652,7 +5652,7 @@ namespace SwitchDeck
             get { return string.Equals(Path.GetFullPath(Program.AppRoot).TrimEnd('\\'), Path.GetFullPath(DefaultTarget).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase); }
         }
 
-        private static string UninstallKey { get { return @"Software\Microsoft\Windows\CurrentVersion\Uninstall\SwitchDeck" + (TestHome != null ? "-Test" : ""); } }
+        private static string UninstallKey { get { return @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Switchsmith" + (TestHome != null ? "-Test" : ""); } }
 
         public static void Register(string target, string script)
         {
@@ -5662,7 +5662,7 @@ namespace SwitchDeck
                 string ico = Path.Combine(Path.Combine(target, "assets"), "icon.ico");
                 using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(UninstallKey))
                 {
-                    k.SetValue("DisplayName", "SwitchDeck");
+                    k.SetValue("DisplayName", "Switchsmith");
                     k.SetValue("DisplayVersion", Program.Version);
                     k.SetValue("DisplayIcon", File.Exists(ico) ? ico : IconPath);
                     k.SetValue("InstallLocation", target);
@@ -5782,14 +5782,14 @@ namespace SwitchDeck
             string src = Program.AppRoot;
             Directory.CreateDirectory(target);
             Directory.CreateDirectory(Path.Combine(target, "app"));
-            File.Copy(Path.Combine(src, "SwitchDeck.cmd"), Path.Combine(target, "SwitchDeck.cmd"), true);
-            File.Copy(Program.Script, Path.Combine(Path.Combine(target, "app"), "SwitchDeck.ps1"), true);
+            File.Copy(Path.Combine(src, "Switchsmith.cmd"), Path.Combine(target, "Switchsmith.cmd"), true);
+            File.Copy(Program.Script, Path.Combine(Path.Combine(target, "app"), "Switchsmith.ps1"), true);
             CopyDir(Path.Combine(src, "assets"), Path.Combine(target, "assets"), true);
             string dataSrc = Path.Combine(Program.Root, "data");
             string dataDst = Path.Combine(target, "data");
             if (Directory.Exists(dataSrc) && !Directory.Exists(dataDst)) CopyDir(dataSrc, dataDst, false);
             Log.Info("Installed to " + target);
-            return Path.Combine(Path.Combine(target, "app"), "SwitchDeck.ps1");
+            return Path.Combine(Path.Combine(target, "app"), "Switchsmith.ps1");
         }
 
         private static void CopyDir(string from, string to, bool overwrite)
@@ -5839,7 +5839,7 @@ namespace SwitchDeck
                 if (Program.Packaged)
                 {
                     st.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe") });
-                    st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] { "shell:AppsFolder\\" + Program.PackageFamily + "!SwitchDeck" });
+                    st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] { "shell:AppsFolder\\" + Program.PackageFamily + "!Switchsmith" });
                     st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { Program.DataDir });
                 }
                 else
@@ -5849,7 +5849,7 @@ namespace SwitchDeck
                         "--headless \"" + Path.Combine(sys, @"WindowsPowerShell\v1.0\powershell.exe") + "\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\"" });
                     st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { root });
                 }
-                st.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "SwitchDeck" });
+                st.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "Switchsmith" });
                 st.InvokeMember("WindowStyle", BindingFlags.SetProperty, null, sc, new object[] { Program.Packaged ? 1 : 7 });
                 st.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { IconPath + ",0" });
                 st.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
@@ -5964,7 +5964,7 @@ namespace SwitchDeck
             ImageBox logo = new ImageBox(Icons.App(Ui.D(56)));
             logo.Location = new Point(L0, Ui.D(20));
             Body.Controls.Add(logo);
-            Label name = Ui.Label("SwitchDeck", Fonts.Head(21f * Ui.Sc), p.Text);
+            Label name = Ui.Label("Switchsmith", Fonts.Head(21f * Ui.Sc), p.Text);
             name.Location = new Point(Ui.D(96), Ui.D(18));
             Body.Controls.Add(name);
             AddLabel(Body, L.T("about"), Ui.D(98), Ui.D(52), Ui.D(430), false);
@@ -6028,7 +6028,7 @@ namespace SwitchDeck
                 d.Description = L.T("pickInstallFolder");
                 d.SelectedPath = Path.GetDirectoryName(target);
                 if (d.ShowDialog(this) != DialogResult.OK) return;
-                target = Path.GetFileName(d.SelectedPath).Equals("SwitchDeck", StringComparison.OrdinalIgnoreCase) ? d.SelectedPath : Path.Combine(d.SelectedPath, "SwitchDeck");
+                target = Path.GetFileName(d.SelectedPath).Equals("Switchsmith", StringComparison.OrdinalIgnoreCase) ? d.SelectedPath : Path.Combine(d.SelectedPath, "Switchsmith");
                 pathLabel.Text = target;
                 Pick(true);
             }
@@ -6101,7 +6101,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class JObj : Dictionary<string, object>
     {
@@ -6360,7 +6360,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal static class L
     {
@@ -6403,8 +6403,8 @@ namespace SwitchDeck
             { "all", new[] { "All", "Tous" } },
             { "none", new[] { "None", "Aucun" } },
             { "trust", new[] { "Trust and connect", "Faire confiance" } },
-            { "quit", new[] { "Close SwitchDeck", "Fermer SwitchDeck" } },
-            { "quitTitle", new[] { "Close SwitchDeck?", "Fermer SwitchDeck ?" } },
+            { "quit", new[] { "Close Switchsmith", "Fermer Switchsmith" } },
+            { "quitTitle", new[] { "Close Switchsmith?", "Fermer Switchsmith ?" } },
             { "quitText", new[] { "{0} connection(s) are still open. They will be closed.", "{0} connexion(s) encore ouverte(s). Elles seront fermées." } },
             { "oops", new[] { "Something went wrong", "Un problème est survenu" } },
             { "today", new[] { "Today", "Aujourd'hui" } },
@@ -6419,7 +6419,7 @@ namespace SwitchDeck
             { "noSwitchesTitle", new[] { "No switches yet", "Aucun switch" } },
             { "noSwitchesText", new[] { "Add your first switch to get started.", "Ajoute ton premier switch pour commencer." } },
             { "noGroup", new[] { "Other", "Autres" } },
-            { "welcomeTitle", new[] { "Welcome to SwitchDeck", "Bienvenue dans SwitchDeck" } },
+            { "welcomeTitle", new[] { "Welcome to Switchsmith", "Bienvenue dans Switchsmith" } },
             { "pickTitle", new[] { "Pick a switch", "Choisis un switch" } },
             { "pickText", new[] { "Select a switch in the list to connect or see its details.", "Sélectionne un switch dans la liste pour t'y connecter ou voir ses détails." } },
             { "welcomeText", new[] { "Add a switch, then connect to it or deploy a template on its ports.", "Ajoute un switch, puis connecte-toi ou déploie un modèle sur ses ports." } },
@@ -6443,35 +6443,35 @@ namespace SwitchDeck
             { "deployCount", new[] { "Deploy on {0} ports", "Déployer sur {0} ports" } },
             { "plateHint", new[] { "Click ports to select them, then deploy a template on them.", "Clique sur des ports pour les sélectionner, puis déploie un modèle." } },
             { "noPortsTitle", new[] { "No ports yet", "Aucun port" } },
-            { "noPortsText", new[] { "SwitchDeck can read them from the switch, or you can type them yourself.", "SwitchDeck peut les lire sur le switch, ou tu peux les saisir toi-même." } },
+            { "noPortsText", new[] { "Switchsmith can read them from the switch, or you can type them yourself.", "Switchsmith peut les lire sur le switch, ou tu peux les saisir toi-même." } },
             { "addManually", new[] { "Add them myself", "Les saisir moi-même" } },
             { "deployHere", new[] { "Deploy here", "Déployer ici" } },
             { "sendBreak", new[] { "Send break", "Envoyer un break" } },
             { "openSessionLogs", new[] { "Open session logs", "Ouvrir les journaux de session" } },
             { "closeSession", new[] { "Close this session", "Fermer la session" } },
-            { "busyWait", new[] { "SwitchDeck is still typing on this switch. Wait or stop it first.", "SwitchDeck écrit encore sur ce switch. Attends ou arrête-le." } },
+            { "busyWait", new[] { "Switchsmith is still typing on this switch. Wait or stop it first.", "Switchsmith écrit encore sur ce switch. Attends ou arrête-le." } },
             { "stateConnected", new[] { "Connected", "Connecté" } },
             { "stateConnecting", new[] { "Connecting", "Connexion" } },
             { "stateClosed", new[] { "Disconnected", "Déconnecté" } },
             { "modeUser", new[] { "User mode", "Mode utilisateur" } },
             { "modeEnable", new[] { "Privileged mode", "Mode privilégié" } },
             { "modeConfig", new[] { "Configuration mode", "Mode configuration" } },
-            { "typing", new[] { "SwitchDeck is typing.", "SwitchDeck écrit." } },
+            { "typing", new[] { "Switchsmith is typing.", "Switchsmith écrit." } },
             { "switchAdded", new[] { "{0} added", "{0} ajouté" } },
             { "switchDeleted", new[] { "{0} deleted", "{0} supprimé" } },
             { "deleteSwitch", new[] { "Delete this switch?", "Supprimer ce switch ?" } },
-            { "deleteSwitchText", new[] { "{0} and its saved ports will be removed from SwitchDeck. Nothing changes on the switch itself.", "{0} et ses ports enregistrés seront retirés de SwitchDeck. Rien ne change sur le switch." } },
+            { "deleteSwitchText", new[] { "{0} and its saved ports will be removed from Switchsmith. Nothing changes on the switch itself.", "{0} et ses ports enregistrés seront retirés de Switchsmith. Rien ne change sur le switch." } },
 
             { "hostKeyTitle", new[] { "New switch key", "Nouvelle clé de switch" } },
-            { "hostKeyText", new[] { "This is the first SSH connection to {0}. Check that its key fingerprint is the one you expect:\n\n{1}\n\nSwitchDeck will remember it for next time.", "C'est la première connexion SSH à {0}. Vérifie que l'empreinte de sa clé est bien celle attendue :\n\n{1}\n\nSwitchDeck la retiendra pour la suite." } },
+            { "hostKeyText", new[] { "This is the first SSH connection to {0}. Check that its key fingerprint is the one you expect:\n\n{1}\n\nSwitchsmith will remember it for next time.", "C'est la première connexion SSH à {0}. Vérifie que l'empreinte de sa clé est bien celle attendue :\n\n{1}\n\nSwitchsmith la retiendra pour la suite." } },
             { "keyChangedTitle", new[] { "The switch key changed", "La clé du switch a changé" } },
             { "keyChangedText", new[] { "{0} answered with a different SSH key than last time. This is normal after a switch replacement or a new key, but it can also be a sign of an attack. Forget the old key and connect again?", "{0} a répondu avec une clé SSH différente de la dernière fois. C'est normal après un remplacement ou une nouvelle clé, mais cela peut aussi signaler une attaque. Oublier l'ancienne clé et se reconnecter ?" } },
             { "forgetKey", new[] { "Forget old key", "Oublier l'ancienne clé" } },
             { "passwordRejected", new[] { "The saved password was refused. Type it in the terminal or edit the switch.", "Le mot de passe enregistré a été refusé. Tape-le dans le terminal ou modifie le switch." } },
-            { "connectingTo", new[] { "SwitchDeck: connecting to {0} ({1})", "SwitchDeck : connexion à {0} ({1})" } },
-            { "connectFailed", new[] { "SwitchDeck: could not connect. {0}", "SwitchDeck : connexion impossible. {0}" } },
-            { "connectionClosed", new[] { "SwitchDeck: connection closed.", "SwitchDeck : connexion fermée." } },
-            { "connectionClosedWhy", new[] { "SwitchDeck: connection closed ({0}).", "SwitchDeck : connexion fermée ({0})." } },
+            { "connectingTo", new[] { "Switchsmith: connecting to {0} ({1})", "Switchsmith : connexion à {0} ({1})" } },
+            { "connectFailed", new[] { "Switchsmith: could not connect. {0}", "Switchsmith : connexion impossible. {0}" } },
+            { "connectionClosed", new[] { "Switchsmith: connection closed.", "Switchsmith : connexion fermée." } },
+            { "connectionClosedWhy", new[] { "Switchsmith: connection closed ({0}).", "Switchsmith : connexion fermée ({0})." } },
             { "noSsh", new[] { "The Windows SSH client was not found. Add it in Settings, Apps, Optional features, OpenSSH Client.", "Le client SSH de Windows est introuvable. Ajoute-le dans Paramètres, Applications, Fonctionnalités facultatives, Client OpenSSH." } },
             { "noAddress", new[] { "This switch has no address.", "Ce switch n'a pas d'adresse." } },
             { "notConnected", new[] { "The connection to the switch was lost.", "La connexion au switch a été perdue." } },
@@ -6490,9 +6490,9 @@ namespace SwitchDeck
             { "replacePortsText", new[] { "This switch has {0} saved ports and the switch reports {1}. Replace the saved list with what the switch reports?", "Ce switch a {0} ports enregistrés et le switch en annonce {1}. Remplacer la liste par celle du switch ?" } },
 
             { "portsAskTitle", new[] { "Ports of {0}", "Ports de {0}" } },
-            { "portsAskText", new[] { "SwitchDeck needs the list of ports to deploy templates. How do you want to add them?", "SwitchDeck a besoin de la liste des ports pour déployer des modèles. Comment veux-tu les ajouter ?" } },
+            { "portsAskText", new[] { "Switchsmith needs the list of ports to deploy templates. How do you want to add them?", "Switchsmith a besoin de la liste des ports pour déployer des modèles. Comment veux-tu les ajouter ?" } },
             { "portsAskDetect", new[] { "Detect automatically", "Détection automatique" } },
-            { "portsAskDetectText", new[] { "SwitchDeck runs show interfaces status and saves every physical port.", "SwitchDeck lance show interfaces status et enregistre chaque port physique." } },
+            { "portsAskDetectText", new[] { "Switchsmith runs show interfaces status and saves every physical port.", "Switchsmith lance show interfaces status et enregistre chaque port physique." } },
             { "portsAskManual", new[] { "Add them myself", "Les saisir moi-même" } },
             { "portsAskManualText", new[] { "Type them in the switch settings, with ranges like Gi1/0/1-48.", "Saisis-les dans les réglages du switch, avec des plages comme Gi1/0/1-48." } },
 
@@ -6517,7 +6517,7 @@ namespace SwitchDeck
             { "legacyTip", new[] { "Turns on the older SSH algorithms that switches on IOS 12 and early IOS 15 still use.", "Active les anciens algorithmes SSH encore utilisés par les switchs en IOS 12 et premières IOS 15." } },
             { "ciscoDefault", new[] { "Cisco default", "Par défaut Cisco" } },
             { "serialHint", new[] { "8 data bits, no parity, 1 stop bit, no flow control.", "8 bits de données, sans parité, 1 bit d'arrêt, sans contrôle de flux." } },
-            { "demoHint", new[] { "A simulated Catalyst for trying SwitchDeck safely.", "Un Catalyst simulé pour essayer SwitchDeck sans risque." } },
+            { "demoHint", new[] { "A simulated Catalyst for trying Switchsmith safely.", "Un Catalyst simulé pour essayer Switchsmith sans risque." } },
             { "resetLab", new[] { "Reset lab switch", "Réinitialiser" } },
             { "resetLabText", new[] { "The lab switch goes back to its factory configuration. Its saved configuration is erased.", "Le switch de test revient à sa configuration d'usine. Sa configuration enregistrée est effacée." } },
             { "loginTitle", new[] { "Login", "Identifiants" } },
@@ -6526,14 +6526,14 @@ namespace SwitchDeck
             { "addPortsHint", new[] { "Separate with commas. Ranges work: Gi1/0/1-48, Te1/1/1-4, Po1", "Sépare par des virgules. Les plages marchent : Gi1/0/1-48, Te1/1/1-4, Po1" } },
             { "badPorts", new[] { "Not understood: {0}", "Non compris : {0}" } },
             { "portsAdded", new[] { "{0} ports added", "{0} ports ajoutés" } },
-            { "noPortsDialog", new[] { "Add ports above, or connect and let SwitchDeck detect them.", "Ajoute des ports ci-dessus, ou connecte-toi et laisse SwitchDeck les détecter." } },
+            { "noPortsDialog", new[] { "Add ports above, or connect and let Switchsmith detect them.", "Ajoute des ports ci-dessus, ou connecte-toi et laisse Switchsmith les détecter." } },
             { "noPortsShort", new[] { "No ports", "Aucun port" } },
             { "portCount", new[] { "{0} ports   {1}", "{0} ports   {1}" } },
             { "removeAll", new[] { "Remove all", "Tout retirer" } },
             { "removeAllText", new[] { "Remove the {0} saved ports from this switch?", "Retirer les {0} ports enregistrés de ce switch ?" } },
             { "noDescription", new[] { "No description", "Sans description" } },
             { "descriptionOf", new[] { "Description of {0}", "Description de {0}" } },
-            { "descriptionHint", new[] { "Shown next to the port in SwitchDeck.", "Affichée à côté du port dans SwitchDeck." } },
+            { "descriptionHint", new[] { "Shown next to the port in Switchsmith.", "Affichée à côté du port dans Switchsmith." } },
             { "otherPorts", new[] { "Other", "Autres" } },
             { "trunk", new[] { "trunk", "trunk" } },
 
@@ -6562,7 +6562,7 @@ namespace SwitchDeck
             { "nameTaken", new[] { "Another template already has this name", "Un autre modèle porte déjà ce nom" } },
             { "commandsNeeded", new[] { "Add at least one command", "Ajoute au moins une commande" } },
             { "checkCommands", new[] { "Check this command", "Vérifie cette commande" } },
-            { "badLineText", new[] { "\"{0}\" is not an interface command. SwitchDeck already enters and leaves the interface and configuration mode for you.", "\"{0}\" n'est pas une commande d'interface. SwitchDeck entre et sort déjà de l'interface et du mode configuration pour toi." } },
+            { "badLineText", new[] { "\"{0}\" is not an interface command. Switchsmith already enters and leaves the interface and configuration mode for you.", "\"{0}\" n'est pas une commande d'interface. Switchsmith entre et sort déjà de l'interface et du mode configuration pour toi." } },
             { "saveAnyway", new[] { "Save anyway", "Enregistrer quand même" } },
             { "templateSaved", new[] { "{0} saved", "{0} enregistré" } },
             { "templateDeleted", new[] { "{0} deleted", "{0} supprimé" } },
@@ -6577,7 +6577,7 @@ namespace SwitchDeck
             { "pickSwitch", new[] { "Choose a switch", "Choisis un switch" } },
             { "pickTemplate", new[] { "Choose a template", "Choisis un modèle" } },
             { "hostConnected", new[] { "Connected", "Connecté" } },
-            { "hostWillConnect", new[] { "SwitchDeck connects when you deploy", "SwitchDeck se connecte au déploiement" } },
+            { "hostWillConnect", new[] { "Switchsmith connects when you deploy", "Switchsmith se connecte au déploiement" } },
             { "valuesTitle", new[] { "Values", "Valeurs" } },
             { "modeTitle", new[] { "How to send it", "Méthode d'envoi" } },
             { "modeRange", new[] { "Range", "Plage" } },
@@ -6601,7 +6601,7 @@ namespace SwitchDeck
             { "noneSelected", new[] { "No port selected", "Aucun port sélectionné" } },
             { "selectedCount", new[] { "{0} selected", "{0} sélectionnés" } },
             { "unknownPorts", new[] { "Not on this switch: {0}", "Absent de ce switch : {0}" } },
-            { "deployNoPorts", new[] { "This switch has no saved ports yet. Add them in its settings, or connect once and let SwitchDeck read them.", "Ce switch n'a pas encore de ports enregistrés. Ajoute-les dans ses réglages, ou connecte-toi une fois pour que SwitchDeck les lise." } },
+            { "deployNoPorts", new[] { "This switch has no saved ports yet. Add them in its settings, or connect once and let Switchsmith read them.", "Ce switch n'a pas encore de ports enregistrés. Ajoute-les dans ses réglages, ou connecte-toi une fois pour que Switchsmith les lise." } },
             { "goToSwitch", new[] { "Open the switch", "Ouvrir le switch" } },
             { "viewPreview", new[] { "Commands", "Commandes" } },
             { "viewResults", new[] { "Results", "Résultats" } },
@@ -6616,10 +6616,10 @@ namespace SwitchDeck
             { "deployAgain", new[] { "Deploy again", "Redéployer" } },
             { "fillValue", new[] { "Fill in {0}", "Remplis {0}" } },
             { "confirmTitle", new[] { "Deploy now?", "Déployer maintenant ?" } },
-            { "confirmText", new[] { "{0} will be applied to {1} ports on {2}:\n{3}\n\nSwitchDeck will type {4} commands.", "{0} sera appliqué à {1} ports sur {2} :\n{3}\n\nSwitchDeck tapera {4} commandes." } },
+            { "confirmText", new[] { "{0} will be applied to {1} ports on {2}:\n{3}\n\nSwitchsmith will type {4} commands.", "{0} sera appliqué à {1} ports sur {2} :\n{3}\n\nSwitchsmith tapera {4} commandes." } },
             { "confirmWrite", new[] { "The change is then saved to the startup configuration.", "Le changement sera ensuite enregistré dans la configuration de démarrage." } },
             { "noResultsTitle", new[] { "No results yet", "Pas encore de résultats" } },
-            { "noResultsText", new[] { "They show up here while SwitchDeck deploys.", "Ils s'affichent ici pendant le déploiement." } },
+            { "noResultsText", new[] { "They show up here while Switchsmith deploys.", "Ils s'affichent ici pendant le déploiement." } },
             { "openHistory", new[] { "History", "Historique" } },
             { "rollback", new[] { "Roll back", "Revenir en arrière" } },
             { "newDeploy", new[] { "New", "Nouveau" } },
@@ -6658,7 +6658,7 @@ namespace SwitchDeck
             { "rollbackTitle", new[] { "Roll back these ports?", "Revenir en arrière sur ces ports ?" } },
             { "rollbackText", new[] { "{0} ports on {1} will be reset and get back the configuration they had before:\n{2}", "{0} ports sur {1} seront réinitialisés et retrouveront leur configuration d'avant :\n{2}" } },
             { "rollbackEmpty", new[] { "{0} ports had no configuration recorded before, so they go back to default.", "{0} ports n'avaient aucune configuration enregistrée : ils reviennent à la configuration par défaut." } },
-            { "rollbackNoHost", new[] { "This switch is no longer in SwitchDeck.", "Ce switch n'est plus dans SwitchDeck." } },
+            { "rollbackNoHost", new[] { "This switch is no longer in Switchsmith.", "Ce switch n'est plus dans Switchsmith." } },
             { "rollbackNothing", new[] { "Nothing to roll back", "Rien à annuler" } },
             { "rollbackOf", new[] { "Roll back of {0}", "Retour arrière de {0}" } },
             { "rollbackStarted", new[] { "Rolling back", "Retour arrière en cours" } },
@@ -6676,24 +6676,24 @@ namespace SwitchDeck
             { "closing", new[] { "Closing...", "Fermeture..." } },
             { "uninstalling", new[] { "Uninstalling...", "Désinstallation..." } },
             { "uninstall", new[] { "Uninstall", "Désinstaller" } },
-            { "uninstallRow", new[] { "Uninstall SwitchDeck", "Désinstaller SwitchDeck" } },
-            { "uninstallRowHint", new[] { "Removes SwitchDeck from this PC.", "Retire SwitchDeck de ce PC." } },
-            { "uninstallTitle", new[] { "Uninstall SwitchDeck?", "Désinstaller SwitchDeck ?" } },
+            { "uninstallRow", new[] { "Uninstall Switchsmith", "Désinstaller Switchsmith" } },
+            { "uninstallRowHint", new[] { "Removes Switchsmith from this PC.", "Retire Switchsmith de ce PC." } },
+            { "uninstallTitle", new[] { "Uninstall Switchsmith?", "Désinstaller Switchsmith ?" } },
             { "uninstallText", new[] { "This removes the shortcuts, the cache and the installed copy in {0}, with its switches and templates. Export your templates first if you want to keep them.", "Cela retire les raccourcis, le cache et la copie installée dans {0}, avec ses switchs et modèles. Exporte tes modèles avant si tu veux les garder." } },
             { "uninstallTextNoCopy", new[] { "This removes the shortcuts and the cache from this PC.", "Cela retire les raccourcis et le cache de ce PC." } },
             { "uninstallTextHere", new[] { "The folder you are running it from is not deleted: {0}", "Le dossier depuis lequel il est lancé n'est pas supprimé : {0}" } },
             { "installHereTitle", new[] { "Install on this PC (recommended)", "Installer sur ce PC (recommandé)" } },
-            { "installHereText", new[] { "SwitchDeck is copied here, so you can delete the downloaded folder.", "SwitchDeck est copié ici, tu pourras supprimer le dossier téléchargé." } },
+            { "installHereText", new[] { "Switchsmith is copied here, so you can delete the downloaded folder.", "Switchsmith est copié ici, tu pourras supprimer le dossier téléchargé." } },
             { "runHereTitle", new[] { "Run from this folder", "Lancer depuis ce dossier" } },
             { "runHereText", new[] { "Nothing is copied. Keep this folder where it is.", "Rien n'est copié. Garde ce dossier à sa place." } },
             { "change", new[] { "Change", "Modifier" } },
-            { "pickInstallFolder", new[] { "Where should SwitchDeck be installed?", "Où installer SwitchDeck ?" } },
-            { "installFailed", new[] { "Could not install SwitchDeck", "Impossible d'installer SwitchDeck" } },
-            { "welcomeInstallTitle", new[] { "Welcome to SwitchDeck", "Bienvenue dans SwitchDeck" } },
-            { "welcomeInstallText", new[] { "Set up SwitchDeck on this PC", "Installer SwitchDeck sur ce PC" } },
-            { "welcomeInstallHint", new[] { "Nothing is copied: the shortcuts open SwitchDeck from where it is now. You can change this later in Settings.", "Rien n'est copié : les raccourcis ouvrent SwitchDeck là où il se trouve. Tu pourras changer cela plus tard dans les Paramètres." } },
+            { "pickInstallFolder", new[] { "Where should Switchsmith be installed?", "Où installer Switchsmith ?" } },
+            { "installFailed", new[] { "Could not install Switchsmith", "Impossible d'installer Switchsmith" } },
+            { "welcomeInstallTitle", new[] { "Welcome to Switchsmith", "Bienvenue dans Switchsmith" } },
+            { "welcomeInstallText", new[] { "Set up Switchsmith on this PC", "Installer Switchsmith sur ce PC" } },
+            { "welcomeInstallHint", new[] { "Nothing is copied: the shortcuts open Switchsmith from where it is now. You can change this later in Settings.", "Rien n'est copié : les raccourcis ouvrent Switchsmith là où il se trouve. Tu pourras changer cela plus tard dans les Paramètres." } },
             { "shortcutDesktop", new[] { "Shortcut on the desktop", "Raccourci sur le bureau" } },
-            { "shortcutStart", new[] { "SwitchDeck in the Start menu", "SwitchDeck dans le menu Démarrer" } },
+            { "shortcutStart", new[] { "Switchsmith in the Start menu", "Switchsmith dans le menu Démarrer" } },
             { "setShortcuts", new[] { "This PC", "Ce PC" } },
             { "notNow", new[] { "Not now", "Pas maintenant" } },
             { "installOpen", new[] { "Install and open", "Installer et ouvrir" } },
@@ -6707,21 +6707,21 @@ namespace SwitchDeck
             { "portsOf", new[] { "Ports of {0}", "Ports de {0}" } },
             { "resultsTitle", new[] { "{0} on {1}", "{0} sur {1}" } },
             { "otherPorts2", new[] { "Other ports", "Autres ports" } },
-            { "quitOne", new[] { "A session is still open. Closing SwitchDeck disconnects it.", "Une session est encore ouverte. Fermer SwitchDeck la déconnecte." } },
-            { "quitMany", new[] { "{0} sessions are still open. Closing SwitchDeck disconnects them.", "{0} sessions sont encore ouvertes. Fermer SwitchDeck les déconnecte." } },
+            { "quitOne", new[] { "A session is still open. Closing Switchsmith disconnects it.", "Une session est encore ouverte. Fermer Switchsmith la déconnecte." } },
+            { "quitMany", new[] { "{0} sessions are still open. Closing Switchsmith disconnects them.", "{0} sessions sont encore ouvertes. Fermer Switchsmith les déconnecte." } },
             { "importExport", new[] { "Import and export", "Importer et exporter" } },
             { "exportThis", new[] { "Export this template", "Exporter ce modèle" } },
             { "exportAll", new[] { "Export all templates", "Exporter tous les modèles" } },
             { "importTemplates", new[] { "Import templates", "Importer des modèles" } },
-            { "templateFiles", new[] { "SwitchDeck templates", "Modèles SwitchDeck" } },
+            { "templateFiles", new[] { "Switchsmith templates", "Modèles Switchsmith" } },
             { "exportedOne", new[] { "{0} exported", "{0} exporté" } },
             { "exportedMany", new[] { "{0} templates exported", "{0} modèles exportés" } },
             { "importedTemplates", new[] { "{0} templates imported", "{0} modèles importés" } },
-            { "notTemplateFile", new[] { "{0} is not a SwitchDeck file.", "{0} n'est pas un fichier SwitchDeck." } },
+            { "notTemplateFile", new[] { "{0} is not a Switchsmith file.", "{0} n'est pas un fichier Switchsmith." } },
             { "missingValueTitle", new[] { "A value is missing", "Une valeur manque" } },
             { "missingValueText", new[] { "{0} has no value in the template {1}. Set it in the Templates tab, then deploy again.", "{0} n'a pas de valeur dans le modèle {1}. Renseigne-la dans l'onglet Modèles, puis redéploie." } },
             { "fieldPorts", new[] { "Ports", "Ports" } },
-            { "portsFieldHint", new[] { "Ranges work, like Gi1/0/1-48, Te1/1/1-4. Leave empty and SwitchDeck offers to read them on the first connection.", "Les plages marchent, comme Gi1/0/1-48, Te1/1/1-4. Laisse vide et SwitchDeck proposera de les lire à la première connexion." } },
+            { "portsFieldHint", new[] { "Ranges work, like Gi1/0/1-48, Te1/1/1-4. Leave empty and Switchsmith offers to read them on the first connection.", "Les plages marchent, comme Gi1/0/1-48, Te1/1/1-4. Laisse vide et Switchsmith proposera de les lire à la première connexion." } },
             { "passwordHint", new[] { "Also used as the enable secret.", "Sert aussi de mot de passe enable." } },
             { "demoPasswordHint", new[] { "Enable secret of the lab switch. The default is cisco.", "Mot de passe enable du switch de test. Par défaut : cisco." } },
             { "setData", new[] { "Switches and templates", "Switchs et modèles" } },
@@ -6734,7 +6734,7 @@ namespace SwitchDeck
             { "exported", new[] { "{0} switches and {1} templates exported", "{0} switchs et {1} modèles exportés" } },
             { "imported", new[] { "{0} switches and {1} templates added", "{0} switchs et {1} modèles ajoutés" } },
             { "importFailed", new[] { "This file could not be read", "Impossible de lire ce fichier" } },
-            { "importNothing", new[] { "Everything in this file is already in SwitchDeck", "Tout ce fichier est déjà dans SwitchDeck" } },
+            { "importNothing", new[] { "Everything in this file is already in Switchsmith", "Tout ce fichier est déjà dans Switchsmith" } },
             { "quickCommands", new[] { "Commands", "Commandes" } },
             { "writeTitle", new[] { "Save the configuration?", "Enregistrer la configuration ?" } },
             { "writeText", new[] { "write memory copies the running configuration of {0} to its startup configuration.", "write memory copie la configuration en cours de {0} dans sa configuration de démarrage." } },
@@ -6871,7 +6871,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal delegate void ItemPainter(Graphics g, Rectangle r, object item, bool selected, bool hover);
 
@@ -7184,7 +7184,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class MainForm : Form
     {
@@ -7213,7 +7213,7 @@ namespace SwitchDeck
             AutoScaleMode = AutoScaleMode.None;
             DoubleBuffered = true;
             KeyPreview = true;
-            Text = "SwitchDeck";
+            Text = "Switchsmith";
             Icon = Icons.MakeIcon(Math.Max(32, Ui.D(32)));
             Settings s = Store.Settings;
             Rectangle work = Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -7434,7 +7434,7 @@ namespace SwitchDeck
             if (header == null) return;
             int hh = Ui.D(64);
             header.Bounds = new Rectangle(0, 0, ClientSize.Width, hh);
-            int x = Ui.D(64) + Ui.Measure("SwitchDeck", Fonts.Head(18f * Ui.Sc)).Width + Ui.D(22);
+            int x = Ui.D(64) + Ui.Measure("Switchsmith", Fonts.Head(18f * Ui.Sc)).Width + Ui.D(22);
             int buttons = Ui.D(14) + 3 * Ui.D(34) + Ui.D(18);
             foreach (TabPill t in pills) t.SetCompact(false);
             int need = 0;
@@ -7490,7 +7490,7 @@ namespace SwitchDeck
             Palette p = Theme.P;
             Icons.Smooth(g);
             g.DrawImage(logo, Ui.D(22), (header.Height - logo.Height) / 2);
-            Ui.Text(g, "SwitchDeck", Fonts.Head(18f * Ui.Sc), new Rectangle(Ui.D(62), 0, Ui.D(200), header.Height), p.Text, Ui.Left);
+            Ui.Text(g, "Switchsmith", Fonts.Head(18f * Ui.Sc), new Rectangle(Ui.D(62), 0, Ui.D(200), header.Height), p.Text, Ui.Left);
             using (Pen pen = new Pen(p.Border, Math.Max(1f, (float)Math.Floor(Ui.Sc))))
                 g.DrawLine(pen, 0, header.Height - 1, header.Width, header.Height - 1);
         }
@@ -7642,7 +7642,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class PortInfo
     {
@@ -8175,7 +8175,7 @@ using System;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     [StructLayout(LayoutKind.Sequential)]
     internal struct RECT
@@ -8306,7 +8306,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class PortName : IComparable<PortName>
     {
@@ -8562,14 +8562,14 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("SwitchDeck")]
+[assembly: AssemblyTitle("Switchsmith")]
 [assembly: AssemblyVersion("1.1.0.0")]
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     public static class Program
     {
-        private static readonly string Id = "Local\\SwitchDeck-6c1e2f94" + (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SWITCHDECK_HOME")) ? "" : "-test");
+        private static readonly string Id = "Local\\Switchsmith-6c1e2f94" + (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SWITCHSMITH_HOME")) ? "" : "-test");
         internal static string Script;
         internal static string Root;
         internal static bool IsExe;
@@ -8593,7 +8593,7 @@ namespace SwitchDeck
         {
             IsExe = true;
             PackageFamily = FindPackage();
-            string home = Environment.GetEnvironmentVariable("SWITCHDECK_HOME");
+            string home = Environment.GetEnvironmentVariable("SWITCHSMITH_HOME");
             if (Packaged) home = Path.Combine(Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages"), PackageFamily), "LocalState");
             try { return Run(exe, args, Path.GetDirectoryName(exe), home); }
             finally { CloseSplash(); }
@@ -8605,8 +8605,15 @@ namespace SwitchDeck
             {
                 string to = DataDir;
                 if (File.Exists(Path.Combine(to, "hosts.json")) || File.Exists(Path.Combine(to, "templates.json"))) return;
-                string from = Path.Combine(Path.Combine(Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"), "SwitchDeck"), "data"));
-                if (!File.Exists(Path.Combine(from, "hosts.json")) && !File.Exists(Path.Combine(from, "templates.json"))) return;
+                string programs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs");
+                string from = null;
+                foreach (string name in Packaged ? new[] { "Switchsmith", "SwitchDeck" } : new[] { "SwitchDeck" })
+                {
+                    string d = Path.Combine(Path.Combine(programs, name), "data");
+                    if (string.Equals(Path.GetFullPath(d).TrimEnd('\\'), Path.GetFullPath(to).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) continue;
+                    if (File.Exists(Path.Combine(d, "hosts.json")) || File.Exists(Path.Combine(d, "templates.json"))) { from = d; break; }
+                }
+                if (from == null) return;
                 Directory.CreateDirectory(to);
                 foreach (string f in Directory.GetFiles(from))
                 {
@@ -8681,12 +8688,12 @@ namespace SwitchDeck
                 }
                 sp.Close();
             }
-            Log.Info(uninstall ? "SwitchDeck uninstalled" : "SwitchDeck closed");
+            Log.Info(uninstall ? "Switchsmith uninstalled" : "Switchsmith closed");
         }
 
         private static int Run(string scriptPath, string[] args)
         {
-            return Run(scriptPath, args, Path.GetDirectoryName(Path.GetDirectoryName(scriptPath)), Environment.GetEnvironmentVariable("SWITCHDECK_HOME"));
+            return Run(scriptPath, args, Path.GetDirectoryName(Path.GetDirectoryName(scriptPath)), Environment.GetEnvironmentVariable("SWITCHSMITH_HOME"));
         }
 
         private static int Run(string scriptPath, string[] args, string appRoot, string home)
@@ -8699,7 +8706,7 @@ namespace SwitchDeck
             List<string> a = new List<string>(args ?? new string[0]);
             int si = a.IndexOf("--store-images");
             if (si >= 0 && si + 1 < a.Count) { Install.WriteStoreImages(a[si + 1]); return 0; }
-            if (Packaged) Migrate();
+            if (Packaged || string.IsNullOrEmpty(home)) Migrate();
             if (a.Contains("--exit")) { Signal(Id + "-exit"); return 0; }
             int wa = a.IndexOf("--write-assets");
             if (wa >= 0 && wa + 1 < a.Count) { Install.WriteAssets(a[wa + 1]); return 0; }
@@ -8751,7 +8758,7 @@ namespace SwitchDeck
                     try { Dialogs.Problem(MainForm.Instance, L.T("oops"), e.Exception.Message); } catch { }
                 };
                 AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e) { Log.Error("Fatal: " + e.ExceptionObject); };
-                Log.Info("SwitchDeck " + Version + " started");
+                Log.Info("Switchsmith " + Version + " started");
 
                 using (EventWaitHandle show = new EventWaitHandle(false, EventResetMode.AutoReset, Id + "-show"))
                 using (EventWaitHandle exit = new EventWaitHandle(false, EventResetMode.AutoReset, Id + "-exit"))
@@ -8858,7 +8865,7 @@ namespace SwitchDeck
             try
             {
                 DateTime limit = DateTime.Now.Date.AddDays(-13);
-                foreach (string f in Directory.GetFiles(Program.LogsDir, "SwitchDeck*.log"))
+                foreach (string f in Directory.GetFiles(Program.LogsDir, "Switchsmith*.log"))
                 {
                     string n = Path.GetFileNameWithoutExtension(f);
                     DateTime d = DateTime.MinValue;
@@ -8877,7 +8884,7 @@ namespace SwitchDeck
                 {
                     if (Program.Root == null) return;
                     Directory.CreateDirectory(Program.LogsDir);
-                    string path = Path.Combine(Program.LogsDir, "SwitchDeck-" + DateTime.Now.ToString("yyyy-MM-dd") + ".log");
+                    string path = Path.Combine(Program.LogsDir, "Switchsmith-" + DateTime.Now.ToString("yyyy-MM-dd") + ".log");
                     if (path != current) { current = path; Prune(); }
                     File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + level + " " + message + Environment.NewLine, Encoding.UTF8);
                 }
@@ -8966,7 +8973,7 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal static class SelfTest
     {
@@ -8987,7 +8994,7 @@ namespace SwitchDeck
 
         public static int SshTest(int port)
         {
-            string home = Path.Combine(Path.GetTempPath(), "switchdeck-sshtest-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            string home = Path.Combine(Path.GetTempPath(), "switchsmith-sshtest-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Program.Root = home;
             Store.Settings = new Settings();
             Store.Settings.SessionLogs = true;
@@ -9070,7 +9077,7 @@ namespace SwitchDeck
 
         public static int Run()
         {
-            string home = Path.Combine(Path.GetTempPath(), "switchdeck-selftest-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            string home = Path.Combine(Path.GetTempPath(), "switchsmith-selftest-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Program.Root = home;
             Store.Settings = new Settings();
             Store.Settings.SessionLogs = false;
@@ -9201,7 +9208,7 @@ namespace SwitchDeck
             string ico = Path.Combine(dir, "t.ico");
             Install.WriteIcon(ico);
             using (Icon i = new Icon(ico, 48, 48)) Eq(i.Width, 48, "ico 48");
-            Program.Script = @"C:\Test Folder\app\SwitchDeck.ps1";
+            Program.Script = @"C:\Test Folder\app\Switchsmith.ps1";
             Program.AppRoot = @"C:\Test Folder";
             string lnk = Path.Combine(dir, "t.lnk");
             typeof(Install).GetMethod("Create", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).Invoke(null, new object[] { lnk, Program.Script, Program.AppRoot });
@@ -9211,7 +9218,7 @@ namespace SwitchDeck
             object sc = t.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
             string target = (string)sc.GetType().InvokeMember("TargetPath", System.Reflection.BindingFlags.GetProperty, null, sc, null);
             string args = (string)sc.GetType().InvokeMember("Arguments", System.Reflection.BindingFlags.GetProperty, null, sc, null);
-            Ok(target.ToLowerInvariant().EndsWith("conhost.exe") && args.Contains("--headless") && args.Contains("SwitchDeck.ps1"), "shortcut target");
+            Ok(target.ToLowerInvariant().EndsWith("conhost.exe") && args.Contains("--headless") && args.Contains("Switchsmith.ps1"), "shortcut target");
         }
 
         private static void TestDemo()
@@ -9492,7 +9499,7 @@ namespace SwitchDeck
                     DialogShot(f, new HostDialog(lab), Path.Combine(dir, theme + "-dlg-host.png"));
                     DialogShot(f, new HostDialog(null), Path.Combine(dir, theme + "-dlg-host-new.png"));
                     if (lab != null) DialogShot(f, new ChoiceForm(lab), Path.Combine(dir, theme + "-dlg-choice.png"));
-                    DialogShot(f, new MessageForm("Deploy now?", "Wifi-Hotspot will be applied to 12 ports on Lab Core 9300:\nGi1/0/3-9, Gi1/0/11\n\nSwitchDeck will type 24 commands.", "rocket_launch", Theme.P.Orange, Theme.P.OrangeSoft, false, "Deploy on 12 ports", "Cancel", false), Path.Combine(dir, theme + "-dlg-confirm.png"));
+                    DialogShot(f, new MessageForm("Deploy now?", "Wifi-Hotspot will be applied to 12 ports on Lab Core 9300:\nGi1/0/3-9, Gi1/0/11\n\nSwitchsmith will type 24 commands.", "rocket_launch", Theme.P.Orange, Theme.P.OrangeSoft, false, "Deploy on 12 ports", "Cancel", false), Path.Combine(dir, theme + "-dlg-confirm.png"));
                     StringBuilder cmds = new StringBuilder();
                     cmds.AppendLine("configure terminal");
                     for (int i = 1; i <= 20; i++) { cmds.AppendLine("interface Gi1/0/" + i); cmds.AppendLine(" description Wifi-Hotspot"); cmds.AppendLine(" switchport mode trunk"); cmds.AppendLine(" exit"); }
@@ -9616,7 +9623,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal enum SessionState { Connecting, Connected, Closed }
 
@@ -10125,7 +10132,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal static class Sessions
     {
@@ -10249,7 +10256,7 @@ using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class SettingsPage : Pane, IPage
     {
@@ -10475,7 +10482,7 @@ namespace SwitchDeck
             int y = Math.Max(Ui.D(28), (Height - total) / 2);
             using (Bitmap icon = Icons.App(Ui.D(96))) g.DrawImage(icon, (w - icon.Width) / 2, y);
             y += Ui.D(96) + Ui.D(18);
-            Ui.Text(g, "SwitchDeck", Fonts.Head(26f * Ui.Sc), new Rectangle(0, y, w, Ui.D(34)), p.Text, Ui.Center);
+            Ui.Text(g, "Switchsmith", Fonts.Head(26f * Ui.Sc), new Rectangle(0, y, w, Ui.D(34)), p.Text, Ui.Center);
             y += Ui.D(34);
             Ui.Text(g, L.F("version", Program.Version), Fonts.Body(13.5f * Ui.Sc), new Rectangle(0, y, w, Ui.D(22)), p.Muted, Ui.Center);
             y += Ui.D(26) + Ui.D(20);
@@ -10510,7 +10517,7 @@ using System;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class SplashForm : Form
     {
@@ -10523,7 +10530,7 @@ namespace SwitchDeck
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
             ShowInTaskbar = true;
-            Text = "SwitchDeck";
+            Text = "Switchsmith";
             BackColor = Theme.Charcoal;
             DoubleBuffered = true;
             AutoScaleMode = AutoScaleMode.None;
@@ -10551,7 +10558,7 @@ namespace SwitchDeck
             Icons.Smooth(g);
             int w = ClientSize.Width;
             g.DrawImage(logo, (w - logo.Width) / 2, Ui.D(40));
-            Ui.Text(g, "SwitchDeck", Fonts.Head(20f * Ui.Sc), new Rectangle(0, Ui.D(122), w, Ui.D(34)), Theme.OffWhite, Ui.Center);
+            Ui.Text(g, "Switchsmith", Fonts.Head(20f * Ui.Sc), new Rectangle(0, Ui.D(122), w, Ui.D(34)), Theme.OffWhite, Ui.Center);
             Ui.Text(g, text, Fonts.Body(13f * Ui.Sc), new Rectangle(0, Ui.D(158), w, Ui.D(22)), Theme.C(0xA3AAB1), Ui.Center);
             Font f = Fonts.Body(11.5f * Ui.Sc);
             string p = "Powered by Nova";
@@ -10577,7 +10584,7 @@ using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class SwitchesPage : Pane, IPage
     {
@@ -11007,6 +11014,7 @@ namespace SwitchDeck
             area.Controls.Add(termPanel);
             term.Session = s;
             LayArea();
+            lastToolbarKey = null;
             UpdateToolbar();
             term.Focus();
         }
@@ -11497,7 +11505,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class TemplatesPage : Pane, IPage
     {
@@ -12049,7 +12057,7 @@ namespace SwitchDeck
             ThemedMenu.Item(m, L.T("exportAll"), "upload", delegate
             {
                 if (!ConfirmLeave()) return;
-                Transfer.ExportTemplates(main, SortedTemplates(), "SwitchDeck-templates");
+                Transfer.ExportTemplates(main, SortedTemplates(), "Switchsmith-templates");
             }).Enabled = Store.Templates.Count > 0;
             ThemedMenu.Item(m, L.T("importTemplates"), "download", delegate
             {
@@ -12152,7 +12160,7 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class TerminalView : Control
     {
@@ -12756,7 +12764,7 @@ using System.Drawing.Text;
 using System.IO;
 using Microsoft.Win32;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class Palette
     {
@@ -12958,7 +12966,7 @@ using System.IO;
 using System.Text;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal static class Transfer
     {
@@ -12973,7 +12981,7 @@ namespace SwitchDeck
                 try
                 {
                     JObj o = new JObj();
-                    o["app"] = "SwitchDeck";
+                    o["app"] = "Switchsmith";
                     o["kind"] = "templates";
                     o["version"] = Program.Version;
                     List<object> list = new List<object>();
@@ -13005,7 +13013,7 @@ namespace SwitchDeck
                     foreach (string file in d.FileNames)
                     {
                         JObj o = Json.ParseObj(File.ReadAllText(file, Encoding.UTF8));
-                        if (o.Str("app") != "SwitchDeck") throw new FormatException(L.F("notTemplateFile", Path.GetFileName(file)));
+                        if (o.Str("app") != "Switchsmith" && o.Str("app") != "SwitchDeck") throw new FormatException(L.F("notTemplateFile", Path.GetFileName(file)));
                         foreach (JObj j in o.Objs("templates"))
                         {
                             Template t = Template.FromJson(j);
@@ -13051,7 +13059,7 @@ using System.Text;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal interface ITransport : IDisposable
     {
@@ -13509,7 +13517,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal struct Cell
     {
@@ -14215,7 +14223,7 @@ try {
     $joined = [string]::Join("`n", [string[]]$sources)
     $sha = [Security.Cryptography.SHA256]::Create()
     $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($joined))).Replace('-', '').Substring(0, 24)
-    $cacheDir = Join-Path $env:LOCALAPPDATA 'SwitchDeck\cache'
+    $cacheDir = Join-Path $env:LOCALAPPDATA 'Switchsmith\cache'
     $cacheFile = Join-Path $cacheDir ($hash + '.bin')
     $assembly = $null
     if (Test-Path $cacheFile) {
@@ -14224,7 +14232,7 @@ try {
     if ($null -eq $assembly) {
         $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
         $cp = New-Object System.CodeDom.Compiler.CompilerParameters
-        $out = Join-Path ([IO.Path]::GetTempPath()) ('SwitchDeck-' + [Guid]::NewGuid().ToString('N') + '.dll')
+        $out = Join-Path ([IO.Path]::GetTempPath()) ('Switchsmith-' + [Guid]::NewGuid().ToString('N') + '.dll')
         $cp.GenerateInMemory = $false
         $cp.GenerateExecutable = $false
         $cp.OutputAssembly = $out
@@ -14236,7 +14244,7 @@ try {
         $result = $provider.CompileAssemblyFromSource($cp, [string[]]$sources)
         if ($result.Errors.HasErrors) {
             $msg = ($result.Errors | Where-Object { -not $_.IsWarning } | Select-Object -First 5 | ForEach-Object { $_.ToString() }) -join "`n"
-            throw "SwitchDeck could not start:`n$msg"
+            throw "Switchsmith could not start:`n$msg"
         }
         $bytes = [IO.File]::ReadAllBytes($out)
         Remove-Item $out -ErrorAction SilentlyContinue
@@ -14249,7 +14257,7 @@ try {
         $assembly = [Reflection.Assembly]::Load($bytes)
     }
     if ($splash) { [System.Windows.Forms.Application]::DoEvents() }
-    $program = $assembly.GetType('SwitchDeck.Program')
+    $program = $assembly.GetType('Switchsmith.Program')
     $method = $program.GetMethod('RunFromScript', [Type[]]@([string], [string[]], [object]))
     $splashObj = $null
     if ($splash) { $splashObj = $splash.psobject.BaseObject }
@@ -14263,9 +14271,9 @@ catch {
     try {
         $logDir = Join-Path (Split-Path -Parent (Split-Path -Parent $scriptPath)) 'logs'
         New-Item -ItemType Directory -Force $logDir | Out-Null
-        Add-Content -Path (Join-Path $logDir 'SwitchDeck.log') -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff') + ' ERROR launcher: ' + $err.ToString())
+        Add-Content -Path (Join-Path $logDir 'Switchsmith.log') -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff') + ' ERROR launcher: ' + $err.ToString())
     } catch { }
-    if (-not $quiet) { [System.Windows.Forms.MessageBox]::Show($err.Message, 'SwitchDeck', 'OK', 'Error') | Out-Null }
+    if (-not $quiet) { [System.Windows.Forms.MessageBox]::Show($err.Message, 'Switchsmith', 'OK', 'Error') | Out-Null }
     else { Write-Host $err.ToString() }
     exit 1
 }

@@ -31,15 +31,15 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $refs = 'System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Security.dll'
 $sources = @(Get-ChildItem (Join-Path $app 'src') -Filter *.cs) + @(Get-ChildItem $store -Filter *.cs) | ForEach-Object { $_.FullName }
-$exe = Join-Path $stage 'SwitchDeck.exe'
+$exe = Join-Path $stage 'Switchsmith.exe'
 & (Join-Path $fw 'csc.exe') /nologo /target:winexe /platform:x64 /optimize+ /langversion:5 /warn:4 "/out:$exe" "/win32icon:$(Join-Path $root 'assets\icon.ico')" ($refs | ForEach-Object { "/reference:$_" }) $sources
 if ($LASTEXITCODE -ne 0) { throw 'Compilation failed' }
 
 Copy-Item (Join-Path $root 'assets') (Join-Path $stage 'assets') -Recurse
 Get-ChildItem (Join-Path $stage 'assets') -Filter *.svg | Remove-Item
-$env:SWITCHDECK_HOME = Join-Path $out 'home'
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $app 'SwitchDeck.ps1') --store-images (Join-Path $stage 'Images')
-Remove-Item Env:\SWITCHDECK_HOME
+$env:SWITCHSMITH_HOME = Join-Path $out 'home'
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $app 'Switchsmith.ps1') --store-images (Join-Path $stage 'Images')
+Remove-Item Env:\SWITCHSMITH_HOME
 if (-not (Test-Path (Join-Path $stage 'Images\SplashScreen.png'))) { throw 'Images missing' }
 New-Item -ItemType Directory -Force (Join-Path $out 'listing') | Out-Null
 Move-Item (Join-Path $stage 'Images\store-logo-300.png') (Join-Path $out 'listing\store-logo-300.png') -Force
@@ -49,7 +49,7 @@ $manifest = [IO.File]::ReadAllText((Join-Path $store 'AppxManifest.template.xml'
 $manifest = $manifest.Replace('{Name}', $id.name).Replace('{Publisher}', [Security.SecurityElement]::Escape($id.publisher)).Replace('{PublisherDisplayName}', [Security.SecurityElement]::Escape($id.publisherDisplayName)).Replace('{Version}', $version)
 [IO.File]::WriteAllText((Join-Path $stage 'AppxManifest.xml'), $manifest, (New-Object Text.UTF8Encoding($false)))
 
-$msix = Join-Path $out "SwitchDeck-$version.msix"
+$msix = Join-Path $out "Switchsmith-$version.msix"
 if (Test-Path $msix) { Remove-Item $msix }
 $makepri = Get-ChildItem $sdk -Recurse -Filter makepri.exe | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
 $priConfig = Join-Path $out 'priconfig.xml'
@@ -62,10 +62,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
 if ($Sign) {
     $cert = Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Subject -eq $id.publisher } | Select-Object -First 1
     if (-not $cert) {
-        $cert = New-SelfSignedCertificate -Type Custom -Subject $id.publisher -KeyUsage DigitalSignature -FriendlyName 'SwitchDeck local test' -CertStoreLocation Cert:\CurrentUser\My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+        $cert = New-SelfSignedCertificate -Type Custom -Subject $id.publisher -KeyUsage DigitalSignature -FriendlyName 'Switchsmith local test' -CertStoreLocation Cert:\CurrentUser\My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
     }
     & $signtool.FullName sign /fd SHA256 /sha1 $cert.Thumbprint $msix | Select-Object -Last 1
-    Export-Certificate -Cert $cert -FilePath (Join-Path $out 'SwitchDeck-test.cer') | Out-Null
+    Export-Certificate -Cert $cert -FilePath (Join-Path $out 'Switchsmith-test.cer') | Out-Null
 }
 
 Write-Host "Built: $msix ($([math]::Round((Get-Item $msix).Length / 1MB, 1)) MB)" -ForegroundColor Green

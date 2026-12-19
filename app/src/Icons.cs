@@ -6,7 +6,7 @@ using System.Drawing.Imaging;
 using System.Globalization;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal static class Icons
     {

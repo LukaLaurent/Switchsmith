@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal delegate void ItemPainter(Graphics g, Rectangle r, object item, bool selected, bool hover);
 

@@ -4,7 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class DeployPlan
     {
@@ -23,7 +23,7 @@ namespace SwitchDeck
             p.TemplateName = t.Name;
             p.Mode = mode;
             p.Reset = t.ResetFirst;
-            foreach (string port in SwitchDeck.Ports.Sorted(ports))
+            foreach (string port in Switchsmith.Ports.Sorted(ports))
             {
                 List<string> lines = new List<string>();
                 foreach (string l in t.Lines) lines.Add(Cisco.Render(l, values, port));
@@ -62,7 +62,7 @@ namespace SwitchDeck
             {
                 if (Mode == "range")
                 {
-                    foreach (string spec in SwitchDeck.Ports.RangeCommands(g.Key))
+                    foreach (string spec in Switchsmith.Ports.RangeCommands(g.Key))
                         blocks.Add(new KeyValuePair<string, List<string>>("range " + spec, g.Value));
                 }
                 else blocks.Add(new KeyValuePair<string, List<string>>(g.Key[0], g.Value));
@@ -89,7 +89,7 @@ namespace SwitchDeck
         public static List<string> BlockPorts(string block)
         {
             if (!block.StartsWith("range ")) return new List<string> { block };
-            return SwitchDeck.Ports.Expand(block.Substring(6).Replace(" - ", "-").Replace(" , ", ","), null);
+            return Switchsmith.Ports.Expand(block.Substring(6).Replace(" - ", "-").Replace(" , ", ","), null);
         }
     }
 

@@ -1,6 +1,6 @@
 using System;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal static class Entry
     {

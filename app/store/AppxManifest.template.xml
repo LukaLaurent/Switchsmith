@@ -9,7 +9,7 @@
   <Identity Name="{Name}" Publisher="{Publisher}" Version="{Version}" ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>SwitchDeck</DisplayName>
+    <DisplayName>Switchsmith</DisplayName>
     <PublisherDisplayName>{PublisherDisplayName}</PublisherDisplayName>
     <Logo>Images\StoreLogo.png</Logo>
   </Properties>
@@ -24,9 +24,9 @@
   </Resources>
 
   <Applications>
-    <Application Id="SwitchDeck" Executable="SwitchDeck.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="Switchsmith" Executable="Switchsmith.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="SwitchDeck"
+        DisplayName="Switchsmith"
         Description="Connect to your Cisco switches and push saved port templates in a few clicks."
         BackgroundColor="transparent"
         Square150x150Logo="Images\Square150x150Logo.png"

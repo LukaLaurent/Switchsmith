@@ -4,7 +4,7 @@ using System.IO;
 using System.Text;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal static class Transfer
     {
@@ -19,7 +19,7 @@ namespace SwitchDeck
                 try
                 {
                     JObj o = new JObj();
-                    o["app"] = "SwitchDeck";
+                    o["app"] = "Switchsmith";
                     o["kind"] = "templates";
                     o["version"] = Program.Version;
                     List<object> list = new List<object>();
@@ -51,7 +51,7 @@ namespace SwitchDeck
                     foreach (string file in d.FileNames)
                     {
                         JObj o = Json.ParseObj(File.ReadAllText(file, Encoding.UTF8));
-                        if (o.Str("app") != "SwitchDeck") throw new FormatException(L.F("notTemplateFile", Path.GetFileName(file)));
+                        if (o.Str("app") != "Switchsmith" && o.Str("app") != "SwitchDeck") throw new FormatException(L.F("notTemplateFile", Path.GetFileName(file)));
                         foreach (JObj j in o.Objs("templates"))
                         {
                             Template t = Template.FromJson(j);

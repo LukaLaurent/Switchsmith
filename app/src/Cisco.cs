@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class PortStatus
     {

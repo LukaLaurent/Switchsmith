@@ -6,7 +6,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class MainForm : Form
     {
@@ -35,7 +35,7 @@ namespace SwitchDeck
             AutoScaleMode = AutoScaleMode.None;
             DoubleBuffered = true;
             KeyPreview = true;
-            Text = "SwitchDeck";
+            Text = "Switchsmith";
             Icon = Icons.MakeIcon(Math.Max(32, Ui.D(32)));
             Settings s = Store.Settings;
             Rectangle work = Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -256,7 +256,7 @@ namespace SwitchDeck
             if (header == null) return;
             int hh = Ui.D(64);
             header.Bounds = new Rectangle(0, 0, ClientSize.Width, hh);
-            int x = Ui.D(64) + Ui.Measure("SwitchDeck", Fonts.Head(18f * Ui.Sc)).Width + Ui.D(22);
+            int x = Ui.D(64) + Ui.Measure("Switchsmith", Fonts.Head(18f * Ui.Sc)).Width + Ui.D(22);
             int buttons = Ui.D(14) + 3 * Ui.D(34) + Ui.D(18);
             foreach (TabPill t in pills) t.SetCompact(false);
             int need = 0;
@@ -312,7 +312,7 @@ namespace SwitchDeck
             Palette p = Theme.P;
             Icons.Smooth(g);
             g.DrawImage(logo, Ui.D(22), (header.Height - logo.Height) / 2);
-            Ui.Text(g, "SwitchDeck", Fonts.Head(18f * Ui.Sc), new Rectangle(Ui.D(62), 0, Ui.D(200), header.Height), p.Text, Ui.Left);
+            Ui.Text(g, "Switchsmith", Fonts.Head(18f * Ui.Sc), new Rectangle(Ui.D(62), 0, Ui.D(200), header.Height), p.Text, Ui.Left);
             using (Pen pen = new Pen(p.Border, Math.Max(1f, (float)Math.Floor(Ui.Sc))))
                 g.DrawLine(pen, 0, header.Height - 1, header.Width, header.Height - 1);
         }

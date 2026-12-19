@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class JObj : Dictionary<string, object>
     {

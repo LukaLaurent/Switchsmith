@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class TemplatesPage : Pane, IPage
     {
@@ -555,7 +555,7 @@ namespace SwitchDeck
             ThemedMenu.Item(m, L.T("exportAll"), "upload", delegate
             {
                 if (!ConfirmLeave()) return;
-                Transfer.ExportTemplates(main, SortedTemplates(), "SwitchDeck-templates");
+                Transfer.ExportTemplates(main, SortedTemplates(), "Switchsmith-templates");
             }).Enabled = Store.Templates.Count > 0;
             ThemedMenu.Item(m, L.T("importTemplates"), "download", delegate
             {

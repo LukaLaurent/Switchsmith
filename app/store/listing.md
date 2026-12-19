@@ -1,10 +1,10 @@
-# SwitchDeck on the Microsoft Store
+# Switchsmith on the Microsoft Store
 
 Everything to paste into Partner Center. Images are in `data\store\listing\`.
 
 ## 1. Product identity
 
-Reserve the name "SwitchDeck", then open Product management, Product identity. Check the three values against `app\store\identity.json`:
+Reserve the name "Switchsmith", then open Product management, Product identity. Check the three values against `app\store\identity.json`:
 
 | Partner Center | identity.json |
 |---|---|
@@ -12,13 +12,13 @@ Reserve the name "SwitchDeck", then open Product management, Product identity. C
 | Package/Identity/Publisher | `publisher` |
 | Package/Properties/PublisherDisplayName | `publisherDisplayName` |
 
-The publisher is the same as Hemfold, Hindreel, Linewatch and ScreenCycle. Only the name needs checking (expected `NovaFox.SwitchDeck`). Then build:
+The publisher is the same as Hemfold, Hindreel, Linewatch and ScreenCycle. Only the name needs checking (expected `NovaFox.Switchsmith`). Then build:
 
 ```
 powershell -ExecutionPolicy Bypass -File app\store\build-store.ps1
 ```
 
-Upload `data\store\SwitchDeck-<version>.msix` in Packages. Leave it unsigned: the Store signs it.
+Upload `data\store\Switchsmith-<version>.msix` in Packages. Leave it unsigned: the Store signs it.
 
 ## 2. Pricing and availability
 
@@ -30,7 +30,7 @@ Upload `data\store\SwitchDeck-<version>.msix` in Packages. Leave it unsigned: th
 
 - Category: Developer tools. Subcategory: none
 - Privacy policy: https://novafox.fr/privacy/
-- Website: https://novafox.fr/apps/switchdeck/
+- Website: https://novafox.fr/apps/switchsmith/
 - Support contact: https://novafox.fr/contact/
 - System requirements: Windows 10 version 2004 or later, 64 bit
 - Product declarations: none of the boxes apply
@@ -50,7 +50,7 @@ Answer the questionnaire like this. Expected result: 3+ / Everyone.
 
 **Description**
 
-Configure your Cisco switches without typing the same commands again and again. Save a port configuration once, for example a Wifi access point on a trunk with VLAN 2, then deploy it on a range of ports or one port at a time. SwitchDeck types the commands for you and shows every port in green or red.
+Configure your Cisco switches without typing the same commands again and again. Save a port configuration once, for example a Wifi access point on a trunk with VLAN 2, then deploy it on a range of ports or one port at a time. Switchsmith types the commands for you and shows every port in green or red.
 
 Connect over SSH or with a console cable. Each switch opens in its own tab with a terminal that works like the one you know: copy on select, right-click paste, Tab completion and ? help. Click the ports on a picture of the switch, or type a range such as Gi1/0/1-48.
 
@@ -58,7 +58,7 @@ No switch at hand? Add a lab switch: a simulated Catalyst to learn and try every
 
 Free, no account, no ads. Your switches and passwords stay on your PC, encrypted.
 
-Works with Catalyst switches running IOS or IOS XE. Cisco and Catalyst are trademarks of Cisco Systems, Inc. SwitchDeck is not made by or affiliated with Cisco.
+Works with Catalyst switches running IOS or IOS XE. Cisco and Catalyst are trademarks of Cisco Systems, Inc. Switchsmith is not made by or affiliated with Cisco.
 
 **What's new in this version**
 
@@ -89,7 +89,7 @@ First Store release: a new look, an empty switch list to start, and lab switches
 
 **Description**
 
-Configure tes switchs Cisco sans retaper les mêmes commandes encore et encore. Enregistre une configuration de port une fois, par exemple une borne Wifi en trunk avec le VLAN 2, puis déploie-la sur une plage de ports ou port par port. SwitchDeck tape les commandes pour toi et affiche chaque port en vert ou en rouge.
+Configure tes switchs Cisco sans retaper les mêmes commandes encore et encore. Enregistre une configuration de port une fois, par exemple une borne Wifi en trunk avec le VLAN 2, puis déploie-la sur une plage de ports ou port par port. Switchsmith tape les commandes pour toi et affiche chaque port en vert ou en rouge.
 
 Connecte-toi en SSH ou avec un câble console. Chaque switch s'ouvre dans son propre onglet avec un terminal qui marche comme celui que tu connais : copie à la sélection, collage au clic droit, complétion avec Tab et aide avec ?. Clique sur les ports sur l'image du switch, ou tape une plage comme Gi1/0/1-48.
 
@@ -97,7 +97,7 @@ Pas de switch sous la main ? Ajoute un switch de test : un Catalyst simulé pour
 
 Gratuit, sans compte, sans publicité. Tes switchs et tes mots de passe restent sur ton PC, chiffrés.
 
-Fonctionne avec les switchs Catalyst sous IOS ou IOS XE. Cisco et Catalyst sont des marques de Cisco Systems, Inc. SwitchDeck n'est ni fait par Cisco ni affilié à Cisco.
+Fonctionne avec les switchs Catalyst sous IOS ou IOS XE. Cisco et Catalyst sont des marques de Cisco Systems, Inc. Switchsmith n'est ni fait par Cisco ni affilié à Cisco.
 
 **Nouveautés de cette version**
 
@@ -124,6 +124,6 @@ Première version sur le Store : un nouveau look, une liste de switchs vide au d
 
 Paste this in "Notes for certification":
 
-SwitchDeck is a desktop (Win32) app packaged as MSIX for network administrators who manage Cisco switches. No hardware is needed to test it. Start SwitchDeck and click "Add a switch". Choose the connection type "Lab switch", pick any model, type a name such as Test and save. Click "Open terminal": a simulated switch answers (try "show version" or "show interfaces status"). Click "Deploy", choose the template "Wifi-Hotspot", click Continue, click a few ports, then "Deploy on N ports": every port turns green. Settings has English and French and the light and dark themes. Real switches use SSH through the OpenSSH client built into Windows, or a USB serial console cable; the app makes no other network requests.
+Switchsmith is a desktop (Win32) app packaged as MSIX for network administrators who manage Cisco switches. No hardware is needed to test it. Start Switchsmith and click "Add a switch". Choose the connection type "Lab switch", pick any model, type a name such as Test and save. Click "Open terminal": a simulated switch answers (try "show version" or "show interfaces status"). Click "Deploy", choose the template "Wifi-Hotspot", click Continue, click a few ports, then "Deploy on N ports": every port turns green. Settings has English and French and the light and dark themes. Real switches use SSH through the OpenSSH client built into Windows, or a USB serial console cable; the app makes no other network requests.
 
-**Restricted capability justification (runFullTrust)**: SwitchDeck is a Win32 desktop app. It needs full trust to run the OpenSSH client built into Windows (ssh.exe) through a pseudo console and to open serial COM ports for console cables, which only work from a desktop process.
+**Restricted capability justification (runFullTrust)**: Switchsmith is a Win32 desktop app. It needs full trust to run the OpenSSH client built into Windows (ssh.exe) through a pseudo console and to open serial COM ports for console cables, which only work from a desktop process.

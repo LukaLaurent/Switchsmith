@@ -5,7 +5,7 @@ using System.Drawing.Text;
 using System.IO;
 using Microsoft.Win32;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal sealed class Palette
     {

@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal enum SessionState { Connecting, Connected, Closed }
 

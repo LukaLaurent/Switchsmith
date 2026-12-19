@@ -2,7 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     [StructLayout(LayoutKind.Sequential)]
     internal struct RECT

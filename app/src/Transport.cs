@@ -9,7 +9,7 @@ using System.Text;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
-namespace SwitchDeck
+namespace Switchsmith
 {
     internal interface ITransport : IDisposable
     {
