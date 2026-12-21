@@ -270,6 +270,16 @@ namespace Switchsmith
             AddButton(L.T("later"), null, BtnKind.Ghost, DialogResult.Cancel);
         }
 
+        public ChoiceForm(string title, string text, bool inFolder) : base(title, "download", 620, 410)
+        {
+            AddLabel(Body, text, Ui.D(24), Ui.D(20), Ui.D(572), false);
+            int y = Ui.D(78);
+            int w = (Ui.D(572) - Ui.D(16)) / 2;
+            Body.Controls.Add(Option("add", "add", L.T("importAdd"), L.T("importAddText"), new Rectangle(Ui.D(24), y, w, Ui.D(176)), true));
+            Body.Controls.Add(Option("replace", "refresh", L.T("importReplace"), L.T(inFolder ? "importReplaceFolderText" : "importReplaceText"), new Rectangle(Ui.D(24) + w + Ui.D(16), y, w, Ui.D(176)), false));
+            AddButton(L.T("cancel"), null, BtnKind.Ghost, DialogResult.Cancel);
+        }
+
         private Control Option(string key, string ic, string title, string text, Rectangle r, bool primary)
         {
             OptionCard c = new OptionCard(ic, title, text, primary);

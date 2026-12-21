@@ -7,17 +7,19 @@ using System.Windows.Forms;
 
 namespace Switchsmith
 {
-    internal sealed class SwitchesPage : Pane, IPage
+    internal sealed partial class SwitchesPage : Pane, IPage
     {
         private readonly MainForm main;
         private readonly Pane side;
         private readonly TextField search;
         private readonly ItemList list;
-        private readonly Btn addBtn;
+        private readonly Btn addBtn, folderBtn, listMore;
         private readonly SessionStrip strip;
         private readonly Pane area;
         private Host selected;
         private Session active;
+        private VisualView visual;
+        private Segmented viewPick;
         private ScrollPanel overview;
         private Pane termPanel;
         private TerminalView term;
@@ -40,16 +42,33 @@ namespace Switchsmith
             search = new TextField("", L.T("searchSwitches"), "search", false, false);
             search.Changed += delegate { Fill(); };
             side.Controls.Add(search);
+            listMore = new Btn(null, "more_vert", BtnKind.Ghost, null);
+            listMore.Click += delegate { ListMenu(listMore, new Point(0, listMore.Height + D(4))); };
+            side.Controls.Add(listMore);
             list = new ItemList();
-            list.HeightOf = delegate(object o) { return D(58); };
-            list.PaintItem = PaintHost;
+            list.HeightOf = delegate(object o) { return D(34); };
+            list.PaintItem = PaintRow;
+            list.Gap = 1;
             list.EmptyNova = false;
-            list.SelectionChanged += delegate { Host h = list.SelectedItem as Host; if (h != null) ShowHost(h); };
-            list.Activated += delegate(object o) { Host h = o as Host; if (h != null) Connect(h); };
-            list.ContextRequested += delegate(object o, Point pt) { if (o is Host) HostMenu((Host)o, list, pt); };
+            list.SelectionChanged += delegate
+            {
+                Host h = list.SelectedItem as Host;
+                FolderRow f = list.SelectedItem as FolderRow;
+                folder = f == null ? null : f.Path;
+                if (h != null) ShowHost(h);
+            };
+            list.ItemClicked += delegate(object o, Point pt) { FolderRow f = o as FolderRow; if (f != null && OnArrow(f, pt)) ToggleFolder(f); };
+            list.CanDrag = delegate { return true; };
+            list.Dropped += DropOn;
+            list.BackgroundMenu += delegate(Point pt) { ListMenu(list, pt); };
+            list.Activated += delegate(object o) { Host h = o as Host; if (h != null) Connect(h); else if (o is FolderRow) ToggleFolder((FolderRow)o); };
+            list.ContextRequested += delegate(object o, Point pt) { if (o is Host) HostMenu((Host)o, list, pt); else if (o is FolderRow) FolderMenu((FolderRow)o, pt); };
             side.Controls.Add(list);
             addBtn = new Btn(L.T("addSwitch"), "add", BtnKind.Secondary, delegate { AddHost(); });
             side.Controls.Add(addBtn);
+            folderBtn = new Btn(null, "folder", BtnKind.Secondary, delegate { NewFolder(folder ?? ""); });
+            folderBtn.Tip = L.T("newFolder");
+            side.Controls.Add(folderBtn);
 
             strip = new SessionStrip();
             strip.Selected += delegate(Session s) { if (s == null) ShowOverview(); else ShowSession(s); };
@@ -107,7 +126,7 @@ namespace Switchsmith
 
         public void Shown()
         {
-            if (active != null && term != null) term.Focus();
+            if (active != null && term != null && !active.Visual) term.Focus();
         }
 
         private Host FirstHost()
@@ -141,7 +160,7 @@ namespace Switchsmith
             if (s.State == SessionState.Connected && !asked.Contains(s))
             {
                 Host h = Store.FindHost(s.Host.Id);
-                if (h != null && h.Ports.Count == 0 && !h.PortsAsked && !Program.Rendering)
+                if (h != null && h.Ports.Count == 0 && !h.PortsAsked && !Program.Rendering && !s.Visual)
                 {
                     asked.Add(s);
                     BeginInvoke((Action)delegate { AskPorts(s); });
@@ -162,8 +181,10 @@ namespace Switchsmith
             int sw = D(300);
             int pad = D(18);
             side.Bounds = new Rectangle(0, 0, sw, Height);
-            search.Bounds = new Rectangle(pad, pad, sw - pad - D(8), D(40));
-            addBtn.Width = sw - pad - D(8);
+            listMore.Location = new Point(sw - D(8) - listMore.Width, pad + (D(40) - listMore.Height) / 2);
+            search.Bounds = new Rectangle(pad, pad, listMore.Left - pad - D(4), D(40));
+            folderBtn.Location = new Point(sw - D(8) - folderBtn.Width, Height - pad - folderBtn.Height);
+            addBtn.Width = folderBtn.Left - D(6) - pad;
             addBtn.Location = new Point(pad, Height - pad - addBtn.Height);
             list.Bounds = new Rectangle(pad - D(6), search.Bottom + D(12), sw - pad + D(4) - D(8), addBtn.Top - search.Bottom - D(24));
             int x = sw;
@@ -178,38 +199,13 @@ namespace Switchsmith
             List<object> items = new List<object>();
             List<Host> hosts = new List<Host>(Store.Hosts);
             hosts.Sort(delegate(Host a, Host b) { return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase); });
-            foreach (Host h in hosts)
-            {
-                if (q.Length > 0 && h.Name.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) < 0 && h.Address.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                items.Add(h);
-            }
+            AddLevel(items, hosts, "", 0, q);
             list.EmptyTitle = q.Length > 0 ? L.T("noMatch") : null;
             list.EmptyText = null;
-            addBtn.Visible = Store.Hosts.Count > 0;
-            list.SetItems(items, selected);
-        }
-
-        private void PaintHost(Graphics g, Rectangle r, object item, bool sel, bool hover)
-        {
-            Palette p = Theme.P;
-            Host h = (Host)item;
-            ItemList.Row(g, r, sel, hover);
-            RectangleF ib = new RectangleF(r.X + D(16), r.Y + (r.Height - D(34)) / 2f, D(34), D(34));
-            Ui.FillRound(g, ib, 9 * Ui.Sc, sel ? p.Surface : p.Surface2);
-            if (!sel) Ui.StrokeRound(g, ib, 9 * Ui.Sc, p.Border, 1);
-            Icons.Draw(g, KindIcon(h), ib, sel ? p.Orange : p.Muted, 19 * Ui.Sc, false);
-            Session s = Sessions.For(h.Id);
-            if (s != null)
-            {
-                Color dot = s.State == SessionState.Connected ? p.Success : s.State == SessionState.Connecting ? p.Warning : p.Faint;
-                float d = 10 * Ui.Sc;
-                RectangleF dr = new RectangleF(ib.Right - d + D(2), ib.Bottom - d + D(2), d, d);
-                using (SolidBrush br = new SolidBrush(sel ? p.OrangeSoft : (hover ? p.HoverFill : p.Bg))) g.FillEllipse(br, RectangleF.Inflate(dr, 2 * Ui.Sc, 2 * Ui.Sc));
-                using (SolidBrush br = new SolidBrush(dot)) g.FillEllipse(br, dr);
-            }
-            int tx = (int)ib.Right + D(12);
-            Ui.Text(g, h.Name, Fonts.Strong(14f * Ui.Sc), new Rectangle(tx, r.Y + D(9), r.Right - tx - D(12), D(22)), p.Text, Ui.Left);
-            Ui.Text(g, KindName(h) + "   " + (h.Kind == "demo" ? h.DemoModel : h.Target), Fonts.Body(12.5f * Ui.Sc), new Rectangle(tx, r.Y + D(30), r.Right - tx - D(12), D(20)), p.Muted, Ui.Left);
+            addBtn.Visible = folderBtn.Visible = Store.Hosts.Count > 0 || Store.Folders.Count > 0;
+            FolderRow keep = null;
+            if (folder != null && !folderRows.TryGetValue(folder, out keep)) folder = null;
+            list.SetItems(items, folder != null ? (object)keep : selected);
         }
 
         public static string KindName(Host h)
@@ -225,6 +221,8 @@ namespace Switchsmith
         private void ShowHost(Host h)
         {
             selected = h;
+            folder = null;
+            Reveal(h);
             list.SelectItem(h);
             active = null;
             strip.SetSessions(Sessions.All, null);
@@ -239,6 +237,7 @@ namespace Switchsmith
             overview = null;
             termPanel = null;
             term = null;
+            visual = null;
             toolbar = busyBar = null;
         }
 
@@ -356,8 +355,11 @@ namespace Switchsmith
                 Control frame = termPanel.Controls["frame"];
                 frame.Bounds = new Rectangle(0, top, termPanel.Width, termPanel.Height - top);
                 term.Bounds = new Rectangle(D(2), D(2), frame.Width - D(4), frame.Height - D(4));
+                visual.Bounds = frame.Bounds;
             }
         }
+
+        private string[] promptOptions = new string[0];
 
         private void LayToolbar()
         {
@@ -365,13 +367,18 @@ namespace Switchsmith
             int h = toolbar.Height;
             stateChip.Location = new Point(D(16), (h - stateChip.Height) / 2);
             int x = toolbar.Width - D(12);
-            foreach (Btn b in new[] { moreBtn, connBtn, quickBtn })
+            foreach (Control b in new Control[] { moreBtn, connBtn, quickBtn, viewPick })
             {
                 b.Location = new Point(x - b.Width, (h - b.Height) / 2);
                 x = b.Left - D(6);
             }
             int lh = D(22);
-            promptLabel.Bounds = new Rectangle(stateChip.Right + D(12), (h - lh) / 2, Math.Max(D(10), x - stateChip.Right - D(22)), lh);
+            int room = Math.Max(D(10), x - stateChip.Right - D(22));
+            string fits = "";
+            foreach (string option in promptOptions)
+                if (Ui.Measure(option, promptLabel.Font).Width + D(10) <= room) { fits = option; break; }
+            promptLabel.Text = fits;
+            promptLabel.Bounds = new Rectangle(stateChip.Right + D(12), (h - lh) / 2, room, lh);
         }
 
         private void LayBusy()
@@ -405,10 +412,13 @@ namespace Switchsmith
             moreBtn = new Btn(null, "more_vert", BtnKind.Ghost, null).Small();
             moreBtn.Click += delegate { TerminalMenu(); };
             quickBtn = new Btn(L.T("deploy"), "rocket_launch", BtnKind.Secondary, null).Small();
-            quickBtn.Click += delegate { if (selected != null) { main.Deploy.Prepare(selected, null, null); main.SelectTab(1); } };
+            quickBtn.Click += delegate { if (selected != null) { main.Deploy.Prepare(selected, active != null && active.Visual && visual.Chosen.Count > 0 ? visual.Chosen : null, null); main.SelectTab(1); } };
             toolbar.Controls.Add(quickBtn);
             toolbar.Controls.Add(connBtn);
             toolbar.Controls.Add(moreBtn);
+            viewPick = new Segmented(new[] { L.T("viewVisual"), L.T("viewConsole") }, new[] { "grid_view", "terminal" }, s.Visual ? 0 : 1);
+            viewPick.Changed += delegate { s.ConsoleForLogin = false; SetView(viewPick.SelectedIndex == 0); };
+            toolbar.Controls.Add(viewPick);
             termPanel.Controls.Add(toolbar);
 
             busyBar = new Card();
@@ -432,18 +442,57 @@ namespace Switchsmith
             term.FontChanged2 += delegate { };
             frame.Controls.Add(term);
             termPanel.Controls.Add(frame);
+            visual = new VisualView(this, s);
+            termPanel.Controls.Add(visual);
+            frame.Visible = !s.Visual;
+            visual.Visible = s.Visual;
             area.Controls.Add(termPanel);
             term.Session = s;
             LayArea();
             lastToolbarKey = null;
             UpdateToolbar();
-            term.Focus();
+            if (!s.Visual) term.Focus();
+            else main.ActiveControl = null;
+        }
+
+        internal VisualView Visual { get { return visual; } }
+
+        internal void SetView(bool on)
+        {
+            if (active == null || termPanel == null) return;
+            active.Visual = on;
+            if (on && active.Typed) Sessions.Stale.Add(active.Host.Id);
+            active.Typed = false;
+            viewPick.SelectedIndex = on ? 0 : 1;
+            termPanel.Controls["frame"].Visible = !on;
+            visual.Visible = on;
+            LayArea();
+            lastToolbarKey = null;
+            UpdateToolbar();
+            if (!on) term.Focus();
+        }
+
+        private void CheckLogin()
+        {
+            if (active.Visual && active.NeedsInput)
+            {
+                active.ConsoleForLogin = true;
+                SetView(false);
+                main.Notify(L.T("loginInConsole"), "info");
+            }
+            else if (active.ConsoleForLogin && !active.NeedsInput && active.State == SessionState.Connected && active.Hostname.Length > 0)
+            {
+                active.ConsoleForLogin = false;
+                SetView(true);
+            }
         }
 
         private void RefreshSessionUi()
         {
             if (active == null || termPanel == null) return;
+            CheckLogin();
             UpdateToolbar();
+            if (active.Visual) visual.Sync();
         }
 
         private string lastToolbarKey;
@@ -472,7 +521,7 @@ namespace Switchsmith
                 stateChip.Back = p.Surface2; stateChip.Fore = p.Muted; stateChip.SetText(L.T("stateClosed"));
             }
             string ml = mode == "user" ? L.T("modeUser") : mode == "enable" ? L.T("modeEnable") : mode.StartsWith("config") ? L.T("modeConfig") : "";
-            promptLabel.Text = s.Hostname.Length > 0 ? s.Hostname + (ml.Length > 0 ? "   " + ml : "") : s.Host.Target;
+            promptOptions = s.Hostname.Length > 0 ? new[] { s.Hostname + (ml.Length > 0 ? "   " + ml : ""), s.Hostname } : new[] { s.Host.Target };
             bool open = s.State != SessionState.Closed;
             connBtn.SetText(open ? L.T("disconnect") : L.T("reconnect"));
             connBtn.Icon = open ? "link_off" : "refresh";
@@ -495,7 +544,7 @@ namespace Switchsmith
             if (active.State == SessionState.Closed) Sessions.StartAsync(active);
             else active.Disconnect();
             UpdateToolbar();
-            if (term != null) term.Focus();
+            if (term != null && !active.Visual) term.Focus();
         }
 
         public void ApplyTermFont()
@@ -506,12 +555,18 @@ namespace Switchsmith
         private void TerminalMenu()
         {
             ContextMenuStrip m = ThemedMenu.Make();
-            ThemedMenu.Item(m, L.T("copyAll"), "file_copy", delegate { term.CopyAll(); main.Notify(L.T("copied"), "ok"); });
-            ThemedMenu.Item(m, L.T("paste"), "content_paste", delegate { term.Paste(); });
-            ThemedMenu.Item(m, L.T("clearScreen"), "clear_all", delegate { active.Term.Clear(); });
-            if (active.Host.Kind == "serial") ThemedMenu.Item(m, L.T("sendBreak"), "bolt", delegate { active.SendBreak(); });
-            m.Items.Add(new ToolStripSeparator());
-            ThemedMenu.Item(m, L.T("detectPorts"), "manage_search", delegate { DetectFor(selected); }).Enabled = active.State == SessionState.Connected && !active.Busy;
+            bool idle = active.State == SessionState.Connected && !active.Busy;
+            if (!active.Visual)
+            {
+                ThemedMenu.Item(m, L.T("copyAll"), "file_copy", delegate { term.CopyAll(); main.Notify(L.T("copied"), "ok"); });
+                ThemedMenu.Item(m, L.T("paste"), "content_paste", delegate { term.Paste(); });
+                ThemedMenu.Item(m, L.T("clearScreen"), "clear_all", delegate { active.Term.Clear(); });
+                if (active.Host.Kind == "serial") ThemedMenu.Item(m, L.T("sendBreak"), "bolt", delegate { active.SendBreak(); });
+                m.Items.Add(new ToolStripSeparator());
+            }
+            ThemedMenu.Item(m, L.T("backupConfig"), "backup", delegate { Backup(selected); }).Enabled = idle;
+            ThemedMenu.Item(m, L.T("importConfig"), "download", delegate { ImportConfig(selected); }).Enabled = idle;
+            ThemedMenu.Item(m, L.T("detectPorts"), "manage_search", delegate { DetectFor(selected); }).Enabled = idle;
             ThemedMenu.Item(m, L.T("editSwitchShort"), "edit", delegate { EditHost(selected); });
             m.Items.Add(new ToolStripSeparator());
             ToolStripMenuItem close = ThemedMenu.Item(m, L.T("closeSession"), "close", delegate { CloseSession(active); });
@@ -606,7 +661,7 @@ namespace Switchsmith
                 try
                 {
                     List<PortStatus> found = Deployer.Detect(ses);
-                    Sessions.Post(delegate { ApplyDetected(h.Id, found); });
+                    Sessions.Post(delegate { Sessions.SaveStatus(h.Id, found); ApplyDetected(h.Id, found, true); });
                 }
                 catch (Exception ex)
                 {
@@ -618,7 +673,7 @@ namespace Switchsmith
             t.Start();
         }
 
-        private void ApplyDetected(string hostId, List<PortStatus> found)
+        private void ApplyDetected(string hostId, List<PortStatus> found, bool say)
         {
             Host h = Store.FindHost(hostId);
             if (h == null) return;
@@ -626,7 +681,7 @@ namespace Switchsmith
             foreach (PortStatus st in found) h.Ports.Add(new PortInfo(st.Port, ""));
             h.PortsAsked = true;
             Store.ReplaceHost(h);
-            main.Notify(L.F("portsDetected", found.Count), "ok");
+            if (say) main.Notify(L.F("portsDetected", found.Count), "ok");
             main.Deploy.SessionsChanged();
         }
 
@@ -636,6 +691,11 @@ namespace Switchsmith
             Session s = Sessions.For(h.Id);
             ThemedMenu.Item(m, s != null && s.State != SessionState.Closed ? L.T("openTerminal") : L.T("connect"), "play_arrow", delegate { Connect(h); });
             ThemedMenu.Item(m, L.T("deployHere"), "rocket_launch", delegate { main.Deploy.Prepare(h, null, null); main.SelectTab(1); });
+            m.Items.Add(new ToolStripSeparator());
+            ThemedMenu.Item(m, L.T("backupConfig"), "backup", delegate { Backup(h); });
+            ThemedMenu.Item(m, L.T("importConfig"), "download", delegate { ImportConfig(h); });
+            m.Items.Add(new ToolStripSeparator());
+            ThemedMenu.Item(m, L.T("exportSwitch"), "upload", delegate { Transfer.ExportSwitches(main, new List<Host> { h }, new List<string>(), h.Group, h.Name); });
             m.Items.Add(new ToolStripSeparator());
             ThemedMenu.Item(m, L.T("edit"), "edit", delegate { EditHost(h); });
             ThemedMenu.Item(m, L.T("duplicate"), "content_copy", delegate { Duplicate(h); });
@@ -648,7 +708,7 @@ namespace Switchsmith
 
         private void AddHost()
         {
-            using (HostDialog d = new HostDialog(null))
+            using (HostDialog d = new HostDialog(null, folder ?? ""))
             {
                 if (d.ShowDialog(main) != DialogResult.OK || d.Result == null) return;
                 Store.ReplaceHost(d.Result);
@@ -689,13 +749,18 @@ namespace Switchsmith
             ShowHost(c);
         }
 
-        private void DeleteHost(Host h)
+        private static void Forget(Host h)
         {
-            if (!Dialogs.Ask(main, L.T("deleteSwitch"), L.F("deleteSwitchText", h.Name), L.T("delete"), L.T("cancel"), "delete", true)) return;
             Session s = Sessions.For(h.Id);
             if (s != null) Sessions.Close(s);
             Store.Hosts.Remove(h);
             if (h.Kind == "demo") DemoSwitch.Forget(h.Id);
+        }
+
+        private void DeleteHost(Host h)
+        {
+            if (!Dialogs.Ask(main, L.T("deleteSwitch"), L.F("deleteSwitchText", h.Name), L.T("delete"), L.T("cancel"), "delete", true)) return;
+            Forget(h);
             Store.SaveHosts();
             selected = FirstHost();
             ShowOverview();

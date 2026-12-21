@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Switchsmith")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 namespace Switchsmith
 {
@@ -379,22 +379,13 @@ namespace Switchsmith
         {
             Add("Wifi-Hotspot", L.T("sampleWifi"), 0, "wifi",
                 "description {{description}}\nswitchport mode trunk\nswitchport trunk allowed vlan {{vlan}}\nspanning-tree portfast trunk\nno shutdown",
-                new[] { "description", "Wifi-Hotspot", "vlan", "2" }, false);
-            Add("Office PC", L.T("sampleOffice"), 1, "computer",
-                "description {{description}}\nswitchport mode access\nswitchport access vlan {{vlan}}\nspanning-tree portfast\nspanning-tree bpduguard enable\nno shutdown",
-                new[] { "description", "Office-PC", "vlan", "10" }, true);
-            Add("IP Phone + PC", L.T("samplePhone"), 2, "call",
-                "description {{description}}\nswitchport mode access\nswitchport access vlan {{data_vlan}}\nswitchport voice vlan {{voice_vlan}}\nspanning-tree portfast\nno shutdown",
-                new[] { "description", "Phone-PC", "data_vlan", "10", "voice_vlan", "20" }, true);
+                new[] { "description", "Wifi-Hotspot", "vlan", "2" }, false).Ask.Add("description");
             Add("Printer", L.T("samplePrinter"), 3, "print",
                 "description Printer {{port}}\nswitchport mode access\nswitchport access vlan {{vlan}}\nspanning-tree portfast\nno shutdown",
                 new[] { "vlan", "30" }, true);
-            Add("Unused port", L.T("sampleUnused"), 7, "power_off",
-                "! Parks the port in an unused VLAN and shuts it down\ndescription Unused\nswitchport mode access\nswitchport access vlan {{vlan}}\nshutdown",
-                new[] { "vlan", "999" }, true);
         }
 
-        private static void Add(string name, string desc, int color, string icon, string body, string[] defaults, bool reset)
+        private static Template Add(string name, string desc, int color, string icon, string body, string[] defaults, bool reset)
         {
             Template t = new Template();
             t.Name = name;
@@ -405,6 +396,7 @@ namespace Switchsmith
             t.ResetFirst = reset;
             for (int i = 0; i + 1 < defaults.Length; i += 2) t.Defaults[defaults[i]] = defaults[i + 1];
             Store.Templates.Add(t);
+            return t;
         }
     }
 }

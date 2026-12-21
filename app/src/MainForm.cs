@@ -180,6 +180,7 @@ namespace Switchsmith
         {
             if (i == tab && current != null) return;
             tab = i;
+            toast.Reposition(this);
             for (int k = 0; k < pills.Count; k++) { pills[k].Selected = k == i; pills[k].Invalidate(); }
             ShowPage();
         }
@@ -437,7 +438,7 @@ namespace Switchsmith
 
         public void Reposition(Form f)
         {
-            Location = new Point(f.ClientSize.Width - Width - D(24), f.ClientSize.Height - Height - D(24));
+            Location = new Point(f.ClientSize.Width - Width - D(24), f.ClientSize.Height - Height - D(24) - (MainForm.Instance != null && MainForm.Instance.Tab == 1 ? D(64) : 0));
         }
 
         protected override void OnPaint(PaintEventArgs e)

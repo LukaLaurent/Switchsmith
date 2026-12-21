@@ -52,7 +52,9 @@ Answer the questionnaire like this. Expected result: 3+ / Everyone.
 
 Configure your Cisco switches without typing the same commands again and again. Save a port configuration once, for example a Wifi access point on a trunk with VLAN 2, then deploy it on a range of ports or one port at a time. Switchsmith types the commands for you and shows every port in green or red.
 
-Connect over SSH or with a console cable. Each switch opens in its own tab with a terminal that works like the one you know: copy on select, right-click paste, Tab completion and ? help. Click the ports on a picture of the switch, or type a range such as Gi1/0/1-48.
+Connect over SSH or with a console cable. Each switch opens in its own tab with a picture of its ports: click one to see its description, mode, VLAN and configuration, change them, turn it on or off, or deploy a template on it. Prefer typing? Switch to the console, a terminal that works like the one you know.
+
+Organize your switches in folders, back up the ports and VLANs of a switch to a file, and import them again later. Switchsmith tells you when a port of the file does not exist on the switch.
 
 No switch at hand? Add a lab switch: a simulated Catalyst to learn and try everything safely.
 
@@ -62,13 +64,20 @@ Works with Catalyst switches running IOS or IOS XE. Cisco and Catalyst are trade
 
 **What's new in this version**
 
-First Store release: a new look, an empty switch list to start, and lab switches to practice.
+- A visual view of each switch: see every port, change its description, mode or VLAN, turn it on or off, or deploy on it
+- Folders to organize your switches, with export and import
+- Back up the ports and VLANs of a switch to a file and import them again
+- Templates can ask for a value at each deployment, and be limited to one port or one method
+- Text fields no longer drift to the right
 
 **Product features**
 
 - SSH and serial console connections, each in its own tab
+- A visual view of the ports with their state, settings and configuration
+- Folders to organize switches, with export and import
+- Back up and import the configuration of ports and VLANs
 - A terminal like PuTTY: copy on select, right-click paste, Tab and ? help
-- Port templates with values, a live preview, import and export
+- Port templates with values asked at each deployment, a live preview, import and export
 - Deploy on a range or one port at a time, then save to the startup config
 - Click the ports on a picture of the switch or type a range
 - Lab switches to practice without hardware
@@ -91,7 +100,9 @@ First Store release: a new look, an empty switch list to start, and lab switches
 
 Configure tes switchs Cisco sans retaper les mêmes commandes encore et encore. Enregistre une configuration de port une fois, par exemple une borne Wifi en trunk avec le VLAN 2, puis déploie-la sur une plage de ports ou port par port. Switchsmith tape les commandes pour toi et affiche chaque port en vert ou en rouge.
 
-Connecte-toi en SSH ou avec un câble console. Chaque switch s'ouvre dans son propre onglet avec un terminal qui marche comme celui que tu connais : copie à la sélection, collage au clic droit, complétion avec Tab et aide avec ?. Clique sur les ports sur l'image du switch, ou tape une plage comme Gi1/0/1-48.
+Connecte-toi en SSH ou avec un câble console. Chaque switch s'ouvre dans son propre onglet avec une image de ses ports : clique sur l'un d'eux pour voir sa description, son mode, son VLAN et sa configuration, les modifier, l'activer ou le désactiver, ou y déployer un modèle. Tu préfères taper ? Passe à la console, un terminal qui marche comme celui que tu connais.
+
+Range tes switchs dans des dossiers, sauvegarde les ports et les VLAN d'un switch dans un fichier, et réimporte-les plus tard. Switchsmith te prévient quand un port du fichier n'existe pas sur le switch.
 
 Pas de switch sous la main ? Ajoute un switch de test : un Catalyst simulé pour apprendre et tout essayer sans risque.
 
@@ -101,13 +112,20 @@ Fonctionne avec les switchs Catalyst sous IOS ou IOS XE. Cisco et Catalyst sont 
 
 **Nouveautés de cette version**
 
-Première version sur le Store : un nouveau look, une liste de switchs vide au départ et des switchs de test pour t'entraîner.
+- Une vue visuelle de chaque switch : vois tous les ports, change leur description, leur mode ou leur VLAN, active-les ou désactive-les, ou déploie dessus
+- Des dossiers pour ranger tes switchs, avec export et import
+- Sauvegarde des ports et VLAN d'un switch dans un fichier, à réimporter quand tu veux
+- Les modèles peuvent demander une valeur à chaque déploiement, et être limités à un port ou à une méthode
+- Le texte des champs ne glisse plus vers la droite
 
 **Fonctionnalités**
 
 - Connexions SSH et console série, chacune dans son onglet
+- Vue visuelle des ports avec leur état, leurs réglages et leur configuration
+- Dossiers pour ranger les switchs, avec export et import
+- Sauvegarde et import de la configuration des ports et des VLAN
 - Un terminal comme PuTTY : copie à la sélection, collage au clic droit, Tab et aide avec ?
-- Modèles de port avec valeurs, aperçu en direct, import et export
+- Modèles de port avec valeurs demandées au déploiement, aperçu en direct, import et export
 - Déploiement par plage ou port par port, puis enregistrement dans la startup config
 - Clique sur les ports sur l'image du switch ou tape une plage
 - Switchs de test pour t'entraîner sans matériel
@@ -124,6 +142,6 @@ Première version sur le Store : un nouveau look, une liste de switchs vide au d
 
 Paste this in "Notes for certification":
 
-Switchsmith is a desktop (Win32) app packaged as MSIX for network administrators who manage Cisco switches. No hardware is needed to test it. Start Switchsmith and click "Add a switch". Choose the connection type "Lab switch", pick any model, type a name such as Test and save. Click "Open terminal": a simulated switch answers (try "show version" or "show interfaces status"). Click "Deploy", choose the template "Wifi-Hotspot", click Continue, click a few ports, then "Deploy on N ports": every port turns green. Settings has English and French and the light and dark themes. Real switches use SSH through the OpenSSH client built into Windows, or a USB serial console cable; the app makes no other network requests.
+Switchsmith is a desktop (Win32) app packaged as MSIX for network administrators who manage Cisco switches. No hardware is needed to test it. Start Switchsmith and click "Add a switch". Choose the connection type "Lab switch", pick any model, type a name such as Test and save. Click "Connect": the ports of a simulated switch appear. Click a port to see its settings, or click "Console" at the top and try "show version". Open the "Deploy" tab, choose the template "Wifi-Hotspot", click Continue, accept the proposed description, click a few ports, then "Deploy on N ports": every port turns green. Settings has English and French and the light and dark themes. Real switches use SSH through the OpenSSH client built into Windows, or a USB serial console cable; the app makes no other network requests.
 
 **Restricted capability justification (runFullTrust)**: Switchsmith is a Win32 desktop app. It needs full trust to run the OpenSSH client built into Windows (ssh.exe) through a pseudo console and to open serial COM ports for console cables, which only work from a desktop process.

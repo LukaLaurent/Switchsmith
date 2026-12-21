@@ -7,6 +7,21 @@ using System.Windows.Forms;
 
 namespace Switchsmith
 {
+    internal sealed class PlainBox : TextBox
+    {
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x7C && m.LParam != IntPtr.Zero)
+            {
+                int which = m.WParam.ToInt32();
+                int next = System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, 4);
+                if (which == -20) System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, 4, next & ~0x7000);
+                else if (which == -16) System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, 4, next & ~3);
+            }
+            base.WndProc(ref m);
+        }
+    }
+
     internal sealed class TextField : Painted
     {
         public readonly TextBox Box;
@@ -24,7 +39,8 @@ namespace Switchsmith
             Cursor = Cursors.IBeam;
             SetStyle(ControlStyles.Selectable, false);
             TabStop = false;
-            Box = new TextBox();
+            Box = new PlainBox();
+            Box.AutoSize = false;
             Box.BorderStyle = BorderStyle.None;
             Box.Font = mono ? Fonts.Mono(13.5f * Sc) : Fonts.Body(14f * Sc);
             Box.BackColor = Theme.P.Surface2;
@@ -64,7 +80,20 @@ namespace Switchsmith
             base.OnLayout(e);
             if (Box == null) return;
             int h = Box.PreferredHeight;
-            Box.Bounds = new Rectangle(LeftPad, (Height - h) / 2 + 1, Math.Max(10, Width - LeftPad - RightPad), h);
+            int before = Box.Width;
+            Box.Bounds = new Rectangle(LeftPad, (Height - h) / 2, Math.Max(10, Width - LeftPad - RightPad), h + D(4));
+            if (Box.Width != before) ShowStart();
+        }
+
+        private void ShowStart()
+        {
+            if (!Box.IsHandleCreated) return;
+            int start = Box.SelectionStart, length = Box.SelectionLength;
+            Box.Select(0, 0);
+            Box.ScrollToCaret();
+            if (!Box.Focused) return;
+            Box.Select(start, length);
+            Box.ScrollToCaret();
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -274,6 +303,7 @@ namespace Switchsmith
                     e.SuppressKeyPress = true;
                     if (!Box.ReadOnly && Clipboard.ContainsText()) Box.SelectedText = Clipboard.GetText().Replace("\r\n", "\n").Replace("\t", " ");
                 }
+                else if (e.Control && !e.Alt && LayoutKey(e.KeyCode)) e.SuppressKeyPress = true;
             };
             Box.GotFocus += delegate { Invalidate(); };
             Box.LostFocus += delegate { Invalidate(); };
@@ -302,6 +332,12 @@ namespace Switchsmith
                 highlighting = false;
                 Paint2();
             }
+        }
+
+        public static bool LayoutKey(Keys k)
+        {
+            if (k >= Keys.D0 && k <= Keys.D9) return true;
+            return k >= Keys.A && k <= Keys.Z && k != Keys.A && k != Keys.C && k != Keys.X && k != Keys.Z && k != Keys.Y && k != Keys.S;
         }
 
         public void SetColors(Color back, Color fore)
@@ -427,6 +463,7 @@ namespace Switchsmith
                 Native.SetRedraw(Box.Handle, false);
                 int ss = Box.SelectionStart, sl = Box.SelectionLength;
                 Box.SelectAll();
+                if (Box.SelectionAlignment != HorizontalAlignment.Left) Box.SelectionAlignment = HorizontalAlignment.Left;
                 Box.SelectionColor = Box.ForeColor;
                 Box.SelectionBackColor = Box.BackColor;
                 string t = Box.Text;
@@ -471,7 +508,7 @@ namespace Switchsmith
         }
     }
 
-    internal sealed class ScrollPanel : Pane
+    internal class ScrollPanel : Pane
     {
         public readonly Pane Content;
         private int offset;

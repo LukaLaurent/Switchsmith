@@ -12,6 +12,7 @@ namespace Switchsmith
         public List<string> Ports = new List<string>();
         public bool Write;
         public int Step;
+        public Dictionary<string, string> Answers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     }
 
     internal sealed class DeployRun
@@ -64,6 +65,8 @@ namespace Switchsmith
         private bool syncing;
         private Host host;
         private Template template;
+        private int wantedMode;
+        private readonly Dictionary<string, string> answers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private bool finishedShown;
 
         public DeployPage(MainForm main)
@@ -98,7 +101,8 @@ namespace Switchsmith
             setup.Controls.Add(Caption("lblMode", L.T("modeTitle")));
             mode = new Segmented(new[] { L.T("modeRange"), L.T("modeSingle") }, new[] { "select_all", "format_list_numbered" }, Store.Settings.DefaultMode == "single" ? 1 : 0);
             mode.Stretch = true;
-            mode.Changed += delegate { ModeChanged(true); };
+            wantedMode = mode.SelectedIndex;
+            mode.Changed += delegate { wantedMode = mode.SelectedIndex; ApplyMode(); };
             setup.Controls.Add(mode);
             modeHint = Ui.Label("", Fonts.Body(12.5f * Ui.Sc), p.Muted);
             modeHint.AutoSize = false;
@@ -198,7 +202,7 @@ namespace Switchsmith
             FillTemplates();
             if (Store.Hosts.Count > 0) SetHost(SortedHosts()[0]);
             if (Store.Templates.Count > 0) SetTemplate(SortedTemplates()[0]);
-            ModeChanged(false);
+            ApplyMode();
             if (Run != null) { AttachRun(); step = 2; }
             ShowStep();
         }
@@ -332,23 +336,25 @@ namespace Switchsmith
 
         private void SetTemplate(Template t)
         {
+            if (t == null || template == null || t.Id != template.Id) answers.Clear();
             template = t;
             templatePick.SelectValue(t == null ? null : t.Id);
-            if (t != null && Cisco.UsesPort(t.Body) && mode.SelectedIndex == 0) mode.SelectedIndex = 1;
             templateInfo.Text = t == null ? "" : (t.Description.Length > 0 ? t.Description : L.F("linesCount", t.Lines.Count));
-            ModeChanged(false);
+            plate.Single = t != null && t.OnePort;
+            SelectionToText();
+            ApplyMode();
             UpdateContinue();
         }
 
-        private void ModeChanged(bool user)
+        private void ApplyMode()
         {
-            bool usesPort = template != null && Cisco.UsesPort(template.Body);
-            if (usesPort && mode.SelectedIndex == 0)
-            {
-                mode.SelectedIndex = 1;
-                if (user) main.Notify(L.T("portVarSingle"), "info");
-            }
-            modeHint.Text = mode.SelectedIndex == 0 ? L.T("modeRangeHint") : L.T("modeSingleHint");
+            string forced = template == null ? null : template.ForcedMode;
+            mode.SelectedIndex = forced == null ? wantedMode : forced == "range" ? 0 : 1;
+            mode.Enabled = forced == null;
+            modeHint.Text = forced == null ? L.T(mode.SelectedIndex == 0 ? "modeRangeHint" : "modeSingleHint")
+                : template.OnePort ? L.T("onePortOnly")
+                : Cisco.UsesPort(template.Body) ? L.T("portVarSingle")
+                : L.T(forced == "range" ? "rangeOnly" : "singleOnly");
             Lay();
         }
 
@@ -361,6 +367,7 @@ namespace Switchsmith
         {
             Dictionary<string, string> d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (template != null) foreach (KeyValuePair<string, string> kv in template.Defaults) d[kv.Key] = kv.Value.Trim();
+            foreach (KeyValuePair<string, string> kv in answers) d[kv.Key] = kv.Value;
             return d;
         }
 
@@ -382,10 +389,16 @@ namespace Switchsmith
                 foreach (string v in Cisco.Variables(template.Body))
                 {
                     string val;
-                    if (!vals.TryGetValue(v, out val) || val.Length == 0)
+                    if (template.Ask.Contains(v) || (vals.TryGetValue(v, out val) && val.Length > 0)) continue;
+                    Dialogs.Info(main, L.T("missingValueTitle"), L.F("missingValueText", v, template.Name), "data_object");
+                    return;
+                }
+                if (template.AskedVariables.Count > 0 && !Program.Rendering)
+                {
+                    using (ValuesForm f = new ValuesForm(template, vals))
                     {
-                        Dialogs.Info(main, L.T("missingValueTitle"), L.F("missingValueText", v, template.Name), "data_object");
-                        return;
+                        if (f.ShowDialog(main) != DialogResult.OK) return;
+                        foreach (KeyValuePair<string, string> kv in f.Values) answers[kv.Key] = kv.Value;
                     }
                 }
             }
@@ -421,8 +434,13 @@ namespace Switchsmith
             selText.Text = Ports.Compact(plate.Selected);
             selText.Error = false;
             syncing = false;
+            ShowCount();
+        }
+
+        private void ShowCount()
+        {
             int n = plate.Selected.Count;
-            SetCount(n == 0 ? L.T("noneSelected") : L.F("selectedCount", n));
+            SetCount(n > 0 ? L.F("selectedCount", n) : plate.Single ? L.T("pickOnePort") : L.T("noneSelected"));
         }
 
         private void TextToSelection()
@@ -431,12 +449,12 @@ namespace Switchsmith
             List<string> names = Ports.Expand(selText.Text, errors);
             List<string> missing = new List<string>();
             if (host != null) foreach (string n in names) if (host.FindPort(n) == null) missing.Add(n);
-            selText.Error = errors.Count > 0 || missing.Count > 0;
+            bool tooMany = plate.Single && names.Count > 1;
+            selText.Error = errors.Count > 0 || missing.Count > 0 || tooMany;
             selText.Invalidate();
-            Tips.Set(selText, errors.Count > 0 ? L.F("badPorts", string.Join(", ", errors.ToArray())) : missing.Count > 0 ? L.F("unknownPorts", Ports.Compact(missing)) : null);
+            Tips.Set(selText, tooMany ? L.T("onePortOnly") : errors.Count > 0 ? L.F("badPorts", string.Join(", ", errors.ToArray())) : missing.Count > 0 ? L.F("unknownPorts", Ports.Compact(missing)) : null);
             plate.SetSelection(names);
-            int c = plate.Selected.Count;
-            SetCount(c == 0 ? L.T("noneSelected") : L.F("selectedCount", c));
+            ShowCount();
             UpdateDeployButton();
         }
 
@@ -459,6 +477,15 @@ namespace Switchsmith
 
         public void ShowPortsStep() { GoTo(1); }
 
+        public void RunNow(Host h, List<string> ports, Template t, Dictionary<string, string> values)
+        {
+            if (Running) { main.Notify(L.T("busyWait"), "warn"); GoTo(2); return; }
+            if (h.Ports.Count == 0) foreach (string p in ports) h.Ports.Add(new PortInfo(p, ""));
+            Prepare(h, ports, t.Id);
+            foreach (string v in t.AskedVariables) if (values.ContainsKey(v)) answers[v] = values[v];
+            Start(false);
+        }
+
         public void DeployOrStop()
         {
             if (Running) StopRun();
@@ -474,13 +501,15 @@ namespace Switchsmith
             LayResults();
         }
 
-        private void StartDeploy()
+        private void StartDeploy() { Start(true); }
+
+        private void Start(bool ask)
         {
             DeployPlan plan = MakePlan();
             if (plan == null || plan.Ports.Count == 0) return;
             Session existing = Sessions.For(host.Id);
             if (existing != null && existing.Busy) { main.Notify(L.T("busyWait"), "warn"); return; }
-            if (Store.Settings.ConfirmDeploy && !Program.Rendering)
+            if (ask && Store.Settings.ConfirmDeploy && !Program.Rendering)
             {
                 string text = L.F("confirmText", template.Name, plan.Ports.Count, host.Name, Ports.Compact(plan.Ports), plan.Script().Count);
                 if (plan.WriteMemory) text += "\n\n" + L.T("confirmWrite");
@@ -502,7 +531,12 @@ namespace Switchsmith
             {
                 try { run.Deployer.Run(); }
                 catch (Exception ex) { run.Error = ex.Message; Log.Error("Deploy thread: " + ex); }
-                finally { run.Done = true; lock (run.Gate) run.Version++; }
+                finally
+                {
+                    run.Done = true;
+                    lock (run.Gate) run.Version++;
+                    Sessions.Post(delegate { Sessions.Stale.Add(s.Host.Id); });
+                }
             });
             t.IsBackground = true;
             t.Start();
@@ -580,7 +614,7 @@ namespace Switchsmith
                 if (e.WroteMemory) summary += "   " + L.T("savedStartup");
                 stepLabel.Text = summary;
                 stepLabel.ForeColor = Ui.StatusColor(overall);
-                if (v >= 0) main.Notify(overall == "ok" ? L.F("deployOk", e.TemplateName, e.Results.Count) : overall == "warn" ? L.T("deployWarn") : L.T("deployFailed"), overall == "ok" ? "ok" : overall == "warn" ? "warn" : "error");
+                if (main.Tab != 1) main.Notify(overall == "ok" ? L.F("deployOk", e.TemplateName, e.Results.Count) : overall == "warn" ? L.T("deployWarn") : L.T("deployFailed"), overall == "ok" ? "ok" : overall == "warn" ? "warn" : "error");
                 seenVersion = run.Version;
             }
             stopBtn.Visible = running;
@@ -608,7 +642,8 @@ namespace Switchsmith
             DeployState s = new DeployState();
             s.HostId = host == null ? null : host.Id;
             s.TemplateId = template == null ? null : template.Id;
-            s.Mode = mode.SelectedIndex == 0 ? "range" : "single";
+            s.Mode = wantedMode == 0 ? "range" : "single";
+            foreach (KeyValuePair<string, string> kv in answers) s.Answers[kv.Key] = kv.Value;
             s.Ports = new List<string>(plate.Selected);
             s.Write = optWrite.Checked;
             s.Step = step;
@@ -619,10 +654,11 @@ namespace Switchsmith
         {
             if (s.HostId != null) SetHost(Store.FindHost(s.HostId));
             if (s.TemplateId != null) SetTemplate(Store.FindTemplate(s.TemplateId));
-            mode.SelectedIndex = s.Mode == "single" ? 1 : 0;
+            wantedMode = s.Mode == "single" ? 1 : 0;
+            foreach (KeyValuePair<string, string> kv in s.Answers) answers[kv.Key] = kv.Value;
             optWrite.Checked = s.Write;
             if (Run == null) { plate.SetSelection(s.Ports); SelectionToText(); }
-            ModeChanged(false);
+            ApplyMode();
             step = Run != null ? 2 : Math.Min(1, s.Step);
             ShowStep();
         }
@@ -681,7 +717,8 @@ namespace Switchsmith
             if (!portsCard.Visible) return;
             int w = portsCard.Width, h = portsCard.Height;
             bool has = host != null && host.Ports.Count > 0;
-            selText.Visible = allBtn.Visible = noneBtn.Visible = has;
+            selText.Visible = noneBtn.Visible = has;
+            allBtn.Visible = has && !plate.Single;
             commandsBtn.Visible = has;
             deployBtn.Visible = has;
             int by = D(19);
@@ -781,7 +818,9 @@ namespace Switchsmith
 
     internal sealed class CommandsForm : DialogForm
     {
-        public CommandsForm(string text) : base(L.T("showCommands"), "code", 640, 560)
+        public CommandsForm(string text) : this(text, L.T("showCommands")) { }
+
+        public CommandsForm(string text, string title) : base(title, "code", 640, 560)
         {
             CodeBox box = new CodeBox(text, true);
             box.Bounds = new Rectangle(Ui.D(20), Ui.D(16), Ui.D(600), Ui.D(560) - HeaderH - FooterH - Ui.D(32));

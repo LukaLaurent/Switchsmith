@@ -101,7 +101,10 @@ namespace Switchsmith
         public string Icon = "settings_ethernet";
         public string Body = "";
         public bool ResetFirst;
+        public string Method = "both";
+        public bool OnePort;
         public Dictionary<string, string> Defaults = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> Ask = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public DateTime Modified = DateTime.Now;
 
         public JObj ToJson()
@@ -112,6 +115,11 @@ namespace Switchsmith
             JObj d = new JObj();
             foreach (KeyValuePair<string, string> kv in Defaults) d[kv.Key] = kv.Value;
             o["defaults"] = d;
+            List<object> ask = new List<object>();
+            foreach (string a in Ask) ask.Add(a);
+            o["ask"] = ask;
+            o["method"] = Method;
+            o["onePort"] = OnePort;
             o["modified"] = Modified.ToString("o", CultureInfo.InvariantCulture);
             return o;
         }
@@ -123,6 +131,10 @@ namespace Switchsmith
             t.Color = o.Int("color", 0); t.Icon = o.Str("icon", "settings_ethernet"); t.Body = o.Str("body");
             t.ResetFirst = o.Bool("resetFirst", false);
             foreach (KeyValuePair<string, object> kv in o.Obj("defaults")) t.Defaults[kv.Key] = Convert.ToString(kv.Value, CultureInfo.InvariantCulture);
+            foreach (string a in o.Strs("ask")) t.Ask.Add(a);
+            string method = o.Str("method", "both");
+            t.Method = method == "range" || method == "single" ? method : "both";
+            t.OnePort = o.Bool("onePort", false);
             DateTime m = o.Date("modified");
             if (m != DateTime.MinValue) t.Modified = m;
             return t;
@@ -131,6 +143,30 @@ namespace Switchsmith
         public Template Clone()
         {
             return FromJson(Json.ParseObj(Json.Write(ToJson())));
+        }
+
+        public string ForcedMode
+        {
+            get
+            {
+                if (OnePort || Cisco.UsesPort(Body)) return "single";
+                return Method == "both" ? null : Method;
+            }
+        }
+
+        public List<string> AskedVariables
+        {
+            get { return Cisco.Variables(Body).FindAll(delegate(string v) { return Ask.Contains(v); }); }
+        }
+
+        public string MissingValue(Dictionary<string, string> values)
+        {
+            foreach (string v in Cisco.Variables(Body))
+            {
+                string val;
+                if (!values.TryGetValue(v, out val) || val.Length == 0) return v;
+            }
+            return null;
         }
 
         public List<string> Lines
@@ -166,6 +202,7 @@ namespace Switchsmith
         public string Commands = "", Transcript = "", Backup = "", Summary = "";
         public bool WroteMemory;
         public bool Stopped;
+        public List<string> VlanErrors = new List<string>();
         public List<PortResult> Results = new List<PortResult>();
 
         public int Count(string status)
@@ -384,6 +421,8 @@ namespace Switchsmith
     {
         public static Settings Settings = new Settings();
         public static readonly List<Host> Hosts = new List<Host>();
+        public static readonly List<string> Folders = new List<string>();
+        public static readonly HashSet<string> Collapsed = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
         public static readonly List<Template> Templates = new List<Template>();
         public static readonly List<HistoryEntry> History = new List<HistoryEntry>();
         public static event Action HostsChanged, TemplatesChanged, HistoryChanged;
@@ -396,7 +435,13 @@ namespace Switchsmith
             L.Lang = Settings.Language;
             bool first = !File.Exists(FileOf("hosts.json"));
             Hosts.Clear();
-            foreach (JObj o in Read("hosts.json").Objs("hosts")) Hosts.Add(Host.FromJson(o));
+            Folders.Clear();
+            Collapsed.Clear();
+            JObj saved = Read("hosts.json");
+            foreach (JObj o in saved.Objs("hosts")) Hosts.Add(Host.FromJson(o));
+            foreach (string f in saved.Strs("folders")) EnsureFolder(f);
+            foreach (string f in saved.Strs("collapsed")) Collapsed.Add(f);
+            foreach (Host h in Hosts) h.Group = EnsureFolder(h.Group);
             Templates.Clear();
             bool firstTemplates = !File.Exists(FileOf("templates.json"));
             foreach (JObj o in Read("templates.json").Objs("templates")) Templates.Add(Template.FromJson(o));
@@ -449,15 +494,21 @@ namespace Switchsmith
 
         public static void SaveSettings() { Write("settings.json", Settings.ToJson()); }
 
-        public static void SaveHosts()
+        public static void SaveHosts() { SaveHosts(true); }
+
+        public static void SaveHosts(bool raise)
         {
             JObj o = new JObj();
             List<object> list = new List<object>();
             foreach (Host h in Hosts) list.Add(h.ToJson());
             o["hosts"] = list;
+            o["folders"] = Folders.ConvertAll(delegate(string f) { return (object)f; });
+            List<object> closed = new List<object>();
+            foreach (string f in Collapsed) if (FindFolder(f) != null) closed.Add(f);
+            o["collapsed"] = closed;
             Write("hosts.json", o);
             Action a = HostsChanged;
-            if (a != null) a();
+            if (raise && a != null) a();
         }
 
         public static void SaveTemplates()
@@ -515,12 +566,94 @@ namespace Switchsmith
             SaveTemplates();
         }
 
-        public static List<string> Groups()
+        public static void KeepCopy(string file)
         {
-            List<string> g = new List<string>();
-            foreach (Host h in Hosts) if (h.Group.Length > 0 && !g.Contains(h.Group)) g.Add(h.Group);
-            g.Sort(StringComparer.CurrentCultureIgnoreCase);
-            return g;
+            string path = Path.Combine(Program.DataDir, file);
+            try { if (File.Exists(path)) File.Copy(path, path + ".before-import", true); }
+            catch (Exception ex) { Log.Warn("Copy of " + file + ": " + ex.Message); }
+        }
+
+        public static string CleanFolder(string name)
+        {
+            return (name ?? "").Replace('/', '-').Replace('\\', '-').Trim();
+        }
+
+        public static string ParentOf(string path)
+        {
+            int i = (path ?? "").LastIndexOf('/');
+            return i < 0 ? "" : path.Substring(0, i);
+        }
+
+        public static string LeafOf(string path)
+        {
+            int i = (path ?? "").LastIndexOf('/');
+            return i < 0 ? path ?? "" : path.Substring(i + 1);
+        }
+
+        public static string Join(string parent, string name)
+        {
+            return string.IsNullOrEmpty(parent) ? name : parent + "/" + name;
+        }
+
+        public static bool Inside(string path, string folder)
+        {
+            return string.Equals(path, folder, StringComparison.CurrentCultureIgnoreCase) || path.StartsWith(folder + "/", StringComparison.CurrentCultureIgnoreCase);
+        }
+
+        public static string FindFolder(string path)
+        {
+            foreach (string f in Folders) if (string.Equals(f, path, StringComparison.CurrentCultureIgnoreCase)) return f;
+            return null;
+        }
+
+        public static string EnsureFolder(string path)
+        {
+            string built = "";
+            foreach (string raw in (path ?? "").Split('/'))
+            {
+                string part = raw.Trim();
+                if (part.Length == 0) continue;
+                string next = Join(built, part);
+                string known = FindFolder(next);
+                if (known == null) { Folders.Add(next); known = next; }
+                built = known;
+            }
+            return built;
+        }
+
+        public static List<string> FoldersIn(string parent)
+        {
+            List<string> r = Folders.FindAll(delegate(string f) { return string.Equals(ParentOf(f), parent, StringComparison.CurrentCultureIgnoreCase); });
+            r.Sort(StringComparer.CurrentCultureIgnoreCase);
+            return r;
+        }
+
+        public static bool RenameFolder(string path, string target)
+        {
+            if (path == target) return true;
+            if (Inside(target, path) && !string.Equals(target, path, StringComparison.CurrentCultureIgnoreCase)) return false;
+            string clash = FindFolder(target);
+            if (clash != null && !string.Equals(clash, path, StringComparison.CurrentCultureIgnoreCase)) return false;
+            for (int i = 0; i < Folders.Count; i++) if (Inside(Folders[i], path)) Folders[i] = target + Folders[i].Substring(path.Length);
+            foreach (Host h in Hosts) if (h.Group.Length > 0 && Inside(h.Group, path)) h.Group = target + h.Group.Substring(path.Length);
+            foreach (string c in new List<string>(Collapsed)) if (Inside(c, path)) { Collapsed.Remove(c); Collapsed.Add(target + c.Substring(path.Length)); }
+            return true;
+        }
+
+        public static void DeleteFolder(string path)
+        {
+            string parent = ParentOf(path);
+            Folders.RemoveAll(delegate(string f) { return string.Equals(f, path, StringComparison.CurrentCultureIgnoreCase); });
+            Collapsed.Remove(path);
+            foreach (string child in new List<string>(Folders))
+            {
+                if (!string.Equals(ParentOf(child), path, StringComparison.CurrentCultureIgnoreCase)) continue;
+                string name = LeafOf(child), target = Join(parent, name);
+                int n = 2;
+                while (FindFolder(target) != null) target = Join(parent, name + " " + n++);
+                RenameFolder(child, target);
+            }
+            foreach (Host h in Hosts) if (string.Equals(h.Group, path, StringComparison.CurrentCultureIgnoreCase)) h.Group = parent;
         }
 
         public static string SafeName(string s)

@@ -174,6 +174,28 @@ namespace Switchsmith
             return Regex.Replace((line ?? "").Trim().ToLowerInvariant(), @"\s+", " ");
         }
 
+        public static List<int> AllowedVlans(IEnumerable<string> lines)
+        {
+            List<int> r = new List<int>();
+            const string start = "switchport trunk allowed vlan ";
+            foreach (string l in lines)
+            {
+                string n = Norm(l);
+                if (n.StartsWith(start + "add ")) r.AddRange(ConfigFile.VlanList(n.Substring(start.Length + 4)));
+                else if (n.StartsWith(start) && char.IsDigit(n[start.Length])) { r.Clear(); r.AddRange(ConfigFile.VlanList(n.Substring(start.Length))); }
+            }
+            r.Sort();
+            return r;
+        }
+
+        private static bool SameAllowed(List<string> expected, List<string> have)
+        {
+            List<int> a = AllowedVlans(expected), b = AllowedVlans(have);
+            if (a.Count == 0 || a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++) if (a[i] != b[i]) return false;
+            return true;
+        }
+
         public static string CheckApplied(List<string> expected, string after)
         {
             List<string> have = new List<string>();
@@ -196,7 +218,11 @@ namespace Switchsmith
                     continue;
                 }
                 if (n.StartsWith("shut")) n = "shutdown";
-                if (!have.Contains(n)) missing.Add(e);
+                if (have.Contains(n)) continue;
+                if (n == "switchport access vlan 1" && !have.Exists(delegate(string h) { return h.StartsWith("switchport access vlan "); })) continue;
+                if (n == "switchport trunk allowed vlan all" && !have.Exists(delegate(string h) { return h.StartsWith("switchport trunk allowed vlan "); })) continue;
+                if (n.StartsWith("switchport trunk allowed vlan ") && SameAllowed(expected, have)) continue;
+                missing.Add(e);
             }
             return missing.Count == 0 ? null : string.Join("\n", missing.ToArray());
         }

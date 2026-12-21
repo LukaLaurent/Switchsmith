@@ -12,17 +12,20 @@ namespace Switchsmith
         private readonly bool isNew;
         private TextField name, address, port, user, pass, ports;
         private Segmented kind;
-        private Dropdown com, baud, model;
+        private Dropdown com, baud, model, folder;
         private Pane sshPane, serialPane, demoPane;
         private Label userLabel, passLabel, passHint, portsHint;
         private int passX, userX;
         public Host Result;
 
-        public HostDialog(Host source)
+        public HostDialog(Host source) : this(source, "") { }
+
+        public HostDialog(Host source, string inFolder)
             : base(source == null ? L.T("addSwitch") : L.F("editSwitch", source.Name), source == null ? "add" : "edit", 620, 640)
         {
             isNew = source == null;
             host = source == null ? new Host() : source.Clone();
+            if (isNew) host.Group = inFolder;
             Build();
             AddButton(L.T("cancel"), null, BtnKind.Secondary, DialogResult.Cancel);
             AddButton(isNew ? L.T("addSwitchShort") : L.T("save"), "check", BtnKind.Primary, delegate { Save(); });
@@ -61,7 +64,17 @@ namespace Switchsmith
             Pane c = Body;
             int L0 = D(24), W = D(572), half = (W - D(16)) / 2;
             int y = D(20);
-            name = Field(c, L.T("fieldName"), host.Name, L.T("phName"), "label", false, false, L0, y, W);
+            name = Field(c, L.T("fieldName"), host.Name, L.T("phName"), "label", false, false, L0, y, half);
+            Caption(c, L.T("fieldFolder"), L0 + half + D(16), y);
+            folder = new Dropdown();
+            folder.Bounds = new Rectangle(L0 + half + D(16), y + D(24), half, D(40));
+            folder.Items.Add(new DropItem(L.T("noFolder"), ""));
+            List<string> paths = new List<string>(Store.Folders);
+            paths.Sort(StringComparer.CurrentCultureIgnoreCase);
+            foreach (string path in paths) folder.Items.Add(new DropItem(path.Replace("/", " / "), path) { Icon = "folder" });
+            folder.SelectValue(host.Group);
+            if (folder.SelectedIndex < 0) folder.SelectedIndex = 0;
+            c.Controls.Add(folder);
             y += D(80);
             Caption(c, L.T("fieldKind"), L0, y);
             int sel = host.Kind == "serial" ? 1 : host.Kind == "demo" ? 2 : 0;
@@ -167,7 +180,7 @@ namespace Switchsmith
             }
             if (!ok) return;
             host.Name = name.Text.Trim();
-            host.Group = "";
+            host.Group = folder.Value as string ?? "";
             host.Kind = k;
             host.Address = address.Text.Trim();
             host.Port = portNo;

@@ -274,6 +274,28 @@ namespace Switchsmith
             return Regex.Replace((line ?? "").Trim().ToLowerInvariant(), @"\s+", " ");
         }
 
+        public static List<int> AllowedVlans(IEnumerable<string> lines)
+        {
+            List<int> r = new List<int>();
+            const string start = "switchport trunk allowed vlan ";
+            foreach (string l in lines)
+            {
+                string n = Norm(l);
+                if (n.StartsWith(start + "add ")) r.AddRange(ConfigFile.VlanList(n.Substring(start.Length + 4)));
+                else if (n.StartsWith(start) && char.IsDigit(n[start.Length])) { r.Clear(); r.AddRange(ConfigFile.VlanList(n.Substring(start.Length))); }
+            }
+            r.Sort();
+            return r;
+        }
+
+        private static bool SameAllowed(List<string> expected, List<string> have)
+        {
+            List<int> a = AllowedVlans(expected), b = AllowedVlans(have);
+            if (a.Count == 0 || a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++) if (a[i] != b[i]) return false;
+            return true;
+        }
+
         public static string CheckApplied(List<string> expected, string after)
         {
             List<string> have = new List<string>();
@@ -296,7 +318,11 @@ namespace Switchsmith
                     continue;
                 }
                 if (n.StartsWith("shut")) n = "shutdown";
-                if (!have.Contains(n)) missing.Add(e);
+                if (have.Contains(n)) continue;
+                if (n == "switchport access vlan 1" && !have.Exists(delegate(string h) { return h.StartsWith("switchport access vlan "); })) continue;
+                if (n == "switchport trunk allowed vlan all" && !have.Exists(delegate(string h) { return h.StartsWith("switchport trunk allowed vlan "); })) continue;
+                if (n.StartsWith("switchport trunk allowed vlan ") && SameAllowed(expected, have)) continue;
+                missing.Add(e);
             }
             return missing.Count == 0 ? null : string.Join("\n", missing.ToArray());
         }
@@ -306,6 +332,171 @@ namespace Switchsmith
             string n = Ports.Normalize(full);
             return n ?? full;
         }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Switchsmith
+{
+    internal sealed class ConfigFile
+    {
+        private static readonly Regex VlanRx = new Regex(@"^vlan ([\d,\- ]+)$", RegexOptions.Compiled);
+        private static readonly Regex BriefRx = new Regex(@"^(\d{1,4})\s+(\S.*?)\s+(active|suspended|act/\S+|sus/\S+)(\s|$)", RegexOptions.Compiled);
+
+        public string Host = "", Date = "";
+        public readonly SortedDictionary<int, string> Vlans = new SortedDictionary<int, string>();
+        public readonly Dictionary<string, List<string>> Ports = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+
+        public static ConfigFile Parse(string text)
+        {
+            ConfigFile f = new ConfigFile();
+            List<string> body = null;
+            List<int> vlans = null;
+            foreach (string raw in Cisco.SplitLines(text))
+            {
+                string line = raw.TrimEnd();
+                if (line.StartsWith("! Switch: ")) { f.Host = line.Substring(10).Trim(); continue; }
+                if (line.StartsWith("! Date: ")) { f.Date = line.Substring(8).Trim(); continue; }
+                if (line.Length == 0) continue;
+                if (line[0] == ' ')
+                {
+                    string l = line.Trim();
+                    if (l.Length == 0 || l.StartsWith("!")) continue;
+                    if (body != null) body.Add(l);
+                    else if (vlans != null && vlans.Count == 1 && l.StartsWith("name ")) f.Vlans[vlans[0]] = l.Substring(5).Trim();
+                    continue;
+                }
+                body = null;
+                vlans = null;
+                if (line.StartsWith("interface ", StringComparison.OrdinalIgnoreCase))
+                {
+                    string name = line.Substring(10).Trim();
+                    if (Switchsmith.Ports.IsVirtual(name)) continue;
+                    string port = Switchsmith.Ports.Normalize(name);
+                    if (port == null) continue;
+                    body = new List<string>();
+                    f.Ports[port] = body;
+                    continue;
+                }
+                Match m = VlanRx.Match(line);
+                if (!m.Success) continue;
+                vlans = VlanList(m.Groups[1].Value);
+                foreach (int v in vlans) f.AddVlan(v, "");
+            }
+            return f;
+        }
+
+        internal static List<int> VlanList(string text)
+        {
+            List<int> r = new List<int>();
+            foreach (string part in text.Split(','))
+            {
+                string[] ends = part.Trim().Split('-');
+                int a, b;
+                if (!int.TryParse(ends[0], out a)) continue;
+                if (ends.Length < 2 || !int.TryParse(ends[1], out b)) b = a;
+                for (int v = a; v <= b && v <= 4094; v++) r.Add(v);
+            }
+            return r;
+        }
+
+        private void AddVlan(int id, string name)
+        {
+            if (id < 2 || id > 4094 || (id >= 1002 && id <= 1005)) return;
+            string known;
+            if (!Vlans.TryGetValue(id, out known) || known.Length == 0) Vlans[id] = name;
+        }
+
+        public void AddVlans(string brief)
+        {
+            foreach (string line in Cisco.SplitLines(brief))
+            {
+                Match m = BriefRx.Match(line);
+                if (m.Success) AddVlan(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), m.Groups[2].Value);
+            }
+        }
+
+        public string Write(string running)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append("! Switchsmith backup\n! Switch: ").Append(Host).Append("\n! Date: ").Append(Date).Append("\n!\n");
+            foreach (KeyValuePair<int, string> v in Vlans)
+            {
+                sb.Append("vlan ").Append(v.Key.ToString(CultureInfo.InvariantCulture)).Append('\n');
+                if (v.Value.Length > 0) sb.Append(" name ").Append(v.Value).Append('\n');
+                sb.Append("!\n");
+            }
+            if (running != null)
+            {
+                sb.Append(running.Trim()).Append('\n');
+                return sb.ToString();
+            }
+            foreach (string port in Switchsmith.Ports.Sorted(Ports.Keys))
+            {
+                PortName p = Switchsmith.Ports.Parse(port);
+                sb.Append("interface ").Append(p == null ? port : p.Long).Append('\n');
+                foreach (string l in Ports[port]) sb.Append(' ').Append(l).Append('\n');
+                sb.Append("!\n");
+            }
+            return sb.Append("end\n").ToString();
+        }
+
+        private static string Key(List<string> lines)
+        {
+            List<string> l = lines.ConvertAll(delegate(string s) { return Cisco.Norm(s); });
+            l.Sort(StringComparer.Ordinal);
+            return string.Join("\n", l.ToArray());
+        }
+
+        public ConfigDiff Against(ConfigFile current)
+        {
+            ConfigDiff d = new ConfigDiff();
+            foreach (string port in Switchsmith.Ports.Sorted(Ports.Keys))
+            {
+                List<string> now;
+                if (!current.Ports.TryGetValue(port, out now)) d.Missing.Add(port);
+                else if (Key(now) == Key(Ports[port])) d.Same.Add(port);
+                else d.Changed.Add(port);
+            }
+            foreach (KeyValuePair<int, string> v in Vlans)
+            {
+                string name;
+                if (!current.Vlans.TryGetValue(v.Key, out name) || (v.Value.Length > 0 && v.Value != name)) d.Vlans[v.Key] = v.Value;
+            }
+            return d;
+        }
+
+        public DeployPlan Plan(Host host, IEnumerable<string> ports, SortedDictionary<int, string> vlans)
+        {
+            DeployPlan p = new DeployPlan();
+            p.Host = host;
+            p.TemplateName = L.T("importConfig");
+            p.Kind = "import";
+            p.Check = true;
+            p.Reset = true;
+            p.Verify = true;
+            foreach (string port in Switchsmith.Ports.Sorted(ports))
+            {
+                p.Ports.Add(port);
+                p.Lines[port] = new List<string>(Ports[port]);
+            }
+            foreach (KeyValuePair<int, string> v in vlans) p.Vlans[v.Key] = v.Value;
+            return p;
+        }
+    }
+
+    internal sealed class ConfigDiff
+    {
+        public readonly List<string> Changed = new List<string>();
+        public readonly List<string> Same = new List<string>();
+        public readonly List<string> Missing = new List<string>();
+        public readonly SortedDictionary<int, string> Vlans = new SortedDictionary<int, string>();
     }
 }
 '@,
@@ -2752,6 +2943,7 @@ namespace Switchsmith
         public bool Reset, Backup, Check, Verify, WriteMemory;
         public string Kind = "deploy";
         public readonly List<string> Ports = new List<string>();
+        public readonly SortedDictionary<int, string> Vlans = new SortedDictionary<int, string>();
         public readonly Dictionary<string, List<string>> Lines = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
 
         public static DeployPlan FromTemplate(Host host, Template t, Dictionary<string, string> values, IEnumerable<string> ports, string mode)
@@ -2767,6 +2959,21 @@ namespace Switchsmith
                 foreach (string l in t.Lines) lines.Add(Cisco.Render(l, values, port));
                 p.Ports.Add(port);
                 p.Lines[port] = lines;
+            }
+            return p;
+        }
+
+        public static DeployPlan ForAction(Host host, string name, IEnumerable<string> ports, params string[] commands)
+        {
+            DeployPlan p = new DeployPlan();
+            p.Host = host;
+            p.TemplateName = name;
+            p.Kind = "action";
+            p.Verify = true;
+            foreach (string port in Switchsmith.Ports.Sorted(ports))
+            {
+                p.Ports.Add(port);
+                p.Lines[port] = new List<string>(commands);
             }
             return p;
         }
@@ -2812,6 +3019,12 @@ namespace Switchsmith
         {
             List<string> s = new List<string>();
             s.Add("configure terminal");
+            foreach (KeyValuePair<int, string> v in Vlans)
+            {
+                s.Add("vlan " + v.Key.ToString(CultureInfo.InvariantCulture));
+                if (v.Value.Length > 0) s.Add(" name " + v.Value);
+                s.Add(" exit");
+            }
             foreach (KeyValuePair<string, List<string>> b in Blocks())
             {
                 if (Reset) s.Add("default interface " + b.Key);
@@ -2918,6 +3131,20 @@ namespace Switchsmith
                 string o = s.Run("configure terminal", 10000);
                 if (!s.CursorLine.Contains("(config")) throw new InvalidOperationException(Cisco.FirstError(o) ?? L.T("noConfigMode"));
                 inConfig = true;
+
+                foreach (KeyValuePair<int, string> v in plan.Vlans)
+                {
+                    string id = v.Key.ToString(CultureInfo.InvariantCulture);
+                    Say(L.F("stepVlan", id));
+                    string error = Cisco.FirstError(s.Run("vlan " + id, 10000));
+                    if (error == null && v.Value.Length > 0) error = Cisco.FirstError(s.Run("name " + v.Value, 10000));
+                    if (s.CursorLine.Contains("(config-vlan"))
+                    {
+                        string leaving = Cisco.FirstError(s.Run("exit", 10000));
+                        if (error == null) error = leaving;
+                    }
+                    if (error != null) Entry.VlanErrors.Add("VLAN " + id + ": " + error);
+                }
 
                 List<KeyValuePair<string, List<string>>> blocks = plan.Blocks();
                 int n = 0;
@@ -3054,6 +3281,48 @@ namespace Switchsmith
             finally { s.EndBusy(); }
         }
 
+        public static string PortConfig(Session s, List<string> ports)
+        {
+            s.BeginBusy(L.T("readingConfig"));
+            try
+            {
+                s.WaitReady(20000);
+                s.Prepare();
+                s.EnsureEnable();
+                StringBuilder sb = new StringBuilder();
+                foreach (string p in ports)
+                {
+                    string o = s.Run("show running-config interface " + LongName(p), 20000);
+                    string error = Cisco.FirstError(o);
+                    if (sb.Length > 0) sb.Append('\n');
+                    sb.Append("interface ").Append(LongName(p)).Append('\n');
+                    foreach (string l in Cisco.SplitLines(error ?? Cisco.InterfaceBody(o))) sb.Append(' ').Append(l).Append('\n');
+                }
+                return sb.ToString().TrimEnd('\n');
+            }
+            finally { s.EndBusy(); }
+        }
+
+        public static ConfigFile Read(Session s, out string running)
+        {
+            s.BeginBusy(L.T("readingConfig"));
+            try
+            {
+                s.WaitReady(s.State == SessionState.Connected ? 20000 : 120000);
+                s.Prepare();
+                s.EnsureEnable();
+                running = s.Run("show running-config", 120000);
+                string error = Cisco.FirstError(running);
+                ConfigFile f = ConfigFile.Parse(running);
+                if (f.Ports.Count == 0) throw new InvalidOperationException(error ?? L.T("noPortsFound"));
+                f.AddVlans(s.Run("show vlan brief", 30000));
+                f.Host = s.Host.Name;
+                f.Date = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+                return f;
+            }
+            finally { s.EndBusy(); }
+        }
+
         public static DeployPlan RollbackPlan(HistoryEntry e, Host host)
         {
             DeployPlan p = new DeployPlan();
@@ -3091,6 +3360,7 @@ namespace Switchsmith
         public List<string> Ports = new List<string>();
         public bool Write;
         public int Step;
+        public Dictionary<string, string> Answers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     }
 
     internal sealed class DeployRun
@@ -3143,6 +3413,8 @@ namespace Switchsmith
         private bool syncing;
         private Host host;
         private Template template;
+        private int wantedMode;
+        private readonly Dictionary<string, string> answers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private bool finishedShown;
 
         public DeployPage(MainForm main)
@@ -3177,7 +3449,8 @@ namespace Switchsmith
             setup.Controls.Add(Caption("lblMode", L.T("modeTitle")));
             mode = new Segmented(new[] { L.T("modeRange"), L.T("modeSingle") }, new[] { "select_all", "format_list_numbered" }, Store.Settings.DefaultMode == "single" ? 1 : 0);
             mode.Stretch = true;
-            mode.Changed += delegate { ModeChanged(true); };
+            wantedMode = mode.SelectedIndex;
+            mode.Changed += delegate { wantedMode = mode.SelectedIndex; ApplyMode(); };
             setup.Controls.Add(mode);
             modeHint = Ui.Label("", Fonts.Body(12.5f * Ui.Sc), p.Muted);
             modeHint.AutoSize = false;
@@ -3277,7 +3550,7 @@ namespace Switchsmith
             FillTemplates();
             if (Store.Hosts.Count > 0) SetHost(SortedHosts()[0]);
             if (Store.Templates.Count > 0) SetTemplate(SortedTemplates()[0]);
-            ModeChanged(false);
+            ApplyMode();
             if (Run != null) { AttachRun(); step = 2; }
             ShowStep();
         }
@@ -3411,23 +3684,25 @@ namespace Switchsmith
 
         private void SetTemplate(Template t)
         {
+            if (t == null || template == null || t.Id != template.Id) answers.Clear();
             template = t;
             templatePick.SelectValue(t == null ? null : t.Id);
-            if (t != null && Cisco.UsesPort(t.Body) && mode.SelectedIndex == 0) mode.SelectedIndex = 1;
             templateInfo.Text = t == null ? "" : (t.Description.Length > 0 ? t.Description : L.F("linesCount", t.Lines.Count));
-            ModeChanged(false);
+            plate.Single = t != null && t.OnePort;
+            SelectionToText();
+            ApplyMode();
             UpdateContinue();
         }
 
-        private void ModeChanged(bool user)
+        private void ApplyMode()
         {
-            bool usesPort = template != null && Cisco.UsesPort(template.Body);
-            if (usesPort && mode.SelectedIndex == 0)
-            {
-                mode.SelectedIndex = 1;
-                if (user) main.Notify(L.T("portVarSingle"), "info");
-            }
-            modeHint.Text = mode.SelectedIndex == 0 ? L.T("modeRangeHint") : L.T("modeSingleHint");
+            string forced = template == null ? null : template.ForcedMode;
+            mode.SelectedIndex = forced == null ? wantedMode : forced == "range" ? 0 : 1;
+            mode.Enabled = forced == null;
+            modeHint.Text = forced == null ? L.T(mode.SelectedIndex == 0 ? "modeRangeHint" : "modeSingleHint")
+                : template.OnePort ? L.T("onePortOnly")
+                : Cisco.UsesPort(template.Body) ? L.T("portVarSingle")
+                : L.T(forced == "range" ? "rangeOnly" : "singleOnly");
             Lay();
         }
 
@@ -3440,6 +3715,7 @@ namespace Switchsmith
         {
             Dictionary<string, string> d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (template != null) foreach (KeyValuePair<string, string> kv in template.Defaults) d[kv.Key] = kv.Value.Trim();
+            foreach (KeyValuePair<string, string> kv in answers) d[kv.Key] = kv.Value;
             return d;
         }
 
@@ -3461,10 +3737,16 @@ namespace Switchsmith
                 foreach (string v in Cisco.Variables(template.Body))
                 {
                     string val;
-                    if (!vals.TryGetValue(v, out val) || val.Length == 0)
+                    if (template.Ask.Contains(v) || (vals.TryGetValue(v, out val) && val.Length > 0)) continue;
+                    Dialogs.Info(main, L.T("missingValueTitle"), L.F("missingValueText", v, template.Name), "data_object");
+                    return;
+                }
+                if (template.AskedVariables.Count > 0 && !Program.Rendering)
+                {
+                    using (ValuesForm f = new ValuesForm(template, vals))
                     {
-                        Dialogs.Info(main, L.T("missingValueTitle"), L.F("missingValueText", v, template.Name), "data_object");
-                        return;
+                        if (f.ShowDialog(main) != DialogResult.OK) return;
+                        foreach (KeyValuePair<string, string> kv in f.Values) answers[kv.Key] = kv.Value;
                     }
                 }
             }
@@ -3500,8 +3782,13 @@ namespace Switchsmith
             selText.Text = Ports.Compact(plate.Selected);
             selText.Error = false;
             syncing = false;
+            ShowCount();
+        }
+
+        private void ShowCount()
+        {
             int n = plate.Selected.Count;
-            SetCount(n == 0 ? L.T("noneSelected") : L.F("selectedCount", n));
+            SetCount(n > 0 ? L.F("selectedCount", n) : plate.Single ? L.T("pickOnePort") : L.T("noneSelected"));
         }
 
         private void TextToSelection()
@@ -3510,12 +3797,12 @@ namespace Switchsmith
             List<string> names = Ports.Expand(selText.Text, errors);
             List<string> missing = new List<string>();
             if (host != null) foreach (string n in names) if (host.FindPort(n) == null) missing.Add(n);
-            selText.Error = errors.Count > 0 || missing.Count > 0;
+            bool tooMany = plate.Single && names.Count > 1;
+            selText.Error = errors.Count > 0 || missing.Count > 0 || tooMany;
             selText.Invalidate();
-            Tips.Set(selText, errors.Count > 0 ? L.F("badPorts", string.Join(", ", errors.ToArray())) : missing.Count > 0 ? L.F("unknownPorts", Ports.Compact(missing)) : null);
+            Tips.Set(selText, tooMany ? L.T("onePortOnly") : errors.Count > 0 ? L.F("badPorts", string.Join(", ", errors.ToArray())) : missing.Count > 0 ? L.F("unknownPorts", Ports.Compact(missing)) : null);
             plate.SetSelection(names);
-            int c = plate.Selected.Count;
-            SetCount(c == 0 ? L.T("noneSelected") : L.F("selectedCount", c));
+            ShowCount();
             UpdateDeployButton();
         }
 
@@ -3538,6 +3825,15 @@ namespace Switchsmith
 
         public void ShowPortsStep() { GoTo(1); }
 
+        public void RunNow(Host h, List<string> ports, Template t, Dictionary<string, string> values)
+        {
+            if (Running) { main.Notify(L.T("busyWait"), "warn"); GoTo(2); return; }
+            if (h.Ports.Count == 0) foreach (string p in ports) h.Ports.Add(new PortInfo(p, ""));
+            Prepare(h, ports, t.Id);
+            foreach (string v in t.AskedVariables) if (values.ContainsKey(v)) answers[v] = values[v];
+            Start(false);
+        }
+
         public void DeployOrStop()
         {
             if (Running) StopRun();
@@ -3553,13 +3849,15 @@ namespace Switchsmith
             LayResults();
         }
 
-        private void StartDeploy()
+        private void StartDeploy() { Start(true); }
+
+        private void Start(bool ask)
         {
             DeployPlan plan = MakePlan();
             if (plan == null || plan.Ports.Count == 0) return;
             Session existing = Sessions.For(host.Id);
             if (existing != null && existing.Busy) { main.Notify(L.T("busyWait"), "warn"); return; }
-            if (Store.Settings.ConfirmDeploy && !Program.Rendering)
+            if (ask && Store.Settings.ConfirmDeploy && !Program.Rendering)
             {
                 string text = L.F("confirmText", template.Name, plan.Ports.Count, host.Name, Ports.Compact(plan.Ports), plan.Script().Count);
                 if (plan.WriteMemory) text += "\n\n" + L.T("confirmWrite");
@@ -3581,7 +3879,12 @@ namespace Switchsmith
             {
                 try { run.Deployer.Run(); }
                 catch (Exception ex) { run.Error = ex.Message; Log.Error("Deploy thread: " + ex); }
-                finally { run.Done = true; lock (run.Gate) run.Version++; }
+                finally
+                {
+                    run.Done = true;
+                    lock (run.Gate) run.Version++;
+                    Sessions.Post(delegate { Sessions.Stale.Add(s.Host.Id); });
+                }
             });
             t.IsBackground = true;
             t.Start();
@@ -3659,7 +3962,7 @@ namespace Switchsmith
                 if (e.WroteMemory) summary += "   " + L.T("savedStartup");
                 stepLabel.Text = summary;
                 stepLabel.ForeColor = Ui.StatusColor(overall);
-                if (v >= 0) main.Notify(overall == "ok" ? L.F("deployOk", e.TemplateName, e.Results.Count) : overall == "warn" ? L.T("deployWarn") : L.T("deployFailed"), overall == "ok" ? "ok" : overall == "warn" ? "warn" : "error");
+                if (main.Tab != 1) main.Notify(overall == "ok" ? L.F("deployOk", e.TemplateName, e.Results.Count) : overall == "warn" ? L.T("deployWarn") : L.T("deployFailed"), overall == "ok" ? "ok" : overall == "warn" ? "warn" : "error");
                 seenVersion = run.Version;
             }
             stopBtn.Visible = running;
@@ -3687,7 +3990,8 @@ namespace Switchsmith
             DeployState s = new DeployState();
             s.HostId = host == null ? null : host.Id;
             s.TemplateId = template == null ? null : template.Id;
-            s.Mode = mode.SelectedIndex == 0 ? "range" : "single";
+            s.Mode = wantedMode == 0 ? "range" : "single";
+            foreach (KeyValuePair<string, string> kv in answers) s.Answers[kv.Key] = kv.Value;
             s.Ports = new List<string>(plate.Selected);
             s.Write = optWrite.Checked;
             s.Step = step;
@@ -3698,10 +4002,11 @@ namespace Switchsmith
         {
             if (s.HostId != null) SetHost(Store.FindHost(s.HostId));
             if (s.TemplateId != null) SetTemplate(Store.FindTemplate(s.TemplateId));
-            mode.SelectedIndex = s.Mode == "single" ? 1 : 0;
+            wantedMode = s.Mode == "single" ? 1 : 0;
+            foreach (KeyValuePair<string, string> kv in s.Answers) answers[kv.Key] = kv.Value;
             optWrite.Checked = s.Write;
             if (Run == null) { plate.SetSelection(s.Ports); SelectionToText(); }
-            ModeChanged(false);
+            ApplyMode();
             step = Run != null ? 2 : Math.Min(1, s.Step);
             ShowStep();
         }
@@ -3760,7 +4065,8 @@ namespace Switchsmith
             if (!portsCard.Visible) return;
             int w = portsCard.Width, h = portsCard.Height;
             bool has = host != null && host.Ports.Count > 0;
-            selText.Visible = allBtn.Visible = noneBtn.Visible = has;
+            selText.Visible = noneBtn.Visible = has;
+            allBtn.Visible = has && !plate.Single;
             commandsBtn.Visible = has;
             deployBtn.Visible = has;
             int by = D(19);
@@ -3860,7 +4166,9 @@ namespace Switchsmith
 
     internal sealed class CommandsForm : DialogForm
     {
-        public CommandsForm(string text) : base(L.T("showCommands"), "code", 640, 560)
+        public CommandsForm(string text) : this(text, L.T("showCommands")) { }
+
+        public CommandsForm(string text, string title) : base(title, "code", 640, 560)
         {
             CodeBox box = new CodeBox(text, true);
             box.Bounds = new Rectangle(Ui.D(20), Ui.D(16), Ui.D(600), Ui.D(560) - HeaderH - FooterH - Ui.D(32));
@@ -4144,6 +4452,16 @@ namespace Switchsmith
             AddButton(L.T("later"), null, BtnKind.Ghost, DialogResult.Cancel);
         }
 
+        public ChoiceForm(string title, string text, bool inFolder) : base(title, "download", 620, 410)
+        {
+            AddLabel(Body, text, Ui.D(24), Ui.D(20), Ui.D(572), false);
+            int y = Ui.D(78);
+            int w = (Ui.D(572) - Ui.D(16)) / 2;
+            Body.Controls.Add(Option("add", "add", L.T("importAdd"), L.T("importAddText"), new Rectangle(Ui.D(24), y, w, Ui.D(176)), true));
+            Body.Controls.Add(Option("replace", "refresh", L.T("importReplace"), L.T(inFolder ? "importReplaceFolderText" : "importReplaceText"), new Rectangle(Ui.D(24) + w + Ui.D(16), y, w, Ui.D(176)), false));
+            AddButton(L.T("cancel"), null, BtnKind.Ghost, DialogResult.Cancel);
+        }
+
         private Control Option(string key, string ic, string title, string text, Rectangle r, bool primary)
         {
             OptionCard c = new OptionCard(ic, title, text, primary);
@@ -4216,7 +4534,11 @@ namespace Switchsmith
         public Dictionary<string, string> Results = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> Messages = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public event Action<string> PortClicked;
+        public event Action<Point> PortMenu;
         public bool Selectable = true;
+        public bool ShowStatus;
+        public bool PickOne;
+        private bool single;
         public event EventHandler SelectionChanged;
         private Slot hover;
         private Slot anchor;
@@ -4231,6 +4553,16 @@ namespace Switchsmith
             pulse = new Timer();
             pulse.Interval = 60;
             pulse.Tick += delegate { pulseStep = (pulseStep + 1) % 20; Invalidate(); };
+        }
+
+        public bool Single
+        {
+            get { return single; }
+            set
+            {
+                single = value;
+                if (single && Selected.Count > 1) SelectNone();
+            }
         }
 
         private int PortW { get { return D(36); } }
@@ -4400,13 +4732,45 @@ namespace Switchsmith
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Button != MouseButtons.Left) return;
             Slot s = HitTest(e.Location);
-            if (s == null) return;
+            if (e.Button == MouseButtons.Right && s != null && Selectable && PortMenu != null)
+            {
+                if (!Selected.Contains(s.Name))
+                {
+                    Selected.Clear();
+                    Selected.Add(s.Name);
+                    anchor = s;
+                    Raise();
+                }
+                PortMenu(e.Location);
+                return;
+            }
+            if (e.Button != MouseButtons.Left || s == null) return;
             if (!Selectable)
             {
                 Action<string> pc = PortClicked;
                 if (pc != null) pc(s.Name);
+                return;
+            }
+            if (single)
+            {
+                bool had = Selected.Contains(s.Name);
+                Selected.Clear();
+                if (!had) Selected.Add(s.Name);
+                anchor = s;
+                Raise();
+                return;
+            }
+            if (PickOne && (ModifierKeys & (Keys.Shift | Keys.Control)) == 0)
+            {
+                bool only = Selected.Count == 1 && Selected.Contains(s.Name);
+                Selected.Clear();
+                if (!only) Selected.Add(s.Name);
+                anchor = s;
+                paintAdd = true;
+                painting = !only;
+                Capture = true;
+                Raise();
                 return;
             }
             if ((ModifierKeys & Keys.Shift) != 0 && anchor != null)
@@ -4469,6 +4833,7 @@ namespace Switchsmith
             HashSet<string> have = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (Slot s in order) have.Add(s.Name);
             foreach (string n in names) if (have.Contains(n)) Selected.Add(n);
+            if (single && Selected.Count > 1) Selected.Clear();
             Invalidate();
         }
 
@@ -4507,6 +4872,15 @@ namespace Switchsmith
             Color fill = sel ? (hv ? p.OrangeHover : p.Orange) : (hv ? p.HoverFill : p.Surface2);
             Color border = sel ? p.Orange : (hv ? p.Faint : p.Border);
             Color text = sel ? p.OnOrange : (disabled ? p.Faint : p.Text);
+            if (ShowStatus && st != null && !sel)
+            {
+                Color sc = st.Status == "connected" ? p.Success : st.Status == "err-disabled" ? p.Danger : Color.Empty;
+                if (!sc.IsEmpty)
+                {
+                    fill = Theme.Mix(sc, p.Surface, hv ? 0.62f : p.Dark ? 0.72f : 0.8f);
+                    border = sc;
+                }
+            }
             if (result != null && !sel)
             {
                 Color rc = Ui.StatusColor(result);
@@ -4577,17 +4951,20 @@ namespace Switchsmith
         private readonly bool isNew;
         private TextField name, address, port, user, pass, ports;
         private Segmented kind;
-        private Dropdown com, baud, model;
+        private Dropdown com, baud, model, folder;
         private Pane sshPane, serialPane, demoPane;
         private Label userLabel, passLabel, passHint, portsHint;
         private int passX, userX;
         public Host Result;
 
-        public HostDialog(Host source)
+        public HostDialog(Host source) : this(source, "") { }
+
+        public HostDialog(Host source, string inFolder)
             : base(source == null ? L.T("addSwitch") : L.F("editSwitch", source.Name), source == null ? "add" : "edit", 620, 640)
         {
             isNew = source == null;
             host = source == null ? new Host() : source.Clone();
+            if (isNew) host.Group = inFolder;
             Build();
             AddButton(L.T("cancel"), null, BtnKind.Secondary, DialogResult.Cancel);
             AddButton(isNew ? L.T("addSwitchShort") : L.T("save"), "check", BtnKind.Primary, delegate { Save(); });
@@ -4626,7 +5003,17 @@ namespace Switchsmith
             Pane c = Body;
             int L0 = D(24), W = D(572), half = (W - D(16)) / 2;
             int y = D(20);
-            name = Field(c, L.T("fieldName"), host.Name, L.T("phName"), "label", false, false, L0, y, W);
+            name = Field(c, L.T("fieldName"), host.Name, L.T("phName"), "label", false, false, L0, y, half);
+            Caption(c, L.T("fieldFolder"), L0 + half + D(16), y);
+            folder = new Dropdown();
+            folder.Bounds = new Rectangle(L0 + half + D(16), y + D(24), half, D(40));
+            folder.Items.Add(new DropItem(L.T("noFolder"), ""));
+            List<string> paths = new List<string>(Store.Folders);
+            paths.Sort(StringComparer.CurrentCultureIgnoreCase);
+            foreach (string path in paths) folder.Items.Add(new DropItem(path.Replace("/", " / "), path) { Icon = "folder" });
+            folder.SelectValue(host.Group);
+            if (folder.SelectedIndex < 0) folder.SelectedIndex = 0;
+            c.Controls.Add(folder);
             y += D(80);
             Caption(c, L.T("fieldKind"), L0, y);
             int sel = host.Kind == "serial" ? 1 : host.Kind == "demo" ? 2 : 0;
@@ -4732,7 +5119,7 @@ namespace Switchsmith
             }
             if (!ok) return;
             host.Name = name.Text.Trim();
-            host.Group = "";
+            host.Group = folder.Value as string ?? "";
             host.Kind = k;
             host.Address = address.Text.Trim();
             host.Port = portNo;
@@ -5012,6 +5399,21 @@ using System.Windows.Forms;
 
 namespace Switchsmith
 {
+    internal sealed class PlainBox : TextBox
+    {
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x7C && m.LParam != IntPtr.Zero)
+            {
+                int which = m.WParam.ToInt32();
+                int next = System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, 4);
+                if (which == -20) System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, 4, next & ~0x7000);
+                else if (which == -16) System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, 4, next & ~3);
+            }
+            base.WndProc(ref m);
+        }
+    }
+
     internal sealed class TextField : Painted
     {
         public readonly TextBox Box;
@@ -5029,7 +5431,8 @@ namespace Switchsmith
             Cursor = Cursors.IBeam;
             SetStyle(ControlStyles.Selectable, false);
             TabStop = false;
-            Box = new TextBox();
+            Box = new PlainBox();
+            Box.AutoSize = false;
             Box.BorderStyle = BorderStyle.None;
             Box.Font = mono ? Fonts.Mono(13.5f * Sc) : Fonts.Body(14f * Sc);
             Box.BackColor = Theme.P.Surface2;
@@ -5069,7 +5472,20 @@ namespace Switchsmith
             base.OnLayout(e);
             if (Box == null) return;
             int h = Box.PreferredHeight;
-            Box.Bounds = new Rectangle(LeftPad, (Height - h) / 2 + 1, Math.Max(10, Width - LeftPad - RightPad), h);
+            int before = Box.Width;
+            Box.Bounds = new Rectangle(LeftPad, (Height - h) / 2, Math.Max(10, Width - LeftPad - RightPad), h + D(4));
+            if (Box.Width != before) ShowStart();
+        }
+
+        private void ShowStart()
+        {
+            if (!Box.IsHandleCreated) return;
+            int start = Box.SelectionStart, length = Box.SelectionLength;
+            Box.Select(0, 0);
+            Box.ScrollToCaret();
+            if (!Box.Focused) return;
+            Box.Select(start, length);
+            Box.ScrollToCaret();
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -5279,6 +5695,7 @@ namespace Switchsmith
                     e.SuppressKeyPress = true;
                     if (!Box.ReadOnly && Clipboard.ContainsText()) Box.SelectedText = Clipboard.GetText().Replace("\r\n", "\n").Replace("\t", " ");
                 }
+                else if (e.Control && !e.Alt && LayoutKey(e.KeyCode)) e.SuppressKeyPress = true;
             };
             Box.GotFocus += delegate { Invalidate(); };
             Box.LostFocus += delegate { Invalidate(); };
@@ -5307,6 +5724,12 @@ namespace Switchsmith
                 highlighting = false;
                 Paint2();
             }
+        }
+
+        public static bool LayoutKey(Keys k)
+        {
+            if (k >= Keys.D0 && k <= Keys.D9) return true;
+            return k >= Keys.A && k <= Keys.Z && k != Keys.A && k != Keys.C && k != Keys.X && k != Keys.Z && k != Keys.Y && k != Keys.S;
         }
 
         public void SetColors(Color back, Color fore)
@@ -5432,6 +5855,7 @@ namespace Switchsmith
                 Native.SetRedraw(Box.Handle, false);
                 int ss = Box.SelectionStart, sl = Box.SelectionLength;
                 Box.SelectAll();
+                if (Box.SelectionAlignment != HorizontalAlignment.Left) Box.SelectionAlignment = HorizontalAlignment.Left;
                 Box.SelectionColor = Box.ForeColor;
                 Box.SelectionBackColor = Box.BackColor;
                 string t = Box.Text;
@@ -5476,7 +5900,7 @@ namespace Switchsmith
         }
     }
 
-    internal sealed class ScrollPanel : Pane
+    internal class ScrollPanel : Pane
     {
         public readonly Pane Content;
         private int offset;
@@ -6551,7 +6975,7 @@ namespace Switchsmith
             { "resetFirstTip", new[] { "Sends default interface first, so old settings do not stay behind.", "Envoie d'abord default interface, pour ne pas garder d'anciens réglages." } },
             { "unsaved", new[] { "Unsaved changes", "Modifications non enregistrées" } },
             { "deploy", new[] { "Deploy", "Déployer" } },
-            { "variablesTitle", new[] { "Values", "Valeurs" } },
+            { "variablesTitle", new[] { "Default values", "Valeurs par défaut" } },
             { "variablesNone", new[] { "This template has no values to fill. Add {{name}} in a command to create one.", "Ce modèle n'a aucune valeur à remplir. Ajoute {{nom}} dans une commande pour en créer une." } },
             { "variablesPortOnly", new[] { "Only {{port}} is used. It is filled with each port name.", "Seul {{port}} est utilisé. Il prend le nom de chaque port." } },
             { "defaultFor", new[] { "Default for {0}", "Valeur par défaut de {0}" } },
@@ -6777,12 +7201,133 @@ namespace Switchsmith
             { "feat4", new[] { "Deploy on a range of ports or one port at a time", "Déploiement sur une plage de ports ou port par port" } },
             { "novaSub", new[] { "More apps and games on novafox.fr", "Plus d'applis et de jeux sur novafox.fr" } },
 
+            { "newFolder", new[] { "New folder", "Nouveau dossier" } },
+            { "newSubfolder", new[] { "New subfolder", "Nouveau sous-dossier" } },
+            { "folderName", new[] { "Folder name", "Nom du dossier" } },
+            { "folderNameIn", new[] { "Folder name, inside {0}", "Nom du dossier, dans {0}" } },
+            { "folderExists", new[] { "A folder already has this name here", "Un dossier porte déjà ce nom ici" } },
+            { "folderInside", new[] { "A folder cannot go inside itself", "Un dossier ne peut pas aller dans lui-même" } },
+            { "rename", new[] { "Rename", "Renommer" } },
+            { "renameFolder", new[] { "Rename the folder", "Renommer le dossier" } },
+            { "deleteFolder", new[] { "Delete this folder?", "Supprimer ce dossier ?" } },
+            { "deleteFolderText", new[] { "{0} is removed. What it contains is kept and moves up one level.", "{0} sera supprimé. Son contenu est gardé et remonte d'un niveau." } },
+            { "addSwitchHere", new[] { "Add a switch here", "Ajouter un switch ici" } },
+            { "fieldFolder", new[] { "Folder", "Dossier" } },
+            { "noFolder", new[] { "No folder", "Aucun dossier" } },
+            { "labShort", new[] { "Lab", "Test" } },
+            { "viewVisual", new[] { "Visual", "Visuel" } },
+            { "viewConsole", new[] { "Console", "Console" } },
+            { "loginInConsole", new[] { "Log in here, the visual view comes back after", "Connecte-toi ici, la vue visuelle revient ensuite" } },
+            { "connectingShort", new[] { "Connecting to {0}", "Connexion à {0}" } },
+            { "closedText", new[] { "The connection to the switch is closed.", "La connexion au switch est fermée." } },
+            { "tryAgain", new[] { "Try again", "Réessayer" } },
+            { "plateSummary", new[] { "{0} ports, {1} connected, read at {2}", "{0} ports, {1} branchés, lus à {2}" } },
+            { "plateLegend", new[] { "Green: connected. Red: blocked. Crossed out: disabled.", "Vert : branché. Rouge : bloqué. Barré : désactivé." } },
+            { "platePick", new[] { "Click a port to act on it. Hold Ctrl or drag to pick several.", "Clique sur un port pour agir dessus. Ctrl ou glisser pour en choisir plusieurs." } },
+            { "portsSelected", new[] { "{0} ports selected", "{0} ports sélectionnés" } },
+            { "portOn", new[] { "Enable", "Activer" } },
+            { "portOff", new[] { "Disable", "Désactiver" } },
+            { "portRestart", new[] { "Restart the port", "Redémarrer le port" } },
+            { "portDesc", new[] { "Description", "Description" } },
+            { "portDescMenu", new[] { "Change the description", "Modifier la description" } },
+            { "portDescHint", new[] { "Leave empty to remove it", "Laisse vide pour la retirer" } },
+            { "vlanOf", new[] { "VLAN of {0}", "VLAN de {0}" } },
+            { "vlanHint", new[] { "Access VLAN, from 1 to 4094", "VLAN d'accès, de 1 à 4094" } },
+            { "vlanBad", new[] { "A VLAN is a number from 1 to 4094", "Un VLAN est un nombre de 1 à 4094" } },
+            { "offTitle", new[] { "Disable {0}?", "Désactiver {0} ?" } },
+            { "offText", new[] { "Anything plugged in there loses its connection until you enable it again.", "Ce qui est branché dessus perd sa connexion jusqu'à la réactivation." } },
+            { "restartTitle", new[] { "Restart {0}?", "Redémarrer {0} ?" } },
+            { "restartText", new[] { "The port is shut down, then enabled again. Anything plugged in there is cut for a few seconds.", "Le port est éteint puis réactivé. Ce qui est branché dessus est coupé quelques secondes." } },
+            { "actionDone", new[] { "{0}: done on {1}", "{0} : fait sur {1}" } },
+            { "actionProblem", new[] { "Some of it did not work", "Une partie n'a pas marché" } },
+            { "andMore", new[] { "and {0} more", "et {0} de plus" } },
+            { "deployOn", new[] { "Deploy on {0}", "Déployer sur {0}" } },
+            { "readingConfig", new[] { "Reading the configuration", "Lecture de la configuration" } },
+            { "stepVlan", new[] { "Creating VLAN {0}", "Création du VLAN {0}" } },
+            { "backupConfig", new[] { "Back up the configuration", "Sauvegarder la configuration" } },
+            { "importConfig", new[] { "Import a configuration", "Importer une configuration" } },
+            { "backupShort", new[] { "Back up", "Sauvegarder" } },
+            { "backupTip", new[] { "Save the configuration of this switch to a file", "Enregistrer la configuration de ce switch dans un fichier" } },
+            { "importTip", new[] { "Put a saved configuration back on this switch", "Remettre une configuration enregistrée sur ce switch" } },
+            { "backupOf", new[] { "Back up {0}", "Sauvegarder {0}" } },
+            { "backupText", new[] { "What should the file contain? Both kinds can be imported again later.", "Que doit contenir le fichier ? Les deux peuvent être réimportés plus tard." } },
+            { "backupPorts", new[] { "Ports and VLANs", "Ports et VLAN" } },
+            { "backupPortsText", new[] { "The configuration of every port and the list of VLANs. No passwords.", "La configuration de chaque port et la liste des VLAN. Sans mot de passe." } },
+            { "backupFull", new[] { "Everything", "Tout" } },
+            { "backupFullText", new[] { "The whole running configuration. It contains the switch's users and password hashes, keep it private.", "Toute la running config. Elle contient les utilisateurs et mots de passe hachés du switch, garde-la privée." } },
+            { "backupDone", new[] { "Backup saved: {0} ports, {1} VLANs", "Sauvegarde enregistrée : {0} ports, {1} VLAN" } },
+            { "backupFailed", new[] { "The backup did not complete", "La sauvegarde n'a pas abouti" } },
+            { "configFiles", new[] { "Switch configuration", "Configuration de switch" } },
+            { "textFiles", new[] { "Text file", "Fichier texte" } },
+            { "allFiles", new[] { "All files", "Tous les fichiers" } },
+            { "importEmpty", new[] { "No port or VLAN was found in this file.", "Aucun port ni VLAN trouvé dans ce fichier." } },
+            { "importOn", new[] { "Import on {0}", "Importer sur {0}" } },
+            { "importFrom", new[] { "Backup of {0}, saved {1}.", "Sauvegarde de {0}, enregistrée le {1}." } },
+            { "importNoMatch", new[] { "None of the ports in this file exist on this switch. Check that it is the right model.", "Aucun port de ce fichier n'existe sur ce switch. Vérifie que c'est le bon modèle." } },
+            { "importMissing", new[] { "{0} ports of this file are not on this switch and will be skipped: {1}", "{0} ports de ce fichier n'existent pas sur ce switch et seront ignorés : {1}" } },
+            { "importSame", new[] { "{0} ports already have this configuration.", "{0} ports ont déjà cette configuration." } },
+            { "importPick", new[] { "These ports are different. Pick the ones to replace.", "Ces ports sont différents. Choisis ceux à remplacer." } },
+            { "importUplinks", new[] { "In use as uplinks, so not selected: {0}. Changing them can cut your connection.", "Utilisés comme liens montants, donc non sélectionnés : {0}. Les modifier peut couper ta connexion." } },
+            { "importVlans", new[] { "Add or rename {0} VLANs", "Ajouter ou renommer {0} VLAN" } },
+            { "importVlansSame", new[] { "The VLANs already match", "Les VLAN correspondent déjà" } },
+            { "importNothingNew", new[] { "This switch already matches the file. There is nothing to import.", "Ce switch correspond déjà au fichier. Il n'y a rien à importer." } },
+            { "importGo", new[] { "Import", "Importer" } },
+            { "importOne", new[] { "Import 1 port", "Importer 1 port" } },
+            { "importMany", new[] { "Import {0} ports", "Importer {0} ports" } },
+            { "importDone", new[] { "Import done: {0} ports, {1} VLANs", "Import terminé : {0} ports, {1} VLAN" } },
+            { "askLabel", new[] { "Ask", "Demander" } },
+            { "askTip", new[] { "Ask for this value at each deployment. The default is filled in.", "Demande cette valeur à chaque déploiement. La valeur par défaut est préremplie." } },
+            { "askText", new[] { "Fill in the values for this deployment.", "Remplis les valeurs pour ce déploiement." } },
+            { "methodBoth", new[] { "Either", "Au choix" } },
+            { "methodTip", new[] { "How this template may be sent to the switch.", "Comment ce modèle peut être envoyé au switch." } },
+            { "portsAllowed", new[] { "Ports per deployment", "Ports par déploiement" } },
+            { "portsSeveral", new[] { "Several", "Plusieurs" } },
+            { "portsOne", new[] { "Only one", "Un seul" } },
+            { "portsAllowedTip", new[] { "Choose Only one when each port needs its own values.", "Choisis Un seul quand chaque port a ses propres valeurs." } },
+            { "onePortOnly", new[] { "This template is deployed on one port at a time.", "Ce modèle se déploie sur un seul port à la fois." } },
+            { "pickOnePort", new[] { "Pick one port", "Choisis un port" } },
+            { "rangeOnly", new[] { "This template is always sent as a range.", "Ce modèle est toujours envoyé en plage." } },
+            { "singleOnly", new[] { "This template is always sent one port after the other.", "Ce modèle est toujours envoyé un port après l'autre." } },
+
+            { "fieldMode", new[] { "Mode", "Mode" } },
+            { "fieldVlan", new[] { "VLAN", "VLAN" } },
+            { "fieldStatus", new[] { "Status", "État" } },
+            { "modeAccess", new[] { "Access", "Access" } },
+            { "modeTrunk", new[] { "Trunk", "Trunk" } },
+            { "modeRouted", new[] { "Routed", "Routé" } },
+            { "modeAuto", new[] { "Automatic", "Automatique" } },
+            { "modeMenu", new[] { "Change the mode", "Modifier le mode" } },
+            { "vlanMenu", new[] { "Change the VLAN", "Modifier le VLAN" } },
+            { "mixed", new[] { "Mixed", "Différents" } },
+            { "vlansAll", new[] { "All", "Tous" } },
+            { "configUnread", new[] { "The configuration could not be read.\nCheck the enable password of this switch.", "La configuration n'a pas pu être lue.\nVérifie le mot de passe enable de ce switch." } },
+            { "configEmpty", new[] { "This port has the default configuration.", "Ce port a la configuration par défaut." } },
+            { "trunkTitle", new[] { "Change {0}?", "Modifier {0} ?" } },
+            { "trunkText", new[] { "This trunk is in use. If your connection to the switch goes through it, you can lose access.", "Ce trunk est utilisé. Si ta connexion au switch passe par lui, tu peux perdre l'accès." } },
+            { "allowedOf", new[] { "VLANs allowed on {0}", "VLAN autorisés sur {0}" } },
+            { "allowedVlans", new[] { "Allowed VLANs", "VLAN autorisés" } },
+            { "allowedHint", new[] { "For example 10,20-25, or all", "Par exemple 10,20-25, ou all" } },
+            { "allowedBad", new[] { "Write VLAN numbers like 10,20-25, or all", "Écris des numéros de VLAN comme 10,20-25, ou all" } },
+            { "switchFiles", new[] { "Switchsmith switches", "Switchs Switchsmith" } },
+            { "exportSwitch", new[] { "Export this switch", "Exporter ce switch" } },
+            { "exportFolder", new[] { "Export this folder", "Exporter ce dossier" } },
+            { "exportSwitches", new[] { "Export all switches", "Exporter tous les switchs" } },
+            { "importSwitches", new[] { "Import switches", "Importer des switchs" } },
+            { "importHere", new[] { "Import switches here", "Importer des switchs ici" } },
+            { "exportedSwitches", new[] { "{0} switches exported, without passwords", "{0} switchs exportés, sans mot de passe" } },
+            { "importedSwitches", new[] { "{0} switches imported", "{0} switchs importés" } },
+            { "notSwitchFile", new[] { "{0} is not a list of switches exported from Switchsmith.", "{0} n'est pas une liste de switchs exportée depuis Switchsmith." } },
+            { "importSwitchesTitle", new[] { "Import {0} switches", "Importer {0} switchs" } },
+            { "importSwitchesText", new[] { "Your list already has switches. What should happen to them?", "Ta liste contient déjà des switchs. Que faut-il en faire ?" } },
+            { "importSwitchesInto", new[] { "They go in {0}, which is not empty. What should happen to its content?", "Ils vont dans {0}, qui n'est pas vide. Que faut-il faire de son contenu ?" } },
+            { "importAdd", new[] { "Add to the list", "Ajouter à la liste" } },
+            { "importAddText", new[] { "Keeps everything you have and adds the switches of the file.", "Garde tout ce que tu as et ajoute les switchs du fichier." } },
+            { "importReplace", new[] { "Replace everything", "Tout remplacer" } },
+            { "importReplaceText", new[] { "Removes all your switches, folders and saved passwords, then loads the file.", "Supprime tous tes switchs, dossiers et mots de passe enregistrés, puis charge le fichier." } },
+            { "importReplaceFolderText", new[] { "Removes the switches, folders and saved passwords inside this folder, then loads the file.", "Supprime les switchs, dossiers et mots de passe enregistrés de ce dossier, puis charge le fichier." } },
             { "sampleGroup", new[] { "Lab", "Labo" } },
             { "sampleWifi", new[] { "Wifi access point, trunk with the Wifi VLAN", "Borne Wifi, trunk avec le VLAN Wifi" } },
-            { "sampleOffice", new[] { "Desk PC in the office VLAN", "PC de bureau dans le VLAN bureautique" } },
-            { "samplePhone", new[] { "IP phone with a PC behind it", "Téléphone IP avec un PC derrière" } },
             { "samplePrinter", new[] { "Network printer, named after its port", "Imprimante réseau, nommée d'après son port" } },
-            { "sampleUnused", new[] { "Parked and shut down", "Mis de côté et éteint" } },
         };
 
         public static string T(string key)
@@ -6893,6 +7438,15 @@ namespace Switchsmith
         private int dragStart, dragOffset;
         public int Gap = 2;
         public int PadTop = 0;
+        public Func<object, bool> CanDrag;
+        public event Action<object, object> Dropped;
+        public event Action<Point> BackgroundMenu;
+        public object DropTarget;
+        private bool overList;
+        private object pressed;
+        private Point pressAt;
+        private int pressClicks;
+        private bool moving;
 
         public ItemList()
         {
@@ -7010,6 +7564,20 @@ namespace Switchsmith
                 Invalidate();
                 return;
             }
+            if (pressed != null && !moving && (Math.Abs(e.X - pressAt.X) > D(5) || Math.Abs(e.Y - pressAt.Y) > D(5)) && CanDrag != null && CanDrag(pressed)) moving = true;
+            if (moving)
+            {
+                if (e.Y < D(16)) offset -= D(8);
+                else if (e.Y > Height - D(16)) offset += D(8);
+                Clamp();
+                overList = ClientRectangle.Contains(e.Location);
+                int over = overList ? HitTest(e.Location) : -1;
+                DropTarget = over >= 0 ? Items[over] : null;
+                hover = -1;
+                Cursor = overList ? Cursors.SizeAll : Cursors.No;
+                Invalidate();
+                return;
+            }
             int h = HitTest(e.Location);
             if (h >= 0 && !Selectable(Items[h])) h = -1;
             if (h != hover) { hover = h; Invalidate(); }
@@ -7036,8 +7604,20 @@ namespace Switchsmith
                 return;
             }
             int h = HitTest(e.Location);
-            if (h < 0) return;
+            if (h < 0)
+            {
+                Action<Point> bg = BackgroundMenu;
+                if (bg != null && e.Button == MouseButtons.Right) bg(e.Location);
+                return;
+            }
             object item = Items[h];
+            if (e.Button == MouseButtons.Left)
+            {
+                pressed = item;
+                pressAt = e.Location;
+                pressClicks = e.Clicks;
+                Capture = true;
+            }
             if (Selectable(item))
             {
                 if (h != selected)
@@ -7047,12 +7627,6 @@ namespace Switchsmith
                     EventHandler ev = SelectionChanged;
                     if (ev != null) ev(this, EventArgs.Empty);
                 }
-            }
-            Action<object, Point> click = ItemClicked;
-            if (click != null && e.Button == MouseButtons.Left)
-            {
-                int y = TopOf(h) - offset;
-                click(item, new Point(e.X, e.Y - y));
             }
             if (e.Button == MouseButtons.Right)
             {
@@ -7065,7 +7639,16 @@ namespace Switchsmith
         {
             dragging = false;
             Capture = false;
+            object item = pressed, target = DropTarget;
+            bool dropped = moving && overList;
+            bool click = item != null && !moving && pressClicks == 1;
+            pressed = null;
+            DropTarget = null;
+            moving = overList = false;
+            Cursor = Cursors.Default;
             base.OnMouseUp(e);
+            if (dropped && Dropped != null) Dropped(item, target);
+            else if (click && ItemClicked != null) ItemClicked(item, e.Location);
         }
 
         protected override void OnMouseDoubleClick(MouseEventArgs e)
@@ -7132,6 +7715,7 @@ namespace Switchsmith
                 {
                     Rectangle r = new Rectangle(0, y, w, h);
                     PaintItem(g, r, Items[i], i == selected, i == hover);
+                    if (moving && Items[i] == DropTarget) Ui.StrokeRound(g, new RectangleF(r.X + D(6) + 0.5f, r.Y + 0.5f, r.Width - D(12) - 1, r.Height - 1), 8 * Sc, p.Orange, 1.6f * Sc);
                 }
                 y += h + D(Gap);
                 if (y > Height) break;
@@ -7358,6 +7942,7 @@ namespace Switchsmith
         {
             if (i == tab && current != null) return;
             tab = i;
+            toast.Reposition(this);
             for (int k = 0; k < pills.Count; k++) { pills[k].Selected = k == i; pills[k].Invalidate(); }
             ShowPage();
         }
@@ -7615,7 +8200,7 @@ namespace Switchsmith
 
         public void Reposition(Form f)
         {
-            Location = new Point(f.ClientSize.Width - Width - D(24), f.ClientSize.Height - Height - D(24));
+            Location = new Point(f.ClientSize.Width - Width - D(24), f.ClientSize.Height - Height - D(24) - (MainForm.Instance != null && MainForm.Instance.Tab == 1 ? D(64) : 0));
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -7738,7 +8323,10 @@ namespace Switchsmith
         public string Icon = "settings_ethernet";
         public string Body = "";
         public bool ResetFirst;
+        public string Method = "both";
+        public bool OnePort;
         public Dictionary<string, string> Defaults = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> Ask = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public DateTime Modified = DateTime.Now;
 
         public JObj ToJson()
@@ -7749,6 +8337,11 @@ namespace Switchsmith
             JObj d = new JObj();
             foreach (KeyValuePair<string, string> kv in Defaults) d[kv.Key] = kv.Value;
             o["defaults"] = d;
+            List<object> ask = new List<object>();
+            foreach (string a in Ask) ask.Add(a);
+            o["ask"] = ask;
+            o["method"] = Method;
+            o["onePort"] = OnePort;
             o["modified"] = Modified.ToString("o", CultureInfo.InvariantCulture);
             return o;
         }
@@ -7760,6 +8353,10 @@ namespace Switchsmith
             t.Color = o.Int("color", 0); t.Icon = o.Str("icon", "settings_ethernet"); t.Body = o.Str("body");
             t.ResetFirst = o.Bool("resetFirst", false);
             foreach (KeyValuePair<string, object> kv in o.Obj("defaults")) t.Defaults[kv.Key] = Convert.ToString(kv.Value, CultureInfo.InvariantCulture);
+            foreach (string a in o.Strs("ask")) t.Ask.Add(a);
+            string method = o.Str("method", "both");
+            t.Method = method == "range" || method == "single" ? method : "both";
+            t.OnePort = o.Bool("onePort", false);
             DateTime m = o.Date("modified");
             if (m != DateTime.MinValue) t.Modified = m;
             return t;
@@ -7768,6 +8365,30 @@ namespace Switchsmith
         public Template Clone()
         {
             return FromJson(Json.ParseObj(Json.Write(ToJson())));
+        }
+
+        public string ForcedMode
+        {
+            get
+            {
+                if (OnePort || Cisco.UsesPort(Body)) return "single";
+                return Method == "both" ? null : Method;
+            }
+        }
+
+        public List<string> AskedVariables
+        {
+            get { return Cisco.Variables(Body).FindAll(delegate(string v) { return Ask.Contains(v); }); }
+        }
+
+        public string MissingValue(Dictionary<string, string> values)
+        {
+            foreach (string v in Cisco.Variables(Body))
+            {
+                string val;
+                if (!values.TryGetValue(v, out val) || val.Length == 0) return v;
+            }
+            return null;
         }
 
         public List<string> Lines
@@ -7803,6 +8424,7 @@ namespace Switchsmith
         public string Commands = "", Transcript = "", Backup = "", Summary = "";
         public bool WroteMemory;
         public bool Stopped;
+        public List<string> VlanErrors = new List<string>();
         public List<PortResult> Results = new List<PortResult>();
 
         public int Count(string status)
@@ -8021,6 +8643,8 @@ namespace Switchsmith
     {
         public static Settings Settings = new Settings();
         public static readonly List<Host> Hosts = new List<Host>();
+        public static readonly List<string> Folders = new List<string>();
+        public static readonly HashSet<string> Collapsed = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
         public static readonly List<Template> Templates = new List<Template>();
         public static readonly List<HistoryEntry> History = new List<HistoryEntry>();
         public static event Action HostsChanged, TemplatesChanged, HistoryChanged;
@@ -8033,7 +8657,13 @@ namespace Switchsmith
             L.Lang = Settings.Language;
             bool first = !File.Exists(FileOf("hosts.json"));
             Hosts.Clear();
-            foreach (JObj o in Read("hosts.json").Objs("hosts")) Hosts.Add(Host.FromJson(o));
+            Folders.Clear();
+            Collapsed.Clear();
+            JObj saved = Read("hosts.json");
+            foreach (JObj o in saved.Objs("hosts")) Hosts.Add(Host.FromJson(o));
+            foreach (string f in saved.Strs("folders")) EnsureFolder(f);
+            foreach (string f in saved.Strs("collapsed")) Collapsed.Add(f);
+            foreach (Host h in Hosts) h.Group = EnsureFolder(h.Group);
             Templates.Clear();
             bool firstTemplates = !File.Exists(FileOf("templates.json"));
             foreach (JObj o in Read("templates.json").Objs("templates")) Templates.Add(Template.FromJson(o));
@@ -8086,15 +8716,21 @@ namespace Switchsmith
 
         public static void SaveSettings() { Write("settings.json", Settings.ToJson()); }
 
-        public static void SaveHosts()
+        public static void SaveHosts() { SaveHosts(true); }
+
+        public static void SaveHosts(bool raise)
         {
             JObj o = new JObj();
             List<object> list = new List<object>();
             foreach (Host h in Hosts) list.Add(h.ToJson());
             o["hosts"] = list;
+            o["folders"] = Folders.ConvertAll(delegate(string f) { return (object)f; });
+            List<object> closed = new List<object>();
+            foreach (string f in Collapsed) if (FindFolder(f) != null) closed.Add(f);
+            o["collapsed"] = closed;
             Write("hosts.json", o);
             Action a = HostsChanged;
-            if (a != null) a();
+            if (raise && a != null) a();
         }
 
         public static void SaveTemplates()
@@ -8152,12 +8788,94 @@ namespace Switchsmith
             SaveTemplates();
         }
 
-        public static List<string> Groups()
+        public static void KeepCopy(string file)
         {
-            List<string> g = new List<string>();
-            foreach (Host h in Hosts) if (h.Group.Length > 0 && !g.Contains(h.Group)) g.Add(h.Group);
-            g.Sort(StringComparer.CurrentCultureIgnoreCase);
-            return g;
+            string path = Path.Combine(Program.DataDir, file);
+            try { if (File.Exists(path)) File.Copy(path, path + ".before-import", true); }
+            catch (Exception ex) { Log.Warn("Copy of " + file + ": " + ex.Message); }
+        }
+
+        public static string CleanFolder(string name)
+        {
+            return (name ?? "").Replace('/', '-').Replace('\\', '-').Trim();
+        }
+
+        public static string ParentOf(string path)
+        {
+            int i = (path ?? "").LastIndexOf('/');
+            return i < 0 ? "" : path.Substring(0, i);
+        }
+
+        public static string LeafOf(string path)
+        {
+            int i = (path ?? "").LastIndexOf('/');
+            return i < 0 ? path ?? "" : path.Substring(i + 1);
+        }
+
+        public static string Join(string parent, string name)
+        {
+            return string.IsNullOrEmpty(parent) ? name : parent + "/" + name;
+        }
+
+        public static bool Inside(string path, string folder)
+        {
+            return string.Equals(path, folder, StringComparison.CurrentCultureIgnoreCase) || path.StartsWith(folder + "/", StringComparison.CurrentCultureIgnoreCase);
+        }
+
+        public static string FindFolder(string path)
+        {
+            foreach (string f in Folders) if (string.Equals(f, path, StringComparison.CurrentCultureIgnoreCase)) return f;
+            return null;
+        }
+
+        public static string EnsureFolder(string path)
+        {
+            string built = "";
+            foreach (string raw in (path ?? "").Split('/'))
+            {
+                string part = raw.Trim();
+                if (part.Length == 0) continue;
+                string next = Join(built, part);
+                string known = FindFolder(next);
+                if (known == null) { Folders.Add(next); known = next; }
+                built = known;
+            }
+            return built;
+        }
+
+        public static List<string> FoldersIn(string parent)
+        {
+            List<string> r = Folders.FindAll(delegate(string f) { return string.Equals(ParentOf(f), parent, StringComparison.CurrentCultureIgnoreCase); });
+            r.Sort(StringComparer.CurrentCultureIgnoreCase);
+            return r;
+        }
+
+        public static bool RenameFolder(string path, string target)
+        {
+            if (path == target) return true;
+            if (Inside(target, path) && !string.Equals(target, path, StringComparison.CurrentCultureIgnoreCase)) return false;
+            string clash = FindFolder(target);
+            if (clash != null && !string.Equals(clash, path, StringComparison.CurrentCultureIgnoreCase)) return false;
+            for (int i = 0; i < Folders.Count; i++) if (Inside(Folders[i], path)) Folders[i] = target + Folders[i].Substring(path.Length);
+            foreach (Host h in Hosts) if (h.Group.Length > 0 && Inside(h.Group, path)) h.Group = target + h.Group.Substring(path.Length);
+            foreach (string c in new List<string>(Collapsed)) if (Inside(c, path)) { Collapsed.Remove(c); Collapsed.Add(target + c.Substring(path.Length)); }
+            return true;
+        }
+
+        public static void DeleteFolder(string path)
+        {
+            string parent = ParentOf(path);
+            Folders.RemoveAll(delegate(string f) { return string.Equals(f, path, StringComparison.CurrentCultureIgnoreCase); });
+            Collapsed.Remove(path);
+            foreach (string child in new List<string>(Folders))
+            {
+                if (!string.Equals(ParentOf(child), path, StringComparison.CurrentCultureIgnoreCase)) continue;
+                string name = LeafOf(child), target = Join(parent, name);
+                int n = 2;
+                while (FindFolder(target) != null) target = Join(parent, name + " " + n++);
+                RenameFolder(child, target);
+            }
+            foreach (Host h in Hosts) if (string.Equals(h.Group, path, StringComparison.CurrentCultureIgnoreCase)) h.Group = parent;
         }
 
         public static string SafeName(string s)
@@ -8295,6 +9013,358 @@ namespace Switchsmith
         public static void SetRedraw(IntPtr hwnd, bool on)
         {
             SendMessage(hwnd, WM_SETREDRAW, new IntPtr(on ? 1 : 0), IntPtr.Zero);
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace Switchsmith
+{
+    internal sealed class ValuesPane : ScrollPanel
+    {
+        private readonly List<KeyValuePair<string, TextField>> fields = new List<KeyValuePair<string, TextField>>();
+        private readonly List<Label> labels = new List<Label>();
+        public event EventHandler Submit;
+
+        public ValuesPane()
+        {
+            BackColor = Theme.P.Surface;
+        }
+
+        public static int Needed(int count) { return count * Ui.D(74); }
+
+        public int Count { get { return fields.Count; } }
+
+        public void Load(Template t, Dictionary<string, string> values)
+        {
+            foreach (Label l in labels) { Content.Controls.Remove(l); l.Dispose(); }
+            foreach (KeyValuePair<string, TextField> kv in fields) { Content.Controls.Remove(kv.Value); kv.Value.Dispose(); }
+            labels.Clear();
+            fields.Clear();
+            if (t != null)
+            {
+                foreach (string v in t.AskedVariables)
+                {
+                    string text;
+                    if (!values.TryGetValue(v, out text)) text = "";
+                    Label l = Ui.Label(L.Pretty(v), Fonts.Strong(13f * Ui.Sc), Theme.P.Text);
+                    TextField f = new TextField(text, null, null, false, true);
+                    f.Submit += delegate { EventHandler h = Submit; if (h != null) h(this, EventArgs.Empty); };
+                    Content.Controls.Add(l);
+                    Content.Controls.Add(f);
+                    labels.Add(l);
+                    fields.Add(new KeyValuePair<string, TextField>(v, f));
+                }
+            }
+            Lay();
+        }
+
+        private void Lay()
+        {
+            int need = Needed(fields.Count);
+            int w = Width - (need > Height ? Ui.D(16) : 0);
+            for (int i = 0; i < fields.Count; i++)
+            {
+                labels[i].Location = new Point(0, i * Ui.D(74));
+                fields[i].Value.Bounds = new Rectangle(0, i * Ui.D(74) + Ui.D(24), w, Ui.D(40));
+            }
+            SetContentHeight(need);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (fields != null && fields.Count > 0) Lay();
+        }
+
+        public bool Read(Dictionary<string, string> into)
+        {
+            TextField bad = null;
+            foreach (KeyValuePair<string, TextField> kv in fields)
+            {
+                string v = kv.Value.Text.Trim();
+                if (v.Length == 0)
+                {
+                    kv.Value.Error = true;
+                    kv.Value.Invalidate();
+                    if (bad == null) bad = kv.Value;
+                }
+                into[kv.Key] = v;
+            }
+            if (bad != null) bad.Box.Focus();
+            return bad == null;
+        }
+
+        public void FocusFirst()
+        {
+            if (fields.Count == 0) return;
+            fields[0].Value.Box.Focus();
+            fields[0].Value.Box.SelectAll();
+        }
+    }
+
+    internal sealed class ValuesForm : DialogForm
+    {
+        private readonly ValuesPane pane;
+        public readonly Dictionary<string, string> Values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        public ValuesForm(Template t, Dictionary<string, string> values)
+            : base(t.Name, t.Icon, 480, 230)
+        {
+            int asked = t.AskedVariables.Count;
+            Label hint = AddLabel(Body, L.T("askText"), Ui.D(24), Ui.D(18), Ui.D(432), false);
+            int body = Math.Min(ValuesPane.Needed(asked), Ui.D(74 * 5));
+            pane = new ValuesPane();
+            pane.Bounds = new Rectangle(Ui.D(24), hint.Bottom + Ui.D(14), Ui.D(432), body);
+            pane.Load(t, values);
+            pane.Submit += delegate { Accept(); };
+            Body.Controls.Add(pane);
+            Height = HeaderH + FooterH + pane.Bottom + Ui.D(10);
+            AddButton(L.T("cancel"), null, BtnKind.Secondary, DialogResult.Cancel);
+            AddButton(L.T("continue"), "chevron_right", BtnKind.Primary, delegate { Accept(); });
+        }
+
+        private void Accept()
+        {
+            if (!pane.Read(Values)) return;
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            pane.FocusFirst();
+        }
+    }
+
+    internal sealed class QuickDeployForm : DialogForm
+    {
+        private readonly List<string> ports;
+        private readonly Dropdown pick;
+        private readonly Label info;
+        private readonly ValuesPane pane;
+        private readonly Btn go;
+        public Template Template;
+        public readonly Dictionary<string, string> Values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        public QuickDeployForm(List<string> ports)
+            : base(ports.Count == 1 ? L.F("deployOn", ports[0]) : L.F("deployTo", ports.Count), "rocket_launch", 520, 520)
+        {
+            this.ports = ports;
+            int x = Ui.D(24), w = Ui.D(472);
+            Label l = Ui.Label(L.T("fieldTemplate"), Fonts.Strong(13f * Ui.Sc), Theme.P.Text);
+            l.Location = new Point(x, Ui.D(20));
+            Body.Controls.Add(l);
+            pick = new Dropdown();
+            pick.Placeholder = L.T("pickTemplate");
+            pick.Bounds = new Rectangle(x, Ui.D(44), w, Ui.D(40));
+            List<Template> all = new List<Template>(Store.Templates);
+            all.Sort(delegate(Template a, Template b) { return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase); });
+            foreach (Template t in all)
+                pick.Items.Add(new DropItem(t.Name, t.Id) { Dot = Theme.Accents[Math.Max(0, Math.Min(Theme.Accents.Length - 1, t.Color))] });
+            pick.Changed += delegate { Choose(Store.FindTemplate(pick.Value as string)); };
+            Body.Controls.Add(pick);
+            info = Ui.Label("", Fonts.Body(12.5f * Ui.Sc), Theme.P.Muted);
+            info.AutoSize = false;
+            info.Bounds = new Rectangle(x, Ui.D(92), w, Ui.D(40));
+            Body.Controls.Add(info);
+            pane = new ValuesPane();
+            pane.Bounds = new Rectangle(x, Ui.D(140), w, Ui.D(520) - HeaderH - FooterH - Ui.D(150));
+            pane.Submit += delegate { Accept(); };
+            Body.Controls.Add(pane);
+            AddButton(L.T("cancel"), null, BtnKind.Secondary, DialogResult.Cancel);
+            go = AddButton(L.T("deploy"), "rocket_launch", BtnKind.Primary, delegate { Accept(); });
+            Template first = all.Find(delegate(Template t) { return Fits(t); }) ?? (all.Count > 0 ? all[0] : null);
+            pick.SelectValue(first == null ? null : first.Id);
+            Choose(first);
+        }
+
+        private bool Fits(Template t) { return !t.OnePort || ports.Count == 1; }
+
+        private void Choose(Template t)
+        {
+            Template = t;
+            Values.Clear();
+            if (t != null) foreach (KeyValuePair<string, string> kv in t.Defaults) Values[kv.Key] = kv.Value.Trim();
+            pane.Load(t, Values);
+            string text = t == null ? L.T("noTemplatesText") : t.Description.Length > 0 ? t.Description : L.F("linesCount", t.Lines.Count);
+            bool ok = t != null;
+            if (t != null && !Fits(t)) { text = L.T("onePortOnly"); ok = false; }
+            else if (t != null)
+            {
+                string missing = t.MissingValue(Values);
+                if (missing != null && !t.Ask.Contains(missing)) { text = L.F("missingValueText", missing, t.Name); ok = false; }
+            }
+            info.Text = text;
+            info.ForeColor = ok || t == null ? Theme.P.Muted : Theme.P.Danger;
+            go.Enabled = ok;
+            int rows = t == null ? 0 : t.AskedVariables.Count;
+            pane.Height = Math.Min(4 * Ui.D(74), ValuesPane.Needed(rows));
+            pane.Visible = rows > 0;
+            Height = HeaderH + FooterH + (rows > 0 ? pane.Bottom + Ui.D(8) : Ui.D(150));
+        }
+
+        private void Accept()
+        {
+            if (!go.Enabled || Template == null || !pane.Read(Values)) return;
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            pane.FocusFirst();
+        }
+    }
+
+    internal sealed class BackupForm : DialogForm
+    {
+        public string Choice;
+
+        public BackupForm(Host h) : base(L.F("backupOf", h.Name), "backup", 620, 410)
+        {
+            AddLabel(Body, L.T("backupText"), Ui.D(24), Ui.D(20), Ui.D(572), false);
+            int y = Ui.D(78);
+            int w = (Ui.D(572) - Ui.D(16)) / 2;
+            Add("ports", "settings_ethernet", L.T("backupPorts"), L.T("backupPortsText"), new Rectangle(Ui.D(24), y, w, Ui.D(176)), true);
+            Add("full", "description", L.T("backupFull"), L.T("backupFullText"), new Rectangle(Ui.D(24) + w + Ui.D(16), y, w, Ui.D(176)), false);
+            AddButton(L.T("cancel"), null, BtnKind.Ghost, DialogResult.Cancel);
+        }
+
+        private void Add(string key, string icon, string title, string text, Rectangle r, bool primary)
+        {
+            OptionCard c = new OptionCard(icon, title, text, primary);
+            c.Bounds = r;
+            c.Click += delegate { Choice = key; DialogResult = DialogResult.OK; Close(); };
+            Body.Controls.Add(c);
+        }
+    }
+
+    internal sealed class ImportForm : DialogForm
+    {
+        private readonly Host host;
+        private readonly ConfigFile file;
+        private readonly ConfigDiff diff;
+        private readonly Faceplate plate;
+        private readonly Check vlans;
+        private readonly Btn go;
+
+        public ImportForm(Host host, ConfigFile file, ConfigDiff diff, List<PortStatus> status)
+            : base(L.F("importOn", host.Name), "download", 760, 620)
+        {
+            this.host = host;
+            this.file = file;
+            this.diff = diff;
+            Palette p = Theme.P;
+            int x = Ui.D(24), w = Ui.D(712), y = Ui.D(18);
+            if (file.Host.Length > 0)
+                y = AddLabel(Body, L.F("importFrom", file.Host, file.Date), x, y, w, false).Bottom + Ui.D(10);
+            if (diff.Missing.Count > 0)
+            {
+                bool none = diff.Same.Count == 0 && diff.Changed.Count == 0;
+                Label miss = AddLabel(Body, none ? L.T("importNoMatch") : L.F("importMissing", diff.Missing.Count, Short(diff.Missing)), x, y, w, false);
+                miss.ForeColor = p.Danger;
+                miss.Name = "missing";
+                y = miss.Bottom + Ui.D(10);
+            }
+            if (diff.Same.Count > 0)
+                y = AddLabel(Body, L.F("importSame", diff.Same.Count), x, y, w, false).Bottom + Ui.D(10);
+
+            Dictionary<string, PortStatus> now = new Dictionary<string, PortStatus>(StringComparer.OrdinalIgnoreCase);
+            foreach (PortStatus s in status) now[s.Port] = s;
+            List<string> uplinks = diff.Changed.FindAll(delegate(string n)
+            {
+                PortStatus s;
+                return now.TryGetValue(n, out s) && s.Status == "connected" && (s.Vlan == "trunk" || s.Vlan == "routed" || n.StartsWith("Po"));
+            });
+
+            plate = new Faceplate();
+            plate.ShowStatus = true;
+            plate.Status = now;
+            plate.SetPorts(diff.Changed.ConvertAll(delegate(string n) { return new PortInfo(n, ""); }));
+            plate.SetSelection(diff.Changed.FindAll(delegate(string n) { return !uplinks.Contains(n); }));
+            plate.SelectionChanged += delegate { Update2(); };
+            vlans = new Check(diff.Vlans.Count == 0 ? L.T("importVlansSame") : L.F("importVlans", diff.Vlans.Count), diff.Vlans.Count > 0);
+            vlans.Changed += delegate { Update2(); };
+
+            int bottom = Ui.D(620) - HeaderH - FooterH - Ui.D(16);
+            if (diff.Vlans.Count > 0)
+            {
+                List<string> ids = new List<string>();
+                foreach (int v in diff.Vlans.Keys) ids.Add(v.ToString());
+                vlans.Location = new Point(x, bottom - vlans.Height);
+                Tips.Set(vlans, string.Join(", ", ids.ToArray()));
+                Body.Controls.Add(vlans);
+                bottom = vlans.Top - Ui.D(12);
+            }
+            if (diff.Changed.Count > 0)
+            {
+                Label pickText = AddLabel(Body, L.T("importPick"), x, y, w, true);
+                y = pickText.Bottom + Ui.D(8);
+                if (uplinks.Count > 0)
+                {
+                    Label warn = AddLabel(Body, L.F("importUplinks", Short(uplinks)), x, y, w, false);
+                    warn.ForeColor = p.Warning;
+                    y = warn.Bottom + Ui.D(10);
+                }
+                ScrollPanel scroll = new ScrollPanel();
+                scroll.BackColor = p.Surface;
+                scroll.Bounds = new Rectangle(x, y, w, Math.Max(Ui.D(90), bottom - y));
+                scroll.Content.Controls.Add(plate);
+                Body.Controls.Add(scroll);
+                int need = plate.Layout2(w - Ui.D(14));
+                plate.Bounds = new Rectangle(0, 0, w - Ui.D(14), need);
+                scroll.SetContentHeight(need);
+                int spare = scroll.Height - Math.Max(need, Ui.D(90));
+                if (spare > 0)
+                {
+                    scroll.Height -= spare;
+                    if (diff.Vlans.Count > 0) vlans.Top -= spare;
+                    Height -= spare;
+                }
+            }
+            else if (diff.Vlans.Count == 0 && diff.Same.Count > 0)
+                AddLabel(Body, L.T("importNothingNew"), x, y, w, true);
+
+            Btn cmds = AddButton(L.T("showCommands"), "code", BtnKind.Ghost, delegate { ShowCommands(); });
+            cmds.Name = "commands";
+            AddButton(L.T("cancel"), null, BtnKind.Secondary, DialogResult.Cancel);
+            go = AddButton(L.T("importGo"), "download", BtnKind.Primary, DialogResult.OK);
+            Update2();
+        }
+
+        private static string Short(List<string> ports)
+        {
+            string s = Ports.Compact(ports);
+            return s.Length > 150 ? s.Substring(0, 147) + "..." : s;
+        }
+
+        public DeployPlan Plan()
+        {
+            DeployPlan p = file.Plan(host, plate.SelectedSorted(), vlans.Checked ? diff.Vlans : new SortedDictionary<int, string>());
+            p.WriteMemory = Store.Settings.WriteMemory;
+            return p;
+        }
+
+        private void Update2()
+        {
+            int n = plate.Selected.Count;
+            go.SetText(n == 0 ? L.T("importGo") : n == 1 ? L.T("importOne") : L.F("importMany", n));
+            go.Enabled = n > 0 || (vlans.Checked && diff.Vlans.Count > 0);
+            foreach (Btn b in Buttons) if (b.Name == "commands") b.Enabled = go.Enabled;
+            PerformLayout();
+        }
+
+        private void ShowCommands()
+        {
+            using (CommandsForm f = new CommandsForm(string.Join("\n", Plan().Script().ToArray()))) f.ShowDialog(this);
         }
     }
 }
@@ -8563,7 +9633,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Switchsmith")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 namespace Switchsmith
 {
@@ -8932,22 +10002,13 @@ namespace Switchsmith
         {
             Add("Wifi-Hotspot", L.T("sampleWifi"), 0, "wifi",
                 "description {{description}}\nswitchport mode trunk\nswitchport trunk allowed vlan {{vlan}}\nspanning-tree portfast trunk\nno shutdown",
-                new[] { "description", "Wifi-Hotspot", "vlan", "2" }, false);
-            Add("Office PC", L.T("sampleOffice"), 1, "computer",
-                "description {{description}}\nswitchport mode access\nswitchport access vlan {{vlan}}\nspanning-tree portfast\nspanning-tree bpduguard enable\nno shutdown",
-                new[] { "description", "Office-PC", "vlan", "10" }, true);
-            Add("IP Phone + PC", L.T("samplePhone"), 2, "call",
-                "description {{description}}\nswitchport mode access\nswitchport access vlan {{data_vlan}}\nswitchport voice vlan {{voice_vlan}}\nspanning-tree portfast\nno shutdown",
-                new[] { "description", "Phone-PC", "data_vlan", "10", "voice_vlan", "20" }, true);
+                new[] { "description", "Wifi-Hotspot", "vlan", "2" }, false).Ask.Add("description");
             Add("Printer", L.T("samplePrinter"), 3, "print",
                 "description Printer {{port}}\nswitchport mode access\nswitchport access vlan {{vlan}}\nspanning-tree portfast\nno shutdown",
                 new[] { "vlan", "30" }, true);
-            Add("Unused port", L.T("sampleUnused"), 7, "power_off",
-                "! Parks the port in an unused VLAN and shuts it down\ndescription Unused\nswitchport mode access\nswitchport access vlan {{vlan}}\nshutdown",
-                new[] { "vlan", "999" }, true);
         }
 
-        private static void Add(string name, string desc, int color, string icon, string body, string[] defaults, bool reset)
+        private static Template Add(string name, string desc, int color, string icon, string body, string[] defaults, bool reset)
         {
             Template t = new Template();
             t.Name = name;
@@ -8958,6 +10019,7 @@ namespace Switchsmith
             t.ResetFirst = reset;
             for (int i = 0; i + 1 < defaults.Length; i += 2) t.Defaults[defaults[i]] = defaults[i + 1];
             Store.Templates.Add(t);
+            return t;
         }
     }
 }
@@ -9090,6 +10152,12 @@ namespace Switchsmith
                 TestDemo();
                 TestJson();
                 TestDeploy();
+                TestTemplates();
+                TestFolders();
+                TestConfig();
+                TestPortActions();
+                TestSwitchFile();
+                TestFacts();
                 TestStack();
                 TestInstall();
             }
@@ -9260,6 +10328,171 @@ namespace Switchsmith
             Eq(Template.FromJson(Json.ParseObj(Json.Write(t.ToJson()))).Defaults["vlan"], "2", "json dict");
         }
 
+        private static void TestTemplates()
+        {
+            Template t = new Template();
+            t.Body = "description {{wifi_desc}}\nswitchport access vlan {{vlan}}";
+            Eq(t.Method, "both", "template method default");
+            Ok(t.ForcedMode == null && !t.OnePort && t.Ask.Count == 0, "template option defaults");
+            t.Ask.Add("wifi_desc");
+            t.Ask.Add("gone");
+            t.Method = "range";
+            Template b = Template.FromJson(Json.ParseObj(Json.Write(t.ToJson())));
+            Ok(b.Ask.Contains("WIFI_DESC") && b.Method == "range", "template options saved");
+            Eq(string.Join(",", b.AskedVariables.ToArray()), "wifi_desc", "asked variables");
+            Eq(b.ForcedMode, "range", "range only");
+            b.OnePort = true;
+            Eq(b.ForcedMode, "single", "one port is single");
+            Ok(Template.FromJson(Json.ParseObj(Json.Write(b.ToJson()))).OnePort, "one port saved");
+            b.OnePort = false;
+            b.Body = "description {{port}}";
+            Eq(b.ForcedMode, "single", "port variable is single");
+            Dictionary<string, string> v = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            v["vlan"] = "2";
+            Eq(t.MissingValue(v), "wifi_desc", "missing value");
+            Template old = Template.FromJson(Json.ParseObj("{\"name\":\"x\",\"body\":\"shutdown\"}"));
+            Ok(old.Method == "both" && !old.OnePort && old.Ask.Count == 0, "older template file");
+        }
+
+        private static void TestFolders()
+        {
+            List<Host> hosts = new List<Host>(Store.Hosts);
+            List<string> folders = new List<string>(Store.Folders);
+            List<string> closed = new List<string>(Store.Collapsed);
+            try
+            {
+                Store.Hosts.Clear(); Store.Folders.Clear(); Store.Collapsed.Clear();
+                Eq(Store.EnsureFolder("Site A/Floor 1"), "Site A/Floor 1", "folder made");
+                Eq(Store.Folders.Count, 2, "parent folder made");
+                Eq(Store.EnsureFolder("site a/floor 1"), "Site A/Floor 1", "folder name case");
+                Store.EnsureFolder("Site B/Floor 1");
+                Host h = new Host(); h.Name = "x"; h.Group = "Site A/Floor 1";
+                Store.Hosts.Add(h);
+                Store.Collapsed.Add("Site A/Floor 1");
+                Ok(!Store.RenameFolder("Site A", "Site A/Floor 1/Site A"), "folder not inside itself");
+                Ok(!Store.RenameFolder("Site A", "Site B"), "folder name taken");
+                Ok(Store.RenameFolder("Site A", "Site B/Site A"), "folder moved");
+                Eq(h.Group, "Site B/Site A/Floor 1", "switch follows folder");
+                Ok(Store.Collapsed.Contains("Site B/Site A/Floor 1"), "closed state follows folder");
+                Store.DeleteFolder("Site B/Site A");
+                Eq(h.Group, "Site B/Floor 1 2", "deleted folder keeps content");
+                Store.DeleteFolder("Site B/Floor 1 2");
+                Eq(h.Group, "Site B", "switch moves up");
+                Store.DeleteFolder("Site B");
+                Eq(h.Group, "", "switch at top");
+                Eq(string.Join(",", Store.Folders.ToArray()), "Floor 1", "folders left");
+            }
+            finally
+            {
+                Store.Hosts.Clear(); Store.Hosts.AddRange(hosts);
+                Store.Folders.Clear(); Store.Folders.AddRange(folders);
+                Store.Collapsed.Clear(); foreach (string c in closed) Store.Collapsed.Add(c);
+            }
+        }
+
+        private static void TestConfig()
+        {
+            ConfigFile v = ConfigFile.Parse("vlan 10,20-22\r\n!\r\nvlan 30\r\n name Voice\r\nvlan 1002\r\nvlan internal allocation policy ascending\r\ninterface Vlan1\r\n ip address 1.1.1.1 255.0.0.0\r\ninterface GigabitEthernet1/0/1\r\n description A\r\n!\r\nline vty 0 4\r\n login\r\n");
+            Eq(string.Join(",", new List<int>(v.Vlans.Keys).ConvertAll(delegate(int i) { return i.ToString(); }).ToArray()), "10,20,21,22,30", "config vlans");
+            Eq(v.Vlans[30], "Voice", "config vlan name");
+            Ok(v.Ports.Count == 1 && v.Ports["Gi1/0/1"].Count == 1, "config ports");
+
+            Session s = DemoSession("C9300-48P");
+            string running;
+            ConfigFile a = Deployer.Read(s, out running);
+            Ok(a.Ports.Count >= 56 && a.Vlans.Count > 0, "backup read");
+            string text = a.Write(null);
+            Ok(!text.Contains("secret") && text.Contains("interface GigabitEthernet1/0/1"), "backup without passwords");
+            Ok(a.Write(running).Contains("enable secret"), "full backup");
+            ConfigFile f = ConfigFile.Parse(text.Replace("\n", "\r\n"));
+            Eq(f.Host, s.Host.Name, "backup switch name");
+            ConfigDiff none = f.Against(a);
+            Ok(none.Changed.Count == 0 && none.Missing.Count == 0 && none.Vlans.Count == 0, "backup matches itself");
+            Eq(ConfigFile.Parse(a.Write(running)).Against(a).Changed.Count, 0, "full backup matches itself");
+
+            s.Run("configure terminal", 5000);
+            s.Run("no vlan 30", 5000);
+            s.Run("interface range Gi1/0/1-2", 5000);
+            s.Run("description Changed", 5000);
+            s.Run("shutdown", 5000);
+            s.Run("end", 5000);
+            ConfigFile now = Deployer.Read(s, out running);
+            ConfigDiff d = f.Against(now);
+            Eq(string.Join(",", d.Changed.ToArray()), "Gi1/0/1,Gi1/0/2", "changed ports found");
+            Eq(d.Vlans.Count, a.Vlans.ContainsKey(30) ? 1 : 0, "missing vlan found");
+            Deployer run = new Deployer(s, f.Plan(s.Host, d.Changed, d.Vlans));
+            run.Run();
+            Eq(SwitchesPage.Problems(run.Entry), "", "import without problems");
+            d = f.Against(Deployer.Read(s, out running));
+            Ok(d.Changed.Count == 0 && d.Vlans.Count == 0, "import restores");
+            s.Dispose();
+
+            Session s2 = DemoSession("WS-C2960X-24PS-L");
+            d = f.Against(Deployer.Read(s2, out running));
+            Ok(d.Missing.Contains("Gi1/0/48") && !d.Missing.Contains("Gi1/0/1") && !d.Changed.Contains("Gi1/0/48"), "ports of another model reported");
+            s2.Dispose();
+        }
+
+        private static void TestSwitchFile()
+        {
+            Host a = new Host(); a.Name = "A"; a.Group = "Site/Floor 1"; a.Password = Secret.Protect("x"); a.Enable = Secret.Protect("y"); a.Address = "10.0.0.1";
+            JObj o = Json.ParseObj(Json.Write(SwitchFile.Write(new List<Host> { a }, new List<string> { "Site/Floor 1", "Site/Floor 1/Empty" }, "Site")));
+            Ok(!Json.Write(o).Contains(a.Password) && !Json.Write(o).Contains("password"), "switch export without passwords");
+            SwitchFile f = SwitchFile.Read(o);
+            Ok(f.Hosts.Count == 1 && f.Hosts[0].Group == "Floor 1" && f.Hosts[0].Id != a.Id && f.Hosts[0].Address == "10.0.0.1", "switch file read");
+            Ok(SwitchFile.Read(Json.ParseObj("{\"app\":\"Switchsmith\",\"templates\":[]}")) == null, "template file refused as switches");
+            List<Host> hosts = new List<Host>(Store.Hosts);
+            List<string> folders = new List<string>(Store.Folders);
+            try
+            {
+                Store.Hosts.Clear(); Store.Folders.Clear();
+                f.AddTo("New");
+                SwitchFile.Read(o).AddTo("New");
+                Ok(Store.Hosts[0].Group == "New/Floor 1" && Store.Hosts[1].Name == "A 2", "switches added in a folder");
+                Ok(Store.FindFolder("New/Floor 1/Empty") != null, "empty folder kept");
+            }
+            finally
+            {
+                Store.Hosts.Clear(); Store.Hosts.AddRange(hosts);
+                Store.Folders.Clear(); Store.Folders.AddRange(folders);
+            }
+        }
+
+        private static void TestFacts()
+        {
+            PortFacts f = PortFacts.Of(new List<string> { "description PORT-TEST", "switchport mode access", "switchport access vlan 20" }, null);
+            Ok(f.Description == "PORT-TEST" && f.Mode == "access" && f.Vlan == "20", "port facts access");
+            f = PortFacts.Of(new List<string> { "switchport trunk allowed vlan 2,3", "switchport trunk allowed vlan add 9", "switchport mode trunk" }, null);
+            Ok(f.Mode == "trunk" && f.Vlan == "2,3,9", "port facts trunk");
+            Eq(PortFacts.Of(new List<string> { "switchport mode trunk" }, null).Vlan, "all", "port facts all vlans");
+            Eq(PortFacts.Of(new List<string>(), null).Vlan, "1", "port facts default");
+            Eq(PortFacts.Of(new List<string> { "no switchport" }, null).Mode, "routed", "port facts routed");
+            Eq(Cisco.CheckApplied(new List<string> { "switchport trunk allowed vlan 2,3,4,9" }, "switchport trunk allowed vlan 2-4,9"), null, "allowed vlans written another way");
+            Eq(Cisco.CheckApplied(new List<string> { "switchport trunk allowed vlan all" }, "switchport mode trunk"), null, "all vlans not shown");
+            Ok(Cisco.CheckApplied(new List<string> { "switchport trunk allowed vlan 2" }, "switchport trunk allowed vlan 3") != null, "wrong allowed vlans found");
+        }
+
+        private static void TestPortActions()
+        {
+            Session s = DemoSession("C9300-48P");
+            string[] two = { "Gi1/0/5", "Gi1/0/6" };
+            Deployer d = new Deployer(s, DeployPlan.ForAction(s.Host, "x", two, "shutdown"));
+            d.Run();
+            Eq(d.Entry.Overall, "ok", "disable ports");
+            Eq(Deployer.Detect(s).Find(delegate(PortStatus p) { return p.Port == "Gi1/0/5"; }).Status, "disabled", "port shows disabled");
+            d = new Deployer(s, DeployPlan.ForAction(s.Host, "x", two, "no shutdown"));
+            d.Run();
+            Ok(Deployer.Detect(s).Find(delegate(PortStatus p) { return p.Port == "Gi1/0/5"; }).Status != "disabled", "port enabled again");
+            d = new Deployer(s, DeployPlan.ForAction(s.Host, "x", two, "switchport mode access", "switchport access vlan 1"));
+            d.Run();
+            Eq(d.Entry.Overall, "ok", "access vlan 1");
+            Ok(Deployer.PortConfig(s, new List<string>(two)).Contains("interface GigabitEthernet1/0/6"), "port configuration");
+            s.Run("configure terminal", 5000);
+            s.Run("interface Gi1/0/5", 5000);
+            Eq(Deployer.Detect(s).Count, 56, "status read from config mode");
+            s.Dispose();
+        }
+
         private static Session DemoSession(string model)
         {
             Host h = new Host();
@@ -9356,7 +10589,13 @@ namespace Switchsmith
             Store.Settings.WindowW = w;
             Store.Settings.WindowH = h;
             Store.Settings.Maximized = false;
-            if (args.Contains("--samples") && Store.Hosts.Count == 0) { Samples.AddHosts(); Store.SaveHosts(); }
+            if (args.Contains("--samples") && Store.Hosts.Count == 0) 
+            {
+                Samples.AddHosts();
+                string[] places = { "Head office/Floor 1", "Head office/Floor 2", "Head office", "Warehouse" };
+                for (int i = 0; i < Store.Hosts.Count; i++) Store.Hosts[i].Group = Store.EnsureFolder(places[i % places.Length]);
+                Store.SaveHosts();
+            }
             MainForm f = new MainForm(0);
             f.StartPosition = FormStartPosition.Manual;
             f.Location = new Point(-32000 + 10, 10);
@@ -9370,6 +10609,13 @@ namespace Switchsmith
                 f.Switches.Connect(lab);
                 WaitFor(delegate { Session s = Sessions.For(lab.Id); return s != null && s.State == SessionState.Connected && s.AtPrompt; }, 15000);
                 Pump(800);
+                WaitFor(delegate { return Sessions.StatusTime.ContainsKey(lab.Id) && !Sessions.For(lab.Id).Busy; }, 15000);
+                WaitFor(delegate { return Sessions.Configs.ContainsKey(lab.Id); }, 15000);
+                Pump(400);
+                f.Switches.Visual.SelectPorts(new[] { "Gi1/0/5" });
+                Shot(f, Path.Combine(dir, "visual-one.png"));
+                if (args.Contains("--perf") || args.Contains("--typing")) f.Switches.SetView(false);
+                Pump(300);
                 if (args.Contains("--perf"))
                 {
                     TerminalView tv = FindTerm(f);
@@ -9418,6 +10664,7 @@ namespace Switchsmith
                     }
                     else Console.WriteLine("TYPING no terminal");
                 }
+                if (args.Contains("--clicks")) { Clicks(f, lab, dir); Sessions.CloseAll(); f.Close(); f.Dispose(); return; }
                 if (args.Contains("--scenario"))
                 {
                     Session ses = Sessions.For(lab.Id);
@@ -9469,9 +10716,17 @@ namespace Switchsmith
                     {
                         f.SelectTab(t);
                         if (t == 0 && lab != null && Sessions.For(lab.Id) != null) f.Switches.ShowSessionFor(lab.Id);
-                        if (t > 0) f.HideToast();
+                        if (t == 0 && f.Switches.Visual != null) f.Switches.Visual.SelectPorts(Ports.Expand("Gi1/0/3-5", null));
+                        f.HideToast();
                         Pump(350);
                         Shot(f, prefix + t + "-" + new[] { "switches", "deploy", "templates", "settings", "about" }[t] + ".png");
+                        if (t == 0 && f.Switches.Visual != null)
+                        {
+                            f.Switches.SetView(false);
+                            Pump(300);
+                            Shot(f, prefix + "0c-console.png");
+                            f.Switches.SetView(true);
+                        }
                         if (t == 3)
                         {
                             foreach (Control c in AllControls(f)) { ScrollPanel sp = c as ScrollPanel; if (sp != null) sp.ScrollTo(sp.Max); }
@@ -9498,6 +10753,34 @@ namespace Switchsmith
                     Pump(200);
                     DialogShot(f, new HostDialog(lab), Path.Combine(dir, theme + "-dlg-host.png"));
                     DialogShot(f, new HostDialog(null), Path.Combine(dir, theme + "-dlg-host-new.png"));
+                    L.Lang = args.Contains("--fr") ? "fr" : "en";
+                    Template at = Store.Templates.Find(delegate(Template x) { return x.Ask.Count > 0; });
+                    if (at != null)
+                    {
+                        DialogShot(f, new ValuesForm(at, at.Defaults), Path.Combine(dir, theme + "-dlg-values.png"));
+                        DialogShot(f, new QuickDeployForm(new List<string>(new[] { "Gi1/0/5" })), Path.Combine(dir, theme + "-dlg-quick.png"));
+                    }
+                    DialogShot(f, new ChoiceForm(L.F("importSwitchesTitle", 6), L.T("importSwitchesText"), false), Path.Combine(dir, theme + "-dlg-import-switches.png"));
+                    DialogShot(f, new BackupForm(lab ?? new Host()), Path.Combine(dir, theme + "-dlg-backup.png"));
+                    ConfigFile saved = new ConfigFile(), current = new ConfigFile();
+                    saved.Host = "SW-FLOOR1";
+                    saved.Date = "2026-12-20 14:05";
+                    List<PortStatus> live = new List<PortStatus>();
+                    foreach (DemoIf di in DemoSwitch.Factory("C9300-48P").Ifs)
+                    {
+                        saved.Ports[di.Name] = new List<string>(di.Lines);
+                        current.Ports[di.Name] = new List<string>(di.Lines);
+                        PortStatus ps = new PortStatus();
+                        ps.Port = di.Name;
+                        ps.Status = "connected";
+                        ps.Vlan = di.Name == "Gi1/0/12" ? "trunk" : "10";
+                        live.Add(ps);
+                    }
+                    for (int i = 1; i <= 24; i++) saved.Ports["Gi2/0/" + i] = new List<string>();
+                    for (int i = 5; i <= 12; i++) saved.Ports["Gi1/0/" + i].Add("description Office");
+                    saved.Vlans[50] = "Cameras";
+                    DialogShot(f, new ImportForm(lab ?? new Host(), saved, saved.Against(current), live), Path.Combine(dir, theme + "-dlg-import.png"));
+                    L.Lang = "en";
                     if (lab != null) DialogShot(f, new ChoiceForm(lab), Path.Combine(dir, theme + "-dlg-choice.png"));
                     DialogShot(f, new MessageForm("Deploy now?", "Wifi-Hotspot will be applied to 12 ports on Lab Core 9300:\nGi1/0/3-9, Gi1/0/11\n\nSwitchsmith will type 24 commands.", "rocket_launch", Theme.P.Orange, Theme.P.OrangeSoft, false, "Deploy on 12 ports", "Cancel", false), Path.Combine(dir, theme + "-dlg-confirm.png"));
                     StringBuilder cmds = new StringBuilder();
@@ -9525,6 +10808,127 @@ namespace Switchsmith
         }
 
         [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+
+        private static void Mouse(Control c, int msg, int x, int y, int keys)
+        {
+            SendMessage(c.Handle, msg, (IntPtr)keys, (IntPtr)((y << 16) | (x & 0xFFFF)));
+        }
+
+        private static void Click(Control c, int x, int y)
+        {
+            Mouse(c, 0x200, x, y, 0);
+            Mouse(c, 0x201, x, y, 1);
+            Mouse(c, 0x202, x, y, 0);
+            Pump(60);
+        }
+
+        private static void Say(bool ok, string name)
+        {
+            Console.WriteLine((ok ? "OK    " : "FAIL  ") + name);
+        }
+
+        private static T Find<T>(Control root, Predicate<T> match) where T : Control
+        {
+            foreach (Control c in AllControls(root)) { T t = c as T; if (t != null && t.Visible && match(t)) return t; }
+            return null;
+        }
+
+        private static int RowY(ItemList list, Predicate<object> match)
+        {
+            return list.Items.FindIndex(match) * Ui.D(35) + Ui.D(17);
+        }
+
+        private static void Idle(Host h)
+        {
+            Pump(300);
+            WaitFor(delegate { Session s = Sessions.For(h.Id); return s != null && !s.Busy; }, 15000);
+            Pump(300);
+        }
+
+        private static void Clicks(MainForm f, Host lab, string dir)
+        {
+            ItemList list = Find<ItemList>(f.Switches, delegate(ItemList l) { return l.CanDrag != null; });
+            Predicate<object> ware = delegate(object o) { FolderRow r = o as FolderRow; return r != null && r.Path == "Warehouse"; };
+            int all = list.Items.Count;
+            int y = RowY(list, ware);
+            Click(list, Ui.D(120), y);
+            Say(list.Items.Count == all && list.SelectedItem is FolderRow, "a click selects a folder without closing it");
+            Click(list, Ui.D(22), y);
+            Say(list.Items.Count == all - 1, "a click on the arrow closes it");
+            Click(list, Ui.D(120), y);
+            Mouse(list, 0x203, Ui.D(120), y, 1);
+            Mouse(list, 0x202, Ui.D(120), y, 0);
+            Pump(80);
+            Say(list.Items.Count == all, "a double click opens it");
+            Host moved = Store.Hosts.Find(delegate(Host h) { return h.Group == "Head office"; });
+            int from = RowY(list, delegate(object o) { return o == moved; });
+            y = RowY(list, ware);
+            Mouse(list, 0x201, Ui.D(120), from, 1);
+            for (int i = 1; i <= 5; i++) { Mouse(list, 0x200, Ui.D(120), from + (y - from) * i / 5, 1); Pump(20); }
+            Mouse(list, 0x202, Ui.D(120), y, 0);
+            Pump(100);
+            Say(moved.Group == "Warehouse", "a switch is dragged into a folder");
+
+            f.Switches.ShowSessionFor(lab.Id);
+            Idle(lab);
+            Btn off = Find<Btn>(f.Switches.Visual, delegate(Btn b) { return b.Text == L.T("portOff"); });
+            Say(off == null, "no port action before a port is picked");
+            Faceplate plate = Find<Faceplate>(f.Switches.Visual, delegate(Faceplate p) { return true; });
+            Click(plate, Ui.D(18), Ui.D(36));
+            Say(f.Switches.Visual.Chosen.Count == 1, "a click picks one port");
+            string port = f.Switches.Visual.Chosen[0];
+            off = Find<Btn>(f.Switches.Visual, delegate(Btn b) { return b.Text == L.T("portOff"); });
+            Click(off, 10, 10);
+            Idle(lab);
+            Say(Sessions.StatusOf(lab.Id)[port].Status == "disabled" && Sessions.ConfigOf(lab.Id, port).Contains("shutdown"), "Disable turns the port off");
+            Shot(f, Path.Combine(dir, "clicks-off.png"));
+            Btn on = Find<Btn>(f.Switches.Visual, delegate(Btn b) { return b.Text == L.T("portOn"); });
+            Click(on, 10, 10);
+            Idle(lab);
+            Say(Sessions.StatusOf(lab.Id)[port].Status != "disabled", "Enable turns it on again");
+            f.Switches.PortAction(Sessions.For(lab.Id), "trunk", new List<string> { port }, Sessions.StatusOf(lab.Id));
+            Idle(lab);
+            Say(PortFacts.Of(Sessions.ConfigOf(lab.Id, port), null).Mode == "trunk", "the mode changes to trunk");
+
+            f.Switches.SetView(false);
+            Sessions.For(lab.Id).UserSend("conf t\rint " + port + "\rdescription From console\rend\r");
+            Pump(900);
+            f.Switches.SetView(true);
+            Idle(lab);
+            Say(PortFacts.Of(Sessions.ConfigOf(lab.Id, port), null).Description == "From console", "console changes show in the visual view");
+
+            Btn deploy = Find<Btn>(f.Switches, delegate(Btn b) { return b.Text == L.T("deploy") && !f.Switches.Visual.Contains(b); });
+            Say(deploy != null, "Deploy stays in the toolbar");
+            Click(deploy, 10, 10);
+            Say(f.Tab == 1, "the toolbar Deploy opens the deploy page");
+            Template wifi = Store.Templates.Find(delegate(Template x) { return x.Name == "Wifi-Hotspot"; });
+            Dictionary<string, string> v = new Dictionary<string, string>(wifi.Defaults, StringComparer.OrdinalIgnoreCase);
+            v["description"] = "Asked value";
+            f.HideToast();
+            f.Deploy.RunNow(lab, new List<string> { port }, wifi, v);
+            WaitFor(delegate { return DeployPage.Run != null && DeployPage.Run.Done; }, 30000);
+            Pump(700);
+            Say(Find<Toast>(f, delegate(Toast t) { return true; }) == null, "no notification over the results");
+            Shot(f, Path.Combine(dir, "clicks-results.png"));
+            f.SelectTab(0);
+            f.Switches.ShowSessionFor(lab.Id);
+            Pump(1200);
+            Idle(lab);
+            Say(PortFacts.Of(Sessions.ConfigOf(lab.Id, port), null).Description == "Asked value", "the asked value is on the port");
+
+            wifi.OnePort = true;
+            f.Deploy.Prepare(lab, new List<string> { "Gi1/0/1", "Gi1/0/2" }, wifi.Id);
+            f.SelectTab(1);
+            f.Deploy.ShowPortsStep();
+            Pump(300);
+            Faceplate pick = Find<Faceplate>(f.Deploy, delegate(Faceplate p) { return p.Selectable; });
+            Say(pick.Single && pick.Selected.Count == 0, "a one port template refuses two ports");
+            pick.SetSelection(new[] { "Gi1/0/1" });
+            Click(pick, Ui.D(18) + Ui.D(42), Ui.D(36));
+            Say(pick.Selected.Count == 1 && !pick.Selected.Contains("Gi1/0/1"), "picking another port replaces the first");
+            Shot(f, Path.Combine(dir, "clicks-oneport.png"));
+            wifi.OnePort = false;
+        }
 
         private static List<Control> AllControls(Control c)
         {
@@ -9658,6 +11062,11 @@ namespace Switchsmith
         public SessionState State = SessionState.Connecting;
         public string Hostname = "";
         public string CloseReason;
+        public bool Visual = true;
+        public bool ConsoleForLogin;
+        public bool Typed;
+        public volatile bool NeedsInput;
+        private volatile bool enabling;
         public string Status = "";
         public DateTime Started = DateTime.Now;
 
@@ -9699,6 +11108,7 @@ namespace Switchsmith
             CloseReason = null;
             passwordsSent = enableSent = usersSent = 0;
             hostKeyAsked = enableTried = keyChanged = prepared = false;
+            NeedsInput = false;
             Started = DateTime.Now;
             OpenLog();
             Banner(L.F("connectingTo", Host.Name, Host.Target));
@@ -9826,13 +11236,14 @@ namespace Switchsmith
                 RawSend(Host.Username + "\r");
                 return;
             }
+            if (fresh && UserRx.IsMatch(lastLine) && lastLine.Length < 40 && Host.Kind != "ssh") NeedsInput = true;
             if (fresh && PasswordRx.IsMatch(lastLine) && lastLine.Length < 80)
             {
                 answeredAbs = curAbs;
                 bool enablePrompt = enableTried && State == SessionState.Connected;
                 if (enablePrompt)
                 {
-                    if (enableSent == 0 && !busy)
+                    if (enableSent == 0 && !enabling)
                     {
                         enableSent++;
                         RawSend(EnableSecret + "\r");
@@ -9846,6 +11257,7 @@ namespace Switchsmith
                     RawSend(pw + "\r");
                     return;
                 }
+                NeedsInput = true;
                 if (passwordsSent == 1)
                 {
                     passwordsSent++;
@@ -9862,6 +11274,7 @@ namespace Switchsmith
                     State = SessionState.Connected;
                     Host.LastConnected = DateTime.Now;
                 }
+                NeedsInput = false;
                 Hostname = Cisco.Hostname(trimmed);
                 if (trimmed.EndsWith(">") && !enableTried && EnableSecret.Length > 0 && !busy)
                 {
@@ -9905,6 +11318,7 @@ namespace Switchsmith
         public void UserSend(string s)
         {
             if (busy) return;
+            Typed = true;
             RawSend(s);
         }
 
@@ -9952,8 +11366,11 @@ namespace Switchsmith
             lock (logGate) CloseLog();
         }
 
+        private readonly System.Threading.SemaphoreSlim turn = new System.Threading.SemaphoreSlim(1, 1);
+
         public void BeginBusy(string status)
         {
+            turn.Wait();
             busy = true;
             stopRequested = false;
             Status = status;
@@ -9964,6 +11381,7 @@ namespace Switchsmith
         {
             busy = false;
             Status = "";
+            turn.Release();
             Raise();
         }
 
@@ -10025,7 +11443,7 @@ namespace Switchsmith
                 if (!nudged && State == SessionState.Connected && (DateTime.Now - lastData).TotalMilliseconds > 1500 && !AtPrompt)
                 {
                     nudged = true;
-                    RawSend("\r");
+                    RawSend("\x15\r");
                 }
                 if (DateTime.Now > end) throw new TimeoutException(L.T("noPrompt"));
                 Thread.Sleep(40);
@@ -10034,6 +11452,7 @@ namespace Switchsmith
 
         public void Prepare()
         {
+            if (CursorLine.Contains("(")) Run("end", 8000);
             if (prepared) return;
             Run("terminal length 0", 8000);
             Run("terminal width 512", 8000);
@@ -10045,6 +11464,13 @@ namespace Switchsmith
             string l = CursorLine;
             if (l.EndsWith("#")) return;
             string secret = EnableSecret;
+            enabling = true;
+            try { Enable(secret); }
+            finally { enabling = false; }
+        }
+
+        private void Enable(string secret)
+        {
             long start = Term.CursorAbs;
             RawSend("enable\r");
             DateTime end = DateTime.Now.AddSeconds(10);
@@ -10139,6 +11565,8 @@ namespace Switchsmith
         public static readonly List<Session> All = new List<Session>();
         public static readonly Dictionary<string, Dictionary<string, PortStatus>> StatusCache = new Dictionary<string, Dictionary<string, PortStatus>>();
         public static readonly Dictionary<string, DateTime> StatusTime = new Dictionary<string, DateTime>();
+        public static readonly Dictionary<string, ConfigFile> Configs = new Dictionary<string, ConfigFile>();
+        public static readonly HashSet<string> Stale = new HashSet<string>();
         public static event Action ListChanged;
         public static event Action<Session> StateChanged;
 
@@ -10239,6 +11667,26 @@ namespace Switchsmith
             foreach (PortStatus p in list) d[p.Port] = p;
             StatusCache[hostId] = d;
             StatusTime[hostId] = DateTime.Now;
+        }
+
+        public static List<string> ConfigOf(string hostId, string port)
+        {
+            ConfigFile f;
+            List<string> l;
+            return Configs.TryGetValue(hostId, out f) && f != null && f.Ports.TryGetValue(port, out l) ? l : null;
+        }
+
+        public static void SaveResults(string hostId, HistoryEntry e)
+        {
+            ConfigFile f;
+            if (!Configs.TryGetValue(hostId, out f) || f == null) return;
+            foreach (PortResult r in e.Results)
+            {
+                if (r.Status != "ok" && r.Status != "warn") continue;
+                List<string> l = new List<string>();
+                foreach (string line in Cisco.SplitLines(r.After)) if (line.Trim().Length > 0) l.Add(line.Trim());
+                f.Ports[r.Port] = l;
+            }
         }
 
         public static Dictionary<string, PortStatus> StatusOf(string hostId)
@@ -10579,6 +12027,296 @@ namespace Switchsmith
 @'
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace Switchsmith
+{
+    internal sealed partial class SwitchesPage
+    {
+        private void Work(Session s, string failTitle, Action job)
+        {
+            Thread t = new Thread(delegate()
+            {
+                try { job(); }
+                catch (StopException) { Sessions.Post(delegate { main.Notify(L.T("stopped"), "warn"); }); }
+                catch (Exception ex)
+                {
+                    Log.Warn(failTitle + " on " + s.Host.Name + ": " + ex.Message);
+                    Sessions.Post(delegate { Dialogs.Problem(main, failTitle, ex.Message); });
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private Session Ready(Host h)
+        {
+            Session s = Sessions.For(h.Id);
+            if (s == null || s.State == SessionState.Closed)
+            {
+                Connect(h);
+                return Sessions.For(h.Id);
+            }
+            if (s.Busy) { main.Notify(L.T("busyWait"), "warn"); return null; }
+            return s;
+        }
+
+        public bool LoadStatus(Session s, Action<string> done)
+        {
+            if (s.Busy) return false;
+            Sessions.Stale.Remove(s.Host.Id);
+            Thread t = new Thread(delegate()
+            {
+                string error = null;
+                List<PortStatus> found = null;
+                try { found = Deployer.Detect(s); }
+                catch (StopException ex) { error = ex.Message; }
+                catch (Exception ex) { error = ex.Message; Log.Warn("Port status on " + s.Host.Name + ": " + ex.Message); }
+                Sessions.Post(delegate
+                {
+                    if (found == null) return;
+                    Sessions.SaveStatus(s.Host.Id, found);
+                    Host h = Store.FindHost(s.Host.Id);
+                    if (h != null && h.Ports.Count == 0) ApplyDetected(h.Id, found, false);
+                    if (visual != null && active == s) visual.Sync();
+                });
+                ConfigFile config = null;
+                string running;
+                if (found != null)
+                {
+                    try { config = Deployer.Read(s, out running); }
+                    catch (StopException) { }
+                    catch (Exception ex) { Log.Warn("Port configuration on " + s.Host.Name + ": " + ex.Message); }
+                }
+                Sessions.Post(delegate
+                {
+                    if (found != null) Sessions.Configs[s.Host.Id] = config;
+                    done(error);
+                });
+            });
+            t.IsBackground = true;
+            t.Start();
+            return true;
+        }
+
+        public void PortAction(Session s, string what, List<string> ports, Dictionary<string, PortStatus> status)
+        {
+            if (s.Busy) { main.Notify(L.T("busyWait"), "warn"); return; }
+            string where = ports.Count == 1 ? ports[0] : L.F("portsShort", ports.Count);
+            PortStatus one = null;
+            if (ports.Count == 1) status.TryGetValue(ports[0], out one);
+            DeployPlan plan;
+            if (what == "on") plan = DeployPlan.ForAction(s.Host, L.T("portOn"), ports, "no shutdown");
+            else if (what == "desc")
+            {
+                List<string> known = ports.Count == 1 ? Sessions.ConfigOf(s.Host.Id, ports[0]) : null;
+                if (known != null) Describe(s, ports, where, PortFacts.Of(known, one).Description);
+                else if (one != null && one.Name.Length >= 16 && !Program.Rendering)
+                {
+                    Work(s, L.T("portDesc"), delegate
+                    {
+                        string old = one.Name;
+                        foreach (string l in Cisco.SplitLines(Deployer.PortConfig(s, ports)))
+                            if (l.Trim().StartsWith("description ")) old = l.Trim().Substring(12);
+                        Sessions.Post(delegate { Describe(s, ports, where, old); });
+                    });
+                }
+                else Describe(s, ports, where, one == null ? "" : one.Name);
+                return;
+            }
+            else if (what == "vlan")
+            {
+                int v;
+                bool trunk = ports.TrueForAll(delegate(string p) { return Facts(s, p, status).Mode == "trunk"; });
+                if (trunk) { AllowVlans(s, ports, where, status); return; }
+                string old = one != null && int.TryParse(one.Vlan, out v) ? one.Vlan : "";
+                string text = Dialogs.Input(main, L.F("vlanOf", where), L.T("vlanHint"), old, "lan");
+                if (text == null) return;
+                if (!int.TryParse(text, out v) || v < 1 || v > 4094) { main.Notify(L.T("vlanBad"), "warn"); return; }
+                plan = DeployPlan.ForAction(s.Host, "VLAN " + v, ports, "switchport mode access", "switchport access vlan " + v);
+            }
+            else if (what == "access" || what == "trunk")
+            {
+                if (!SureOnTrunk(s, ports, where, status)) return;
+                plan = DeployPlan.ForAction(s.Host, L.T("fieldMode") + " " + what, ports, "switchport mode " + what);
+            }
+            else
+            {
+                bool off = what == "off";
+                if (!Program.Rendering && !Dialogs.Ask(main, L.F(off ? "offTitle" : "restartTitle", where), L.T(off ? "offText" : "restartText"), L.T(off ? "portOff" : "portRestart"), L.T("cancel"), off ? "power_off" : "restart_alt", true)) return;
+                plan = off
+                    ? DeployPlan.ForAction(s.Host, L.T("portOff"), ports, "shutdown")
+                    : DeployPlan.ForAction(s.Host, L.T("portRestart"), ports, "shutdown", "no shutdown");
+                plan.Verify = off;
+            }
+            plan.WriteMemory = Store.Settings.WriteMemory && what != "restart";
+            RunPlan(s, plan, L.F("actionDone", plan.TemplateName, where));
+        }
+
+        private static PortFacts Facts(Session s, string port, Dictionary<string, PortStatus> status)
+        {
+            PortStatus st;
+            status.TryGetValue(port, out st);
+            return PortFacts.Of(Sessions.ConfigOf(s.Host.Id, port), st);
+        }
+
+        private bool SureOnTrunk(Session s, List<string> ports, string where, Dictionary<string, PortStatus> status)
+        {
+            bool uplink = ports.Exists(delegate(string p)
+            {
+                PortStatus st;
+                return status.TryGetValue(p, out st) && st.Status == "connected" && Facts(s, p, status).Mode == "trunk";
+            });
+            return !uplink || Program.Rendering || Dialogs.Ask(main, L.F("trunkTitle", where), L.T("trunkText"), L.T("continue"), L.T("cancel"), "lan", true);
+        }
+
+        private void AllowVlans(Session s, List<string> ports, string where, Dictionary<string, PortStatus> status)
+        {
+            string old = ports.Count == 1 ? Facts(s, ports[0], status).Vlan : "";
+            string text = Dialogs.Input(main, L.F("allowedOf", where), L.T("allowedHint"), old, "lan");
+            if (text == null) return;
+            text = text.Replace(" ", "").ToLowerInvariant();
+            if (text != "all" && (!System.Text.RegularExpressions.Regex.IsMatch(text, @"^\d+(-\d+)?(,\d+(-\d+)?)*$") || ConfigFile.VlanList(text).Count == 0)) { main.Notify(L.T("allowedBad"), "warn"); return; }
+            if (!SureOnTrunk(s, ports, where, status)) return;
+            DeployPlan plan = DeployPlan.ForAction(s.Host, L.T("allowedVlans"), ports, "switchport trunk allowed vlan " + text);
+            plan.WriteMemory = Store.Settings.WriteMemory;
+            RunPlan(s, plan, L.F("actionDone", plan.TemplateName, where));
+        }
+
+        private void Describe(Session s, List<string> ports, string where, string old)
+        {
+            string text = Dialogs.Input(main, L.F("descriptionOf", where), L.T("portDescHint"), old, "edit");
+            if (text == null) return;
+            DeployPlan plan = DeployPlan.ForAction(s.Host, L.T("portDesc"), ports, text.Trim().Length == 0 ? "no description" : "description " + text.Trim());
+            plan.WriteMemory = Store.Settings.WriteMemory;
+            RunPlan(s, plan, L.F("actionDone", plan.TemplateName, where));
+        }
+
+        private void RunPlan(Session s, DeployPlan plan, string success)
+        {
+            Work(s, plan.TemplateName, delegate
+            {
+                Deployer d = new Deployer(s, plan);
+                d.Run();
+                List<PortStatus> found = null;
+                if (s.State == SessionState.Connected && !d.Entry.Stopped)
+                {
+                    try { found = Deployer.Detect(s); }
+                    catch (Exception ex) { Log.Warn("Port status on " + s.Host.Name + ": " + ex.Message); }
+                }
+                Sessions.Post(delegate
+                {
+                    if (found != null) Sessions.SaveStatus(s.Host.Id, found);
+                    if (plan.Verify) Sessions.SaveResults(s.Host.Id, d.Entry);
+                    if (visual != null && active == s) visual.Sync();
+                    if (plan.Kind == "import" && plan.Ports.Count > 0) { Store.AddHistory(d.Entry); main.Deploy.SessionsChanged(); }
+                    string problems = Problems(d.Entry);
+                    if (problems.Length == 0) main.Notify(success, "ok");
+                    else Dialogs.Problem(main, L.T("actionProblem"), problems);
+                });
+            });
+        }
+
+        internal static string Problems(HistoryEntry e)
+        {
+            List<string> r = new List<string>();
+            if (e.Summary.Length > 0) r.Add(e.Summary);
+            r.AddRange(e.VlanErrors);
+            List<PortResult> bad = e.Results.FindAll(delegate(PortResult p) { return p.Status != "ok"; });
+            for (int i = 0; i < bad.Count && i < 8; i++)
+                r.Add(bad[i].Port + ": " + (bad[i].Message.Length > 0 ? bad[i].Message.Replace("\n", "  ") : L.ResultText(bad[i].Status)));
+            if (bad.Count > 8) r.Add(L.F("andMore", bad.Count - 8));
+            return string.Join("\n", r.ToArray());
+        }
+
+        public void DeployOn(Session s, List<string> ports)
+        {
+            if (s.Busy) { main.Notify(L.T("busyWait"), "warn"); return; }
+            Host h = Store.FindHost(s.Host.Id);
+            if (h == null || ports.Count == 0) return;
+            using (QuickDeployForm f = new QuickDeployForm(ports))
+            {
+                if (f.ShowDialog(main) != DialogResult.OK) return;
+                main.SelectTab(1);
+                main.Deploy.RunNow(h, ports, f.Template, f.Values);
+            }
+        }
+
+        public void Backup(Host h)
+        {
+            if (h == null) return;
+            string choice;
+            using (BackupForm f = new BackupForm(h))
+            {
+                if (f.ShowDialog(main) != DialogResult.OK || f.Choice == null) return;
+                choice = f.Choice;
+            }
+            string file;
+            using (SaveFileDialog d = new SaveFileDialog())
+            {
+                d.Filter = L.T("configFiles") + " (*.cfg)|*.cfg|" + L.T("textFiles") + " (*.txt)|*.txt";
+                d.FileName = Store.SafeName(h.Name) + "_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm") + (choice == "full" ? "_full" : "") + ".cfg";
+                if (d.ShowDialog(main) != DialogResult.OK) return;
+                file = d.FileName;
+            }
+            Session s = Ready(h);
+            if (s == null) return;
+            Work(s, L.T("backupFailed"), delegate
+            {
+                string running;
+                ConfigFile c = Deployer.Read(s, out running);
+                File.WriteAllText(file, c.Write(choice == "full" ? running : null).Replace("\n", "\r\n"), new UTF8Encoding(false));
+                Log.Info("Backup of " + s.Host.Name + ": " + c.Ports.Count + " ports, " + c.Vlans.Count + " VLANs");
+                Sessions.Post(delegate { main.Notify(L.F("backupDone", c.Ports.Count, c.Vlans.Count), "ok"); });
+            });
+        }
+
+        public void ImportConfig(Host h)
+        {
+            if (h == null) return;
+            ConfigFile file;
+            using (OpenFileDialog d = new OpenFileDialog())
+            {
+                d.Filter = L.T("configFiles") + " (*.cfg;*.txt)|*.cfg;*.txt|" + L.T("allFiles") + " (*.*)|*.*";
+                if (d.ShowDialog(main) != DialogResult.OK) return;
+                try
+                {
+                    if (new FileInfo(d.FileName).Length > 8 * 1024 * 1024) throw new InvalidOperationException(L.T("importEmpty"));
+                    file = ConfigFile.Parse(File.ReadAllText(d.FileName));
+                    if (file.Ports.Count == 0 && file.Vlans.Count == 0) throw new InvalidOperationException(L.T("importEmpty"));
+                }
+                catch (Exception ex) { Dialogs.Problem(main, L.T("importFailed"), ex.Message); return; }
+            }
+            Session s = Ready(h);
+            if (s == null) return;
+            Work(s, L.T("importConfig"), delegate
+            {
+                string running;
+                ConfigFile now = Deployer.Read(s, out running);
+                List<PortStatus> status = Deployer.Detect(s);
+                ConfigDiff diff = file.Against(now);
+                Sessions.Post(delegate
+                {
+                    Sessions.SaveStatus(s.Host.Id, status);
+                    Sessions.Configs[s.Host.Id] = now;
+                    using (ImportForm f = new ImportForm(s.Host, file, diff, status))
+                    {
+                        if (f.ShowDialog(main) != DialogResult.OK) return;
+                        DeployPlan plan = f.Plan();
+                        RunPlan(s, plan, L.F("importDone", plan.Ports.Count, plan.Vlans.Count));
+                    }
+                });
+            });
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Threading;
@@ -10586,17 +12324,19 @@ using System.Windows.Forms;
 
 namespace Switchsmith
 {
-    internal sealed class SwitchesPage : Pane, IPage
+    internal sealed partial class SwitchesPage : Pane, IPage
     {
         private readonly MainForm main;
         private readonly Pane side;
         private readonly TextField search;
         private readonly ItemList list;
-        private readonly Btn addBtn;
+        private readonly Btn addBtn, folderBtn, listMore;
         private readonly SessionStrip strip;
         private readonly Pane area;
         private Host selected;
         private Session active;
+        private VisualView visual;
+        private Segmented viewPick;
         private ScrollPanel overview;
         private Pane termPanel;
         private TerminalView term;
@@ -10619,16 +12359,33 @@ namespace Switchsmith
             search = new TextField("", L.T("searchSwitches"), "search", false, false);
             search.Changed += delegate { Fill(); };
             side.Controls.Add(search);
+            listMore = new Btn(null, "more_vert", BtnKind.Ghost, null);
+            listMore.Click += delegate { ListMenu(listMore, new Point(0, listMore.Height + D(4))); };
+            side.Controls.Add(listMore);
             list = new ItemList();
-            list.HeightOf = delegate(object o) { return D(58); };
-            list.PaintItem = PaintHost;
+            list.HeightOf = delegate(object o) { return D(34); };
+            list.PaintItem = PaintRow;
+            list.Gap = 1;
             list.EmptyNova = false;
-            list.SelectionChanged += delegate { Host h = list.SelectedItem as Host; if (h != null) ShowHost(h); };
-            list.Activated += delegate(object o) { Host h = o as Host; if (h != null) Connect(h); };
-            list.ContextRequested += delegate(object o, Point pt) { if (o is Host) HostMenu((Host)o, list, pt); };
+            list.SelectionChanged += delegate
+            {
+                Host h = list.SelectedItem as Host;
+                FolderRow f = list.SelectedItem as FolderRow;
+                folder = f == null ? null : f.Path;
+                if (h != null) ShowHost(h);
+            };
+            list.ItemClicked += delegate(object o, Point pt) { FolderRow f = o as FolderRow; if (f != null && OnArrow(f, pt)) ToggleFolder(f); };
+            list.CanDrag = delegate { return true; };
+            list.Dropped += DropOn;
+            list.BackgroundMenu += delegate(Point pt) { ListMenu(list, pt); };
+            list.Activated += delegate(object o) { Host h = o as Host; if (h != null) Connect(h); else if (o is FolderRow) ToggleFolder((FolderRow)o); };
+            list.ContextRequested += delegate(object o, Point pt) { if (o is Host) HostMenu((Host)o, list, pt); else if (o is FolderRow) FolderMenu((FolderRow)o, pt); };
             side.Controls.Add(list);
             addBtn = new Btn(L.T("addSwitch"), "add", BtnKind.Secondary, delegate { AddHost(); });
             side.Controls.Add(addBtn);
+            folderBtn = new Btn(null, "folder", BtnKind.Secondary, delegate { NewFolder(folder ?? ""); });
+            folderBtn.Tip = L.T("newFolder");
+            side.Controls.Add(folderBtn);
 
             strip = new SessionStrip();
             strip.Selected += delegate(Session s) { if (s == null) ShowOverview(); else ShowSession(s); };
@@ -10686,7 +12443,7 @@ namespace Switchsmith
 
         public void Shown()
         {
-            if (active != null && term != null) term.Focus();
+            if (active != null && term != null && !active.Visual) term.Focus();
         }
 
         private Host FirstHost()
@@ -10720,7 +12477,7 @@ namespace Switchsmith
             if (s.State == SessionState.Connected && !asked.Contains(s))
             {
                 Host h = Store.FindHost(s.Host.Id);
-                if (h != null && h.Ports.Count == 0 && !h.PortsAsked && !Program.Rendering)
+                if (h != null && h.Ports.Count == 0 && !h.PortsAsked && !Program.Rendering && !s.Visual)
                 {
                     asked.Add(s);
                     BeginInvoke((Action)delegate { AskPorts(s); });
@@ -10741,8 +12498,10 @@ namespace Switchsmith
             int sw = D(300);
             int pad = D(18);
             side.Bounds = new Rectangle(0, 0, sw, Height);
-            search.Bounds = new Rectangle(pad, pad, sw - pad - D(8), D(40));
-            addBtn.Width = sw - pad - D(8);
+            listMore.Location = new Point(sw - D(8) - listMore.Width, pad + (D(40) - listMore.Height) / 2);
+            search.Bounds = new Rectangle(pad, pad, listMore.Left - pad - D(4), D(40));
+            folderBtn.Location = new Point(sw - D(8) - folderBtn.Width, Height - pad - folderBtn.Height);
+            addBtn.Width = folderBtn.Left - D(6) - pad;
             addBtn.Location = new Point(pad, Height - pad - addBtn.Height);
             list.Bounds = new Rectangle(pad - D(6), search.Bottom + D(12), sw - pad + D(4) - D(8), addBtn.Top - search.Bottom - D(24));
             int x = sw;
@@ -10757,38 +12516,13 @@ namespace Switchsmith
             List<object> items = new List<object>();
             List<Host> hosts = new List<Host>(Store.Hosts);
             hosts.Sort(delegate(Host a, Host b) { return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase); });
-            foreach (Host h in hosts)
-            {
-                if (q.Length > 0 && h.Name.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) < 0 && h.Address.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                items.Add(h);
-            }
+            AddLevel(items, hosts, "", 0, q);
             list.EmptyTitle = q.Length > 0 ? L.T("noMatch") : null;
             list.EmptyText = null;
-            addBtn.Visible = Store.Hosts.Count > 0;
-            list.SetItems(items, selected);
-        }
-
-        private void PaintHost(Graphics g, Rectangle r, object item, bool sel, bool hover)
-        {
-            Palette p = Theme.P;
-            Host h = (Host)item;
-            ItemList.Row(g, r, sel, hover);
-            RectangleF ib = new RectangleF(r.X + D(16), r.Y + (r.Height - D(34)) / 2f, D(34), D(34));
-            Ui.FillRound(g, ib, 9 * Ui.Sc, sel ? p.Surface : p.Surface2);
-            if (!sel) Ui.StrokeRound(g, ib, 9 * Ui.Sc, p.Border, 1);
-            Icons.Draw(g, KindIcon(h), ib, sel ? p.Orange : p.Muted, 19 * Ui.Sc, false);
-            Session s = Sessions.For(h.Id);
-            if (s != null)
-            {
-                Color dot = s.State == SessionState.Connected ? p.Success : s.State == SessionState.Connecting ? p.Warning : p.Faint;
-                float d = 10 * Ui.Sc;
-                RectangleF dr = new RectangleF(ib.Right - d + D(2), ib.Bottom - d + D(2), d, d);
-                using (SolidBrush br = new SolidBrush(sel ? p.OrangeSoft : (hover ? p.HoverFill : p.Bg))) g.FillEllipse(br, RectangleF.Inflate(dr, 2 * Ui.Sc, 2 * Ui.Sc));
-                using (SolidBrush br = new SolidBrush(dot)) g.FillEllipse(br, dr);
-            }
-            int tx = (int)ib.Right + D(12);
-            Ui.Text(g, h.Name, Fonts.Strong(14f * Ui.Sc), new Rectangle(tx, r.Y + D(9), r.Right - tx - D(12), D(22)), p.Text, Ui.Left);
-            Ui.Text(g, KindName(h) + "   " + (h.Kind == "demo" ? h.DemoModel : h.Target), Fonts.Body(12.5f * Ui.Sc), new Rectangle(tx, r.Y + D(30), r.Right - tx - D(12), D(20)), p.Muted, Ui.Left);
+            addBtn.Visible = folderBtn.Visible = Store.Hosts.Count > 0 || Store.Folders.Count > 0;
+            FolderRow keep = null;
+            if (folder != null && !folderRows.TryGetValue(folder, out keep)) folder = null;
+            list.SetItems(items, folder != null ? (object)keep : selected);
         }
 
         public static string KindName(Host h)
@@ -10804,6 +12538,8 @@ namespace Switchsmith
         private void ShowHost(Host h)
         {
             selected = h;
+            folder = null;
+            Reveal(h);
             list.SelectItem(h);
             active = null;
             strip.SetSessions(Sessions.All, null);
@@ -10818,6 +12554,7 @@ namespace Switchsmith
             overview = null;
             termPanel = null;
             term = null;
+            visual = null;
             toolbar = busyBar = null;
         }
 
@@ -10935,8 +12672,11 @@ namespace Switchsmith
                 Control frame = termPanel.Controls["frame"];
                 frame.Bounds = new Rectangle(0, top, termPanel.Width, termPanel.Height - top);
                 term.Bounds = new Rectangle(D(2), D(2), frame.Width - D(4), frame.Height - D(4));
+                visual.Bounds = frame.Bounds;
             }
         }
+
+        private string[] promptOptions = new string[0];
 
         private void LayToolbar()
         {
@@ -10944,13 +12684,18 @@ namespace Switchsmith
             int h = toolbar.Height;
             stateChip.Location = new Point(D(16), (h - stateChip.Height) / 2);
             int x = toolbar.Width - D(12);
-            foreach (Btn b in new[] { moreBtn, connBtn, quickBtn })
+            foreach (Control b in new Control[] { moreBtn, connBtn, quickBtn, viewPick })
             {
                 b.Location = new Point(x - b.Width, (h - b.Height) / 2);
                 x = b.Left - D(6);
             }
             int lh = D(22);
-            promptLabel.Bounds = new Rectangle(stateChip.Right + D(12), (h - lh) / 2, Math.Max(D(10), x - stateChip.Right - D(22)), lh);
+            int room = Math.Max(D(10), x - stateChip.Right - D(22));
+            string fits = "";
+            foreach (string option in promptOptions)
+                if (Ui.Measure(option, promptLabel.Font).Width + D(10) <= room) { fits = option; break; }
+            promptLabel.Text = fits;
+            promptLabel.Bounds = new Rectangle(stateChip.Right + D(12), (h - lh) / 2, room, lh);
         }
 
         private void LayBusy()
@@ -10984,10 +12729,13 @@ namespace Switchsmith
             moreBtn = new Btn(null, "more_vert", BtnKind.Ghost, null).Small();
             moreBtn.Click += delegate { TerminalMenu(); };
             quickBtn = new Btn(L.T("deploy"), "rocket_launch", BtnKind.Secondary, null).Small();
-            quickBtn.Click += delegate { if (selected != null) { main.Deploy.Prepare(selected, null, null); main.SelectTab(1); } };
+            quickBtn.Click += delegate { if (selected != null) { main.Deploy.Prepare(selected, active != null && active.Visual && visual.Chosen.Count > 0 ? visual.Chosen : null, null); main.SelectTab(1); } };
             toolbar.Controls.Add(quickBtn);
             toolbar.Controls.Add(connBtn);
             toolbar.Controls.Add(moreBtn);
+            viewPick = new Segmented(new[] { L.T("viewVisual"), L.T("viewConsole") }, new[] { "grid_view", "terminal" }, s.Visual ? 0 : 1);
+            viewPick.Changed += delegate { s.ConsoleForLogin = false; SetView(viewPick.SelectedIndex == 0); };
+            toolbar.Controls.Add(viewPick);
             termPanel.Controls.Add(toolbar);
 
             busyBar = new Card();
@@ -11011,18 +12759,57 @@ namespace Switchsmith
             term.FontChanged2 += delegate { };
             frame.Controls.Add(term);
             termPanel.Controls.Add(frame);
+            visual = new VisualView(this, s);
+            termPanel.Controls.Add(visual);
+            frame.Visible = !s.Visual;
+            visual.Visible = s.Visual;
             area.Controls.Add(termPanel);
             term.Session = s;
             LayArea();
             lastToolbarKey = null;
             UpdateToolbar();
-            term.Focus();
+            if (!s.Visual) term.Focus();
+            else main.ActiveControl = null;
+        }
+
+        internal VisualView Visual { get { return visual; } }
+
+        internal void SetView(bool on)
+        {
+            if (active == null || termPanel == null) return;
+            active.Visual = on;
+            if (on && active.Typed) Sessions.Stale.Add(active.Host.Id);
+            active.Typed = false;
+            viewPick.SelectedIndex = on ? 0 : 1;
+            termPanel.Controls["frame"].Visible = !on;
+            visual.Visible = on;
+            LayArea();
+            lastToolbarKey = null;
+            UpdateToolbar();
+            if (!on) term.Focus();
+        }
+
+        private void CheckLogin()
+        {
+            if (active.Visual && active.NeedsInput)
+            {
+                active.ConsoleForLogin = true;
+                SetView(false);
+                main.Notify(L.T("loginInConsole"), "info");
+            }
+            else if (active.ConsoleForLogin && !active.NeedsInput && active.State == SessionState.Connected && active.Hostname.Length > 0)
+            {
+                active.ConsoleForLogin = false;
+                SetView(true);
+            }
         }
 
         private void RefreshSessionUi()
         {
             if (active == null || termPanel == null) return;
+            CheckLogin();
             UpdateToolbar();
+            if (active.Visual) visual.Sync();
         }
 
         private string lastToolbarKey;
@@ -11051,7 +12838,7 @@ namespace Switchsmith
                 stateChip.Back = p.Surface2; stateChip.Fore = p.Muted; stateChip.SetText(L.T("stateClosed"));
             }
             string ml = mode == "user" ? L.T("modeUser") : mode == "enable" ? L.T("modeEnable") : mode.StartsWith("config") ? L.T("modeConfig") : "";
-            promptLabel.Text = s.Hostname.Length > 0 ? s.Hostname + (ml.Length > 0 ? "   " + ml : "") : s.Host.Target;
+            promptOptions = s.Hostname.Length > 0 ? new[] { s.Hostname + (ml.Length > 0 ? "   " + ml : ""), s.Hostname } : new[] { s.Host.Target };
             bool open = s.State != SessionState.Closed;
             connBtn.SetText(open ? L.T("disconnect") : L.T("reconnect"));
             connBtn.Icon = open ? "link_off" : "refresh";
@@ -11074,7 +12861,7 @@ namespace Switchsmith
             if (active.State == SessionState.Closed) Sessions.StartAsync(active);
             else active.Disconnect();
             UpdateToolbar();
-            if (term != null) term.Focus();
+            if (term != null && !active.Visual) term.Focus();
         }
 
         public void ApplyTermFont()
@@ -11085,12 +12872,18 @@ namespace Switchsmith
         private void TerminalMenu()
         {
             ContextMenuStrip m = ThemedMenu.Make();
-            ThemedMenu.Item(m, L.T("copyAll"), "file_copy", delegate { term.CopyAll(); main.Notify(L.T("copied"), "ok"); });
-            ThemedMenu.Item(m, L.T("paste"), "content_paste", delegate { term.Paste(); });
-            ThemedMenu.Item(m, L.T("clearScreen"), "clear_all", delegate { active.Term.Clear(); });
-            if (active.Host.Kind == "serial") ThemedMenu.Item(m, L.T("sendBreak"), "bolt", delegate { active.SendBreak(); });
-            m.Items.Add(new ToolStripSeparator());
-            ThemedMenu.Item(m, L.T("detectPorts"), "manage_search", delegate { DetectFor(selected); }).Enabled = active.State == SessionState.Connected && !active.Busy;
+            bool idle = active.State == SessionState.Connected && !active.Busy;
+            if (!active.Visual)
+            {
+                ThemedMenu.Item(m, L.T("copyAll"), "file_copy", delegate { term.CopyAll(); main.Notify(L.T("copied"), "ok"); });
+                ThemedMenu.Item(m, L.T("paste"), "content_paste", delegate { term.Paste(); });
+                ThemedMenu.Item(m, L.T("clearScreen"), "clear_all", delegate { active.Term.Clear(); });
+                if (active.Host.Kind == "serial") ThemedMenu.Item(m, L.T("sendBreak"), "bolt", delegate { active.SendBreak(); });
+                m.Items.Add(new ToolStripSeparator());
+            }
+            ThemedMenu.Item(m, L.T("backupConfig"), "backup", delegate { Backup(selected); }).Enabled = idle;
+            ThemedMenu.Item(m, L.T("importConfig"), "download", delegate { ImportConfig(selected); }).Enabled = idle;
+            ThemedMenu.Item(m, L.T("detectPorts"), "manage_search", delegate { DetectFor(selected); }).Enabled = idle;
             ThemedMenu.Item(m, L.T("editSwitchShort"), "edit", delegate { EditHost(selected); });
             m.Items.Add(new ToolStripSeparator());
             ToolStripMenuItem close = ThemedMenu.Item(m, L.T("closeSession"), "close", delegate { CloseSession(active); });
@@ -11185,7 +12978,7 @@ namespace Switchsmith
                 try
                 {
                     List<PortStatus> found = Deployer.Detect(ses);
-                    Sessions.Post(delegate { ApplyDetected(h.Id, found); });
+                    Sessions.Post(delegate { Sessions.SaveStatus(h.Id, found); ApplyDetected(h.Id, found, true); });
                 }
                 catch (Exception ex)
                 {
@@ -11197,7 +12990,7 @@ namespace Switchsmith
             t.Start();
         }
 
-        private void ApplyDetected(string hostId, List<PortStatus> found)
+        private void ApplyDetected(string hostId, List<PortStatus> found, bool say)
         {
             Host h = Store.FindHost(hostId);
             if (h == null) return;
@@ -11205,7 +12998,7 @@ namespace Switchsmith
             foreach (PortStatus st in found) h.Ports.Add(new PortInfo(st.Port, ""));
             h.PortsAsked = true;
             Store.ReplaceHost(h);
-            main.Notify(L.F("portsDetected", found.Count), "ok");
+            if (say) main.Notify(L.F("portsDetected", found.Count), "ok");
             main.Deploy.SessionsChanged();
         }
 
@@ -11215,6 +13008,11 @@ namespace Switchsmith
             Session s = Sessions.For(h.Id);
             ThemedMenu.Item(m, s != null && s.State != SessionState.Closed ? L.T("openTerminal") : L.T("connect"), "play_arrow", delegate { Connect(h); });
             ThemedMenu.Item(m, L.T("deployHere"), "rocket_launch", delegate { main.Deploy.Prepare(h, null, null); main.SelectTab(1); });
+            m.Items.Add(new ToolStripSeparator());
+            ThemedMenu.Item(m, L.T("backupConfig"), "backup", delegate { Backup(h); });
+            ThemedMenu.Item(m, L.T("importConfig"), "download", delegate { ImportConfig(h); });
+            m.Items.Add(new ToolStripSeparator());
+            ThemedMenu.Item(m, L.T("exportSwitch"), "upload", delegate { Transfer.ExportSwitches(main, new List<Host> { h }, new List<string>(), h.Group, h.Name); });
             m.Items.Add(new ToolStripSeparator());
             ThemedMenu.Item(m, L.T("edit"), "edit", delegate { EditHost(h); });
             ThemedMenu.Item(m, L.T("duplicate"), "content_copy", delegate { Duplicate(h); });
@@ -11227,7 +13025,7 @@ namespace Switchsmith
 
         private void AddHost()
         {
-            using (HostDialog d = new HostDialog(null))
+            using (HostDialog d = new HostDialog(null, folder ?? ""))
             {
                 if (d.ShowDialog(main) != DialogResult.OK || d.Result == null) return;
                 Store.ReplaceHost(d.Result);
@@ -11268,13 +13066,18 @@ namespace Switchsmith
             ShowHost(c);
         }
 
-        private void DeleteHost(Host h)
+        private static void Forget(Host h)
         {
-            if (!Dialogs.Ask(main, L.T("deleteSwitch"), L.F("deleteSwitchText", h.Name), L.T("delete"), L.T("cancel"), "delete", true)) return;
             Session s = Sessions.For(h.Id);
             if (s != null) Sessions.Close(s);
             Store.Hosts.Remove(h);
             if (h.Kind == "demo") DemoSwitch.Forget(h.Id);
+        }
+
+        private void DeleteHost(Host h)
+        {
+            if (!Dialogs.Ask(main, L.T("deleteSwitch"), L.F("deleteSwitchText", h.Name), L.T("delete"), L.T("cancel"), "delete", true)) return;
+            Forget(h);
             Store.SaveHosts();
             selected = FirstHost();
             ShowOverview();
@@ -11507,6 +13310,257 @@ using System.Windows.Forms;
 
 namespace Switchsmith
 {
+    internal sealed class FolderRow
+    {
+        public string Path = "";
+        public int Depth, Count;
+        public bool Open;
+    }
+
+    internal sealed partial class SwitchesPage
+    {
+        private readonly Dictionary<string, FolderRow> folderRows = new Dictionary<string, FolderRow>(StringComparer.CurrentCultureIgnoreCase);
+        private string folder;
+
+        private int AddLevel(List<object> items, List<Host> hosts, string parent, int depth, string q)
+        {
+            int count = 0;
+            foreach (string path in Store.FoldersIn(parent))
+            {
+                FolderRow row;
+                if (!folderRows.TryGetValue(path, out row)) folderRows[path] = row = new FolderRow();
+                row.Path = path;
+                row.Depth = depth;
+                row.Open = q.Length > 0 || !Store.Collapsed.Contains(path);
+                List<object> inside = new List<object>();
+                bool named = q.Length > 0 && Store.LeafOf(path).IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0;
+                row.Count = AddLevel(inside, hosts, path, depth + 1, named ? "" : q);
+                count += row.Count;
+                if (q.Length > 0 && inside.Count == 0 && !named) continue;
+                items.Add(row);
+                if (row.Open) items.AddRange(inside);
+            }
+            foreach (Host h in hosts)
+            {
+                if (!string.Equals(h.Group, parent, StringComparison.CurrentCultureIgnoreCase)) continue;
+                if (q.Length > 0 && h.Name.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) < 0 && h.Address.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                items.Add(h);
+                count++;
+            }
+            return count;
+        }
+
+        private void PaintRow(Graphics g, Rectangle r, object item, bool sel, bool hover)
+        {
+            FolderRow f = item as FolderRow;
+            if (f == null) { PaintHost(g, r, item, sel, hover); return; }
+            Palette p = Theme.P;
+            ItemList.Row(g, r, sel, hover);
+            int x = r.X + D(12) + Math.Min(f.Depth, 6) * D(14);
+            Icons.Draw(g, f.Open ? "expand_more" : "chevron_right", new RectangleF(x, r.Y, D(18), r.Height), p.Muted, 17 * Ui.Sc, false);
+            Icons.Draw(g, f.Open ? "folder_open" : "folder", new RectangleF(x + D(19), r.Y, D(20), r.Height), sel ? p.Orange : p.Teal, 18 * Ui.Sc, true);
+            string n = f.Count.ToString();
+            Font small = Fonts.Body(12f * Ui.Sc);
+            int nw = Ui.Measure(n, small).Width;
+            int tx = x + D(46);
+            Ui.Text(g, Store.LeafOf(f.Path), Fonts.Strong(13.5f * Ui.Sc), new Rectangle(tx, r.Y, r.Right - tx - nw - D(26), r.Height), p.Text, Ui.Left);
+            Ui.Text(g, n, small, new Rectangle(r.Right - D(16) - nw, r.Y, nw + D(2), r.Height), p.Muted, Ui.Left);
+        }
+
+        private void PaintHost(Graphics g, Rectangle r, object item, bool sel, bool hover)
+        {
+            Palette p = Theme.P;
+            Host h = (Host)item;
+            ItemList.Row(g, r, sel, hover);
+            int depth = h.Group.Length == 0 ? 0 : Math.Min(h.Group.Split('/').Length, 7);
+            RectangleF ib = new RectangleF(r.X + D(14) + depth * D(14) + (depth > 0 ? D(3) : 0), r.Y + (r.Height - D(20)) / 2f, D(20), D(20));
+            Icons.Draw(g, KindIcon(h), ib, sel ? p.Orange : p.Muted, 18 * Ui.Sc, false);
+            Session s = Sessions.For(h.Id);
+            if (s != null)
+            {
+                Color dot = s.State == SessionState.Connected ? p.Success : s.State == SessionState.Connecting ? p.Warning : p.Faint;
+                float d = 8 * Ui.Sc;
+                RectangleF dr = new RectangleF(ib.Right - d + D(3), ib.Bottom - d + D(2), d, d);
+                using (SolidBrush br = new SolidBrush(sel ? p.OrangeSoft : (hover ? p.HoverFill : p.Bg))) g.FillEllipse(br, RectangleF.Inflate(dr, 2 * Ui.Sc, 2 * Ui.Sc));
+                using (SolidBrush br = new SolidBrush(dot)) g.FillEllipse(br, dr);
+            }
+            int tx = (int)ib.Right + D(9);
+            int room = r.Right - tx - D(16);
+            Font strong = Fonts.Strong(13.5f * Ui.Sc), small = Fonts.Body(12f * Ui.Sc);
+            int nw = Ui.Measure(h.Name, strong).Width;
+            string where = h.Kind == "demo" ? L.T("labShort") : h.Kind == "serial" ? h.ComPort : h.Target;
+            int ww = Ui.Measure(where, small).Width;
+            bool fits = nw + ww + D(12) <= room;
+            Ui.Text(g, h.Name, strong, new Rectangle(tx, r.Y, fits ? nw + D(2) : room, r.Height), p.Text, Ui.Left);
+            if (fits) Ui.Text(g, where, small, new Rectangle(r.Right - D(16) - ww, r.Y, ww + D(2), r.Height), p.Muted, Ui.Left);
+        }
+
+        private void Reveal(Host h)
+        {
+            if (h.Group.Length == 0 || list.Items.Contains(h)) return;
+            bool opened = false;
+            for (string p = h.Group; p.Length > 0; p = Store.ParentOf(p)) opened |= Store.Collapsed.Remove(p);
+            if (!opened) return;
+            Store.SaveHosts(false);
+            Fill();
+        }
+
+        private bool OnArrow(FolderRow f, Point pt)
+        {
+            int x = D(8) + Math.Min(f.Depth, 6) * D(14);
+            return pt.X >= x && pt.X < x + D(26);
+        }
+
+        private void ToggleFolder(FolderRow f)
+        {
+            if (search.Text.Trim().Length > 0) return;
+            if (!Store.Collapsed.Remove(f.Path)) Store.Collapsed.Add(f.Path);
+            folder = f.Path;
+            Store.SaveHosts(false);
+            Fill();
+        }
+
+        private void NewFolder(string parent)
+        {
+            string name = Dialogs.Input(main, L.T("newFolder"), parent.Length == 0 ? L.T("folderName") : L.F("folderNameIn", parent.Replace("/", " / ")), "", "folder");
+            if (name == null) return;
+            name = Store.CleanFolder(name);
+            if (name.Length == 0) return;
+            string path = Store.Join(parent, name);
+            if (Store.FindFolder(path) != null) { main.Notify(L.T("folderExists"), "warn"); return; }
+            folder = Store.EnsureFolder(path);
+            Store.Collapsed.Remove(parent);
+            Store.SaveHosts();
+        }
+
+        private void RenameFolder(string path)
+        {
+            string name = Dialogs.Input(main, L.T("renameFolder"), L.T("folderName"), Store.LeafOf(path), "folder");
+            if (name == null) return;
+            name = Store.CleanFolder(name);
+            if (name.Length > 0) MoveFolder(path, Store.Join(Store.ParentOf(path), name));
+        }
+
+        private void MoveFolder(string path, string target)
+        {
+            if (!Store.RenameFolder(path, target))
+            {
+                main.Notify(L.T(Store.Inside(target, path) ? "folderInside" : "folderExists"), "warn");
+                return;
+            }
+            Store.Collapsed.Remove(Store.ParentOf(target));
+            folderRows.Clear();
+            folder = target;
+            Store.SaveHosts();
+        }
+
+        private void DeleteFolder(string path)
+        {
+            bool used = Store.FoldersIn(path).Count > 0 || Store.Hosts.Exists(delegate(Host h) { return h.Group.Length > 0 && Store.Inside(h.Group, path); });
+            if (used && !Dialogs.Ask(main, L.T("deleteFolder"), L.F("deleteFolderText", Store.LeafOf(path)), L.T("delete"), L.T("cancel"), "delete", true)) return;
+            Store.DeleteFolder(path);
+            folderRows.Clear();
+            folder = null;
+            Store.SaveHosts();
+        }
+
+        private void MoveHost(Host h, string path)
+        {
+            if (string.Equals(h.Group, path, StringComparison.CurrentCultureIgnoreCase)) return;
+            h.Group = Store.EnsureFolder(path);
+            Store.Collapsed.Remove(h.Group);
+            folder = null;
+            Store.SaveHosts();
+            list.SelectItem(h);
+        }
+
+        internal void DropOn(object item, object target)
+        {
+            if (item == target) return;
+            FolderRow tf = target as FolderRow;
+            Host th = target as Host;
+            string path = tf != null ? tf.Path : th != null ? th.Group : "";
+            Host h = item as Host;
+            if (h != null) { MoveHost(h, path); return; }
+            FolderRow f = item as FolderRow;
+            if (f == null || string.Equals(Store.ParentOf(f.Path), path, StringComparison.CurrentCultureIgnoreCase) || string.Equals(f.Path, path, StringComparison.CurrentCultureIgnoreCase)) return;
+            MoveFolder(f.Path, Store.Join(path, Store.LeafOf(f.Path)));
+        }
+
+        private void FolderMenu(FolderRow f, Point pt)
+        {
+            ContextMenuStrip m = ThemedMenu.Make();
+            string path = f.Path;
+            ThemedMenu.Item(m, L.T("addSwitchHere"), "add", delegate { folder = path; AddHost(); });
+            ThemedMenu.Item(m, L.T("newSubfolder"), "folder", delegate { NewFolder(path); });
+            m.Items.Add(new ToolStripSeparator());
+            ThemedMenu.Item(m, L.T("exportFolder"), "upload", delegate
+            {
+                Transfer.ExportSwitches(main, Store.Hosts.FindAll(delegate(Host h) { return h.Group.Length > 0 && Store.Inside(h.Group, path); }),
+                    Store.Folders.FindAll(delegate(string x) { return Store.Inside(x, path); }), Store.ParentOf(path), Store.LeafOf(path));
+            });
+            ThemedMenu.Item(m, L.T("importHere"), "download", delegate { ImportSwitches(path); });
+            m.Items.Add(new ToolStripSeparator());
+            ThemedMenu.Item(m, L.T("rename"), "edit", delegate { RenameFolder(path); });
+            ThemedMenu.Item(m, L.T("delete"), "delete", delegate { DeleteFolder(path); }).Tag = "danger";
+            m.Closed += delegate { BeginInvoke((Action)m.Dispose); };
+            m.Show(list, pt);
+        }
+
+        private void ImportSwitches(string into)
+        {
+            SwitchFile file = Transfer.OpenSwitches(main);
+            if (file == null) return;
+            bool used = into.Length > 0
+                ? Store.FoldersIn(into).Count > 0 || Store.Hosts.Exists(delegate(Host h) { return h.Group.Length > 0 && Store.Inside(h.Group, into); })
+                : Store.Hosts.Count > 0 || Store.Folders.Count > 0;
+            bool replace = false;
+            if (used)
+            {
+                using (ChoiceForm f = new ChoiceForm(L.F("importSwitchesTitle", file.Hosts.Count), into.Length > 0 ? L.F("importSwitchesInto", into.Replace("/", " / ")) : L.T("importSwitchesText"), into.Length > 0))
+                {
+                    if (f.ShowDialog(main) != DialogResult.OK || f.Choice == null) return;
+                    replace = f.Choice == "replace";
+                }
+            }
+            if (replace)
+            {
+                Store.KeepCopy("hosts.json");
+                foreach (Host h in new List<Host>(Store.Hosts)) if (into.Length == 0 || (h.Group.Length > 0 && Store.Inside(h.Group, into))) Forget(h);
+                Store.Folders.RemoveAll(delegate(string x) { return into.Length == 0 || (Store.Inside(x, into) && !string.Equals(x, into, StringComparison.CurrentCultureIgnoreCase)); });
+            }
+            file.AddTo(into);
+            folderRows.Clear();
+            if (into.Length > 0) { Store.Collapsed.Remove(into); folder = into; }
+            Store.SaveHosts();
+            if (selected == null) selected = FirstHost();
+            if (active == null || Sessions.For(active.Host.Id) == null) ShowOverview();
+            Log.Info("Imported " + file.Hosts.Count + " switches");
+            main.Notify(L.F("importedSwitches", file.Hosts.Count), "ok");
+        }
+
+        private void ListMenu(Control at, Point pt)
+        {
+            ContextMenuStrip m = ThemedMenu.Make();
+            ThemedMenu.Item(m, L.T("addSwitch"), "add", delegate { folder = null; AddHost(); });
+            ThemedMenu.Item(m, L.T("newFolder"), "folder", delegate { NewFolder(""); });
+            m.Items.Add(new ToolStripSeparator());
+            ThemedMenu.Item(m, L.T("importSwitches"), "download", delegate { ImportSwitches(""); });
+            ThemedMenu.Item(m, L.T("exportSwitches"), "upload", delegate { Transfer.ExportSwitches(main, Store.Hosts, Store.Folders, "", "Switchsmith-switches"); }).Enabled = Store.Hosts.Count > 0;
+            m.Closed += delegate { BeginInvoke((Action)m.Dispose); };
+            m.Show(at, pt);
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace Switchsmith
+{
     internal sealed class TemplatesPage : Pane, IPage
     {
         private readonly MainForm main;
@@ -11524,6 +13578,10 @@ namespace Switchsmith
         private Btn exportBtn, listMenuBtn;
         private CodeBox body, preview;
         private Toggle reset;
+        private Segmented method, portCount;
+        private int wantedMethod;
+        private ScrollPanel varScroll;
+        private readonly Dictionary<string, Toggle> askToggles = new Dictionary<string, Toggle>(StringComparer.OrdinalIgnoreCase);
         private ColorPicker colors;
         private Dropdown iconPick;
         private Btn saveBtn, deployBtn, dupBtn, delBtn;
@@ -11568,7 +13626,7 @@ namespace Switchsmith
             Controls.Add(area);
             varTimer = new Timer();
             varTimer.Interval = 300;
-            varTimer.Tick += delegate { varTimer.Stop(); BuildVars(); UpdatePreview(); };
+            varTimer.Tick += delegate { varTimer.Stop(); BuildVars(); ShowMethod(); UpdatePreview(); };
             Store.TemplatesChanged += OnTemplatesChanged;
             BuildEditor();
             Fill();
@@ -11688,6 +13746,20 @@ namespace Switchsmith
             rl.Name = "resetLabel";
             editor.Controls.Add(rl);
             Tips.Set(rl, L.T("resetFirstTip"));
+            method = new Segmented(new[] { L.T("methodBoth"), L.T("modeRange"), L.T("modeSingle") }, 0);
+            method.Changed += delegate { wantedMethod = method.SelectedIndex; Changed(); UpdatePreview(); };
+            Tips.Set(method, L.T("methodTip"));
+            editor.Controls.Add(method);
+            Label ml = Ui.Label(L.T("modeTitle"), Fonts.Body(13.5f * Ui.Sc), p.Text);
+            ml.Name = "methodLabel";
+            editor.Controls.Add(ml);
+            portCount = new Segmented(new[] { L.T("portsSeveral"), L.T("portsOne") }, 0);
+            portCount.Changed += delegate { Changed(); ShowMethod(); UpdatePreview(); };
+            Tips.Set(portCount, L.T("portsAllowedTip"));
+            editor.Controls.Add(portCount);
+            Label pl = Ui.Label(L.T("portsAllowed"), Fonts.Body(13.5f * Ui.Sc), p.Text);
+            pl.Name = "portsLabel";
+            editor.Controls.Add(pl);
             dirtyLabel = Ui.Label(L.T("unsaved"), Fonts.Body(12.5f * Ui.Sc), p.Orange);
             dirtyLabel.Visible = false;
             editor.Controls.Add(dirtyLabel);
@@ -11722,6 +13794,9 @@ namespace Switchsmith
             area.Controls.Add(varsCard);
             varsEmpty = Ui.Label(L.T("variablesNone"), Fonts.Body(13f * Ui.Sc), p.Muted);
             varsCard.Controls.Add(varsEmpty);
+            varScroll = new ScrollPanel();
+            varScroll.BackColor = p.Surface;
+            varsCard.Controls.Add(varScroll);
 
             previewCard = new Card();
             previewCard.Title = L.T("previewTitle");
@@ -11766,30 +13841,28 @@ namespace Switchsmith
             int iconW = D(150);
             name.Bounds = new Rectangle(x, D(22), w, D(44));
             int ry = name.Bottom + D(12);
-            if (w >= D(560))
-            {
-                colors.Location = new Point(x + w - colors.Width, ry - D(4));
-                iconPick.Bounds = new Rectangle(colors.Left - D(12) - iconW, ry, iconW, D(40));
-                description.Bounds = new Rectangle(x, ry, iconPick.Left - x - D(12), D(40));
-            }
-            else
-            {
-                description.Bounds = new Rectangle(x, ry, w, D(40));
-                ry = description.Bottom + D(12);
-                iconPick.Bounds = new Rectangle(x, ry, iconW, D(40));
-                colors.Location = new Point(iconPick.Right + D(14), ry - D(4));
-            }
+            description.Bounds = new Rectangle(x, ry, w, D(40));
+            ry = description.Bottom + D(12);
+            iconPick.Bounds = new Rectangle(x, ry, iconW, D(40));
+            colors.Location = new Point(iconPick.Right + D(14), ry - D(4));
             Control ct = editor.Controls["cmdTitle"];
-            ct.Location = new Point(x, Math.Max(description.Bottom, iconPick.Bottom) + D(22));
+            ct.Location = new Point(x, Math.Max(description.Bottom, iconPick.Bottom) + D(16));
             bodyHint.Location = new Point(x, ct.Bottom + D(4));
             bodyHint.MaximumSize = new Size(w, 0);
             int footer = D(70);
             int by = bodyHint.Bottom + D(12);
-            int resetRow = D(44);
-            body.Bounds = new Rectangle(x, by, w, Math.Max(D(120), editor.Height - by - footer - resetRow));
+            int resetRow = D(128);
+            body.Bounds = new Rectangle(x, by, w, Math.Max(D(90), editor.Height - by - footer - resetRow));
             reset.Location = new Point(x, body.Bottom + D(12));
             Control rl = editor.Controls["resetLabel"];
             rl.Location = new Point(reset.Right + D(10), reset.Top + (reset.Height - rl.Height) / 2);
+            int oy = reset.Bottom + D(10);
+            Control ml = editor.Controls["methodLabel"], pl = editor.Controls["portsLabel"];
+            portCount.Location = new Point(x + w - portCount.Width, oy);
+            pl.Location = new Point(x, oy + (portCount.Height - pl.Height) / 2);
+            oy = portCount.Bottom + D(6);
+            method.Location = new Point(x + w - method.Width, oy);
+            ml.Location = new Point(x, oy + (method.Height - ml.Height) / 2);
             int fy = editor.Height - D(20) - saveBtn.Height;
             saveBtn.Location = new Point(x + w - saveBtn.Width, fy);
             deployBtn.Location = new Point(saveBtn.Left - D(8) - deployBtn.Width, fy);
@@ -11799,19 +13872,28 @@ namespace Switchsmith
             exportBtn.Location = new Point(dupBtn.Right + D(4), fy);
 
             int cx = ew + D(16);
-            int varsH = Math.Max(D(150), Math.Min(D(64) + varFields.Count * D(72) + D(10), area.Height / 2));
+            int varsH = Math.Max(D(150), Math.Min(D(64) + varFields.Count * D(72) + D(6), area.Height / 2));
             if (varFields.Count == 0) varsH = D(118);
             varsCard.Bounds = new Rectangle(cx, 0, colW, varsH);
             varsEmpty.Location = new Point(D(20), varsCard.HeaderHeight);
             varsEmpty.MaximumSize = new Size(colW - D(40), 0);
-            int vy = varsCard.HeaderHeight;
+            varScroll.Visible = varFields.Count > 0;
+            varScroll.Bounds = new Rectangle(D(20), varsCard.HeaderHeight, colW - D(26), varsH - varsCard.HeaderHeight - D(10));
+            int vneed = varFields.Count * D(72);
+            int vw = colW - D(40);
+            int vy = 0;
             foreach (KeyValuePair<string, TextField> kv in varFields)
             {
-                Control lab = varsCard.Controls["l_" + kv.Key];
-                lab.Location = new Point(D(20), vy);
-                kv.Value.Bounds = new Rectangle(D(20), vy + D(22), colW - D(40), D(38));
+                Control lab = varScroll.Content.Controls["l_" + kv.Key], askLabel = varScroll.Content.Controls["a_" + kv.Key];
+                Toggle ask = askToggles[kv.Key];
+                askLabel.Location = new Point(vw - askLabel.Width, vy);
+                ask.Location = new Point(vw - ask.Width, vy + D(27));
+                lab.Bounds = new Rectangle(0, vy, Math.Max(D(40), askLabel.Left - D(8)), D(20));
+                kv.Value.Bounds = new Rectangle(0, vy + D(22), ask.Left - D(10), D(38));
                 vy += D(72);
             }
+            varScroll.SetContentHeight(vneed);
+            varScroll.Content.Width = colW - D(26);
             previewCard.Bounds = new Rectangle(cx, varsCard.Bottom + D(16), colW, area.Height - varsCard.Bottom - D(16));
             preview.Bounds = new Rectangle(D(16), previewCard.HeaderHeight, colW - D(32), previewCard.Height - previewCard.HeaderHeight - D(16));
             FitPreview();
@@ -11841,12 +13923,16 @@ namespace Switchsmith
             description.Text = editing.Description;
             body.Text = editing.Body;
             reset.Checked = editing.ResetFirst;
+            wantedMethod = editing.Method == "range" ? 1 : editing.Method == "single" ? 2 : 0;
+            portCount.SelectedIndex = editing.OnePort ? 1 : 0;
             colors.Selected = editing.Color;
             iconPick.SelectValue(editing.Icon);
             if (iconPick.SelectedIndex < 0) iconPick.SelectedIndex = 0;
             loading = false;
             SetDirty(false);
+            DropVars();
             BuildVars();
+            ShowMethod();
             UpdatePreview();
             list.SelectItem(FindInList(editing));
             Lay();
@@ -11867,33 +13953,61 @@ namespace Switchsmith
             list.Invalidate();
         }
 
+        private void ShowMethod()
+        {
+            bool free = portCount.SelectedIndex == 0 && !Cisco.UsesPort(body.Text);
+            method.Enabled = free;
+            method.SelectedIndex = free ? wantedMethod : 2;
+        }
+
+        private void DropVars()
+        {
+            foreach (KeyValuePair<string, TextField> kv in varFields)
+            {
+                foreach (Control c in new Control[] { varScroll.Content.Controls["l_" + kv.Key], varScroll.Content.Controls["a_" + kv.Key], askToggles[kv.Key], kv.Value })
+                {
+                    varScroll.Content.Controls.Remove(c);
+                    c.Dispose();
+                }
+            }
+            varFields.Clear();
+            askToggles.Clear();
+        }
+
         private void BuildVars()
         {
             if (editing == null) return;
             List<string> vars = Cisco.Variables(body.Text);
             Dictionary<string, string> keep = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (KeyValuePair<string, TextField> kv in varFields) keep[kv.Key] = kv.Value.Text;
+            HashSet<string> asked = new HashSet<string>(editing.Ask, StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, Toggle> kv in askToggles) if (kv.Value.Checked) asked.Add(kv.Key); else asked.Remove(kv.Key);
             bool same = vars.Count == varFields.Count;
             if (same) foreach (string v in vars) if (!varFields.ContainsKey(v)) same = false;
             if (!same)
             {
-                foreach (KeyValuePair<string, TextField> kv in varFields)
-                {
-                    Control lab = varsCard.Controls["l_" + kv.Key];
-                    varsCard.Controls.Remove(lab); lab.Dispose();
-                    varsCard.Controls.Remove(kv.Value); kv.Value.Dispose();
-                }
-                varFields.Clear();
+                DropVars();
                 foreach (string v in vars)
                 {
                     string def;
                     if (!keep.TryGetValue(v, out def) && !editing.Defaults.TryGetValue(v, out def)) def = "";
-                    Label lab = Ui.Label(L.F("defaultFor", v), Fonts.Strong(12.5f * Ui.Sc), Theme.P.Text);
+                    Label lab = Ui.Label(L.Pretty(v), Fonts.Strong(12.5f * Ui.Sc), Theme.P.Text);
                     lab.Name = "l_" + v;
-                    varsCard.Controls.Add(lab);
+                    lab.AutoSize = false;
+                    lab.AutoEllipsis = true;
+                    varScroll.Content.Controls.Add(lab);
+                    Label askLabel = Ui.Label(L.T("askLabel"), Fonts.Body(12.5f * Ui.Sc), Theme.P.Muted);
+                    askLabel.Name = "a_" + v;
+                    varScroll.Content.Controls.Add(askLabel);
+                    Toggle ask = new Toggle(asked.Contains(v));
+                    ask.Changed += delegate { Changed(); };
+                    ask.Tip = L.T("askTip");
+                    Tips.Set(askLabel, L.T("askTip"));
+                    varScroll.Content.Controls.Add(ask);
+                    askToggles[v] = ask;
                     TextField f = new TextField(def, L.T("phDefault"), null, false, true);
                     f.Changed += delegate { Changed(); };
-                    varsCard.Controls.Add(f);
+                    varScroll.Content.Controls.Add(f);
                     varFields[v] = f;
                 }
             }
@@ -11915,11 +14029,12 @@ namespace Switchsmith
             if (editing == null || preview == null) return;
             Template t = Current();
             List<string> lines = new List<string>();
-            lines.Add("interface range Gi1/0/1-4");
+            string where = t.ForcedMode == "single" ? "Gi1/0/1" : "range Gi1/0/1-4";
+            lines.Add("interface " + where);
             Dictionary<string, string> vals = Values();
             foreach (string l in t.Lines) lines.Add(" " + Cisco.Render(l, vals, "Gi1/0/1"));
             lines.Add(" exit");
-            if (t.ResetFirst) lines.Insert(0, "default interface range Gi1/0/1-4");
+            if (t.ResetFirst) lines.Insert(0, "default interface " + where);
             preview.Text = string.Join("\n", lines.ToArray());
             FitPreview();
         }
@@ -11945,6 +14060,10 @@ namespace Switchsmith
             t.ResetFirst = reset.Checked;
             t.Color = colors.Selected;
             t.Icon = iconPick.Value as string ?? "settings_ethernet";
+            t.Method = wantedMethod == 1 ? "range" : wantedMethod == 2 ? "single" : "both";
+            t.OnePort = portCount.SelectedIndex == 1;
+            t.Ask.Clear();
+            foreach (KeyValuePair<string, Toggle> kv in askToggles) if (kv.Value.Checked) t.Ask.Add(kv.Key);
             t.Defaults.Clear();
             foreach (KeyValuePair<string, string> kv in Values()) if (kv.Value.Length > 0) t.Defaults[kv.Key] = kv.Value;
             return t;
@@ -13044,6 +15163,107 @@ namespace Switchsmith
                 return last;
             }
         }
+
+        public static void ExportSwitches(MainForm main, List<Host> hosts, List<string> folders, string root, string fileName)
+        {
+            using (SaveFileDialog d = new SaveFileDialog())
+            {
+                d.Filter = L.T("switchFiles") + " (*.json)|*.json";
+                d.FileName = Store.SafeName(fileName) + ".json";
+                if (d.ShowDialog(main) != DialogResult.OK) return;
+                try
+                {
+                    File.WriteAllText(d.FileName, Json.Write(SwitchFile.Write(hosts, folders, root)), new UTF8Encoding(false));
+                    Log.Info("Exported " + hosts.Count + " switches");
+                    main.Notify(L.F("exportedSwitches", hosts.Count), "ok");
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("Export: " + ex.Message);
+                    Dialogs.Problem(main, L.T("oops"), ex.Message);
+                }
+            }
+        }
+
+        public static SwitchFile OpenSwitches(MainForm main)
+        {
+            using (OpenFileDialog d = new OpenFileDialog())
+            {
+                d.Filter = L.T("switchFiles") + " (*.json)|*.json";
+                if (d.ShowDialog(main) != DialogResult.OK) return null;
+                try
+                {
+                    SwitchFile f = SwitchFile.Read(Json.ParseObj(File.ReadAllText(d.FileName, Encoding.UTF8)));
+                    if (f == null) throw new FormatException(L.F("notSwitchFile", Path.GetFileName(d.FileName)));
+                    return f;
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("Import: " + ex.Message);
+                    Dialogs.Problem(main, L.T("importFailed"), ex.Message);
+                    return null;
+                }
+            }
+        }
+    }
+
+    internal sealed class SwitchFile
+    {
+        public readonly List<Host> Hosts = new List<Host>();
+        public readonly List<string> Folders = new List<string>();
+
+        private static string Relative(string path, string root)
+        {
+            if (root.Length == 0 || path.Length == 0) return path;
+            return path.Length > root.Length ? path.Substring(root.Length + 1) : "";
+        }
+
+        public static JObj Write(List<Host> hosts, List<string> folders, string root)
+        {
+            JObj o = new JObj();
+            o["app"] = "Switchsmith";
+            o["kind"] = "switches";
+            o["version"] = Program.Version;
+            o["folders"] = folders.ConvertAll(delegate(string f) { return (object)Relative(f, root); });
+            List<object> list = new List<object>();
+            foreach (Host h in hosts)
+            {
+                JObj j = h.ToJson();
+                foreach (string k in new[] { "id", "password", "enable", "lastConnected" }) j.Remove(k);
+                j["group"] = Relative(h.Group, root);
+                list.Add(j);
+            }
+            o["hosts"] = list;
+            return o;
+        }
+
+        public static SwitchFile Read(JObj o)
+        {
+            if (o.Str("app") != "Switchsmith" || o.Str("kind") != "switches") return null;
+            SwitchFile f = new SwitchFile();
+            foreach (JObj j in o.Objs("hosts"))
+            {
+                Host h = Host.FromJson(j);
+                h.Id = Guid.NewGuid().ToString("N");
+                h.Password = h.Enable = "";
+                if (h.Name.Trim().Length > 0) f.Hosts.Add(h);
+            }
+            f.Folders.AddRange(o.Strs("folders"));
+            return f;
+        }
+
+        public void AddTo(string into)
+        {
+            foreach (string f in Folders) Store.EnsureFolder(Store.Join(into, f));
+            foreach (Host h in Hosts)
+            {
+                h.Group = Store.EnsureFolder(h.Group.Length == 0 ? into : Store.Join(into, h.Group));
+                string name = h.Name;
+                int n = 2;
+                while (Store.Hosts.Exists(delegate(Host x) { return x.Group == h.Group && string.Equals(x.Name, h.Name, StringComparison.CurrentCultureIgnoreCase); })) h.Name = name + " " + n++;
+                Store.Hosts.Add(h);
+            }
+        }
     }
 }
 '@,
@@ -13507,6 +15727,383 @@ namespace Switchsmith
             open = false;
             signal.Set();
             Finish(null);
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace Switchsmith
+{
+    internal sealed class VisualView : Pane
+    {
+        private readonly SwitchesPage page;
+        private readonly Session session;
+        private readonly Card board, panel;
+        private readonly Faceplate plate;
+        private readonly ScrollPanel scroll;
+        private readonly Btn refreshBtn, backupBtn, importBtn;
+        private readonly Btn deployBtn, onBtn, offBtn, restartBtn, descPen, modePen, vlanPen;
+        private readonly Label title, hint, legend, waitText;
+        private readonly Label[] names, values;
+        private readonly CodeBox config;
+        private string configText;
+        private readonly Spinner spin;
+        private EmptyState problem;
+        private string shown = "";
+        private string error;
+        private bool loading;
+
+        public VisualView(SwitchesPage page, Session session)
+        {
+            this.page = page;
+            this.session = session;
+            Palette p = Theme.P;
+            BackColor = p.Bg;
+            board = new Card();
+            board.Title = L.T("portsTitle");
+            board.Subtitle = "";
+            board.Icon = "settings_ethernet";
+            Controls.Add(board);
+            refreshBtn = new Btn(null, "refresh", BtnKind.Ghost, delegate { Reload(); }).Small();
+            refreshBtn.Tip = L.T("refreshStatus");
+            backupBtn = new Btn(L.T("backupShort"), "backup", BtnKind.Secondary, delegate { page.Backup(session.Host); }).Small();
+            backupBtn.Tip = L.T("backupTip");
+            importBtn = new Btn(L.T("importData"), "download", BtnKind.Secondary, delegate { page.ImportConfig(session.Host); }).Small();
+            importBtn.Tip = L.T("importTip");
+            board.Controls.Add(refreshBtn);
+            board.Controls.Add(backupBtn);
+            board.Controls.Add(importBtn);
+            plate = new Faceplate();
+            plate.ShowStatus = true;
+            plate.PickOne = true;
+            plate.SelectionChanged += delegate { ShowSelection(); };
+            plate.PortMenu += delegate(Point pt) { ActionMenu(plate, pt); };
+            scroll = new ScrollPanel();
+            scroll.BackColor = p.Surface;
+            scroll.Content.Controls.Add(plate);
+            board.Controls.Add(scroll);
+            legend = Ui.Label(L.T("plateLegend"), Fonts.Body(12.5f * Ui.Sc), p.Muted);
+            legend.AutoSize = false;
+            legend.AutoEllipsis = true;
+            board.Controls.Add(legend);
+            spin = new Spinner(Ui.D(26));
+            board.Controls.Add(spin);
+            waitText = Ui.Label("", Fonts.Body(14f * Ui.Sc), p.Muted);
+            board.Controls.Add(waitText);
+
+            panel = new Card();
+            Controls.Add(panel);
+            title = Ui.Label("", Fonts.Head(15.5f * Ui.Sc), p.Text);
+            hint = Ui.Label(L.T("platePick"), Fonts.Body(13f * Ui.Sc), p.Muted);
+            string[] keys = { "portDesc", "fieldMode", "fieldVlan", "fieldStatus" };
+            names = new Label[4];
+            values = new Label[4];
+            for (int n = 0; n < 4; n++)
+            {
+                names[n] = Ui.Label(L.T(keys[n]), Fonts.Body(13f * Ui.Sc), p.Muted);
+                values[n] = Ui.Label("", Fonts.Strong(13f * Ui.Sc), p.Text);
+            }
+            foreach (Label l in new[] { title, hint, names[0], names[1], names[2], names[3], values[0], values[1], values[2], values[3] })
+            {
+                l.AutoSize = false;
+                l.AutoEllipsis = true;
+                l.TextAlign = ContentAlignment.MiddleLeft;
+                panel.Controls.Add(l);
+            }
+            config = new CodeBox("", true);
+            config.Box.WordWrap = true;
+            panel.Controls.Add(config);
+            deployBtn = new Btn(L.T("deploy"), "rocket_launch", BtnKind.Primary, delegate { page.DeployOn(session, plate.SelectedSorted()); }).Small();
+            restartBtn = new Btn(L.T("portRestart"), "restart_alt", BtnKind.Ghost, delegate { Act("restart"); }).Small();
+            onBtn = new Btn(L.T("portOn"), "power", BtnKind.Secondary, delegate { Act("on"); }).Small();
+            offBtn = new Btn(L.T("portOff"), "power_off", BtnKind.Secondary, delegate { Act("off"); }).Small();
+            descPen = Pen("portDescMenu", delegate { Act("desc"); });
+            modePen = Pen("modeMenu", delegate { ModeMenu(); });
+            vlanPen = Pen("vlanMenu", delegate { Act("vlan"); });
+            foreach (Btn b in Actions()) panel.Controls.Add(b);
+            Sync();
+            ShowSelection();
+        }
+
+        private static Btn Pen(string tip, EventHandler click)
+        {
+            Btn b = new Btn(null, "edit", BtnKind.Ghost, click).Small();
+            b.Size = new Size(Ui.D(28), Ui.D(26));
+            b.Tip = L.T(tip);
+            return b;
+        }
+
+        private Btn[] Actions() { return new[] { deployBtn, restartBtn, onBtn, offBtn, descPen, modePen, vlanPen }; }
+
+        public List<string> Chosen { get { return scroll.Visible ? plate.SelectedSorted() : new List<string>(); } }
+
+        private void ModeMenu()
+        {
+            ContextMenuStrip m = ThemedMenu.Make();
+            ThemedMenu.Item(m, L.T("modeAccess"), "settings_ethernet", delegate { Act("access"); });
+            ThemedMenu.Item(m, L.T("modeTrunk"), "lan", delegate { Act("trunk"); });
+            m.Closed += delegate { BeginInvoke((Action)m.Dispose); };
+            m.Show(modePen, new Point(0, modePen.Height + Ui.D(2)));
+        }
+
+        private bool Fresh
+        {
+            get
+            {
+                DateTime t;
+                return Sessions.StatusTime.TryGetValue(session.Host.Id, out t) && t >= session.Started;
+            }
+        }
+
+        public void Sync()
+        {
+            if (IsDisposed) return;
+            bool ready = session.State == SessionState.Connected;
+            if (ready && (!Fresh || Sessions.Stale.Contains(session.Host.Id)) && !loading && error == null && !session.Busy && Visible && !session.NeedsInput) Reload();
+            string state = session.State == SessionState.Closed ? "closed" : session.State == SessionState.Connecting ? "wait" : Fresh ? "ready" : error != null ? "error" : "load";
+            string key = state + "|" + session.Busy + "|" + error + "|" + (Fresh ? Sessions.StatusTime[session.Host.Id].Ticks.ToString() : "") + "|" + session.CloseReason + "|" + loading + "|" + Changes;
+            if (key == shown) return;
+            shown = key;
+            if (session.State != SessionState.Connected) { error = null; }
+            if (problem != null) { board.Controls.Remove(problem); problem.Dispose(); problem = null; }
+            if (state == "closed") problem = new EmptyState(L.T("stateClosed"), session.CloseReason ?? L.T("closedText"), null, null, null);
+            else if (state == "error") problem = new EmptyState(L.T("detectFailed"), error, L.T("tryAgain"), "refresh", delegate { error = null; Reload(); });
+            if (problem != null) board.Controls.Add(problem);
+            bool board2 = state == "ready";
+            if (board2)
+            {
+                Dictionary<string, PortStatus> st = Sessions.StatusOf(session.Host.Id);
+                List<PortInfo> list = new List<PortInfo>();
+                foreach (string n in Ports.Sorted(st.Keys)) list.Add(new PortInfo(n, ""));
+                plate.Status = st;
+                plate.SetPorts(list);
+                int up = 0;
+                foreach (PortStatus s in st.Values) if (s.Status == "connected") up++;
+                board.Subtitle = L.F("plateSummary", st.Count, up, Sessions.StatusTime[session.Host.Id].ToString("HH:mm"));
+            }
+            else board.Subtitle = "";
+            scroll.Visible = legend.Visible = board2;
+            spin.Visible = waitText.Visible = state == "wait" || state == "load";
+            waitText.Text = state == "wait" ? L.F("connectingShort", session.Host.Name) : L.T("detecting");
+            bool idle = ready && !session.Busy;
+            refreshBtn.Enabled = backupBtn.Enabled = importBtn.Enabled = idle;
+            Lay();
+            ShowSelection();
+            board.Invalidate();
+        }
+
+        private string Changes
+        {
+            get
+            {
+                ConfigFile f;
+                return Sessions.Configs.TryGetValue(session.Host.Id, out f) && f != null ? f.Date + f.Ports.Count : "";
+            }
+        }
+
+        public void Reload()
+        {
+            if (loading) return;
+            error = null;
+            loading = true;
+            bool started = page.LoadStatus(session, delegate(string problemText)
+            {
+                loading = false;
+                error = Fresh ? null : problemText;
+                if (Fresh && problemText != null) MainForm.Instance.Notify(problemText, "warn");
+                if (!IsDisposed) Sync();
+            });
+            if (!started) loading = false;
+        }
+
+        private static string Common(List<PortFacts> facts, Func<PortFacts, string> pick)
+        {
+            string first = pick(facts[0]);
+            foreach (PortFacts f in facts) if (pick(f) != first) return L.T("mixed");
+            return first;
+        }
+
+        private void ShowSelection()
+        {
+            List<string> sel = plate.SelectedSorted();
+            bool some = sel.Count > 0 && scroll.Visible;
+            foreach (Label l in names) l.Visible = some;
+            foreach (Label l in values) l.Visible = some;
+            foreach (Btn b in Actions()) b.Visible = some;
+            config.Visible = some;
+            hint.Visible = !some;
+            if (!some) { title.Text = L.T("noneSelected"); Lay(); return; }
+            Palette p = Theme.P;
+            List<PortFacts> facts = new List<PortFacts>();
+            List<string> text = new List<string>();
+            bool read = true;
+            foreach (string port in sel)
+            {
+                PortStatus st;
+                plate.Status.TryGetValue(port, out st);
+                List<string> lines = Sessions.ConfigOf(session.Host.Id, port);
+                facts.Add(PortFacts.Of(lines, st));
+                if (lines == null) { read = false; continue; }
+                if (sel.Count > 1) text.Add((text.Count > 0 ? "\n" : "") + "interface " + port);
+                foreach (string l in lines) text.Add(sel.Count > 1 ? " " + l : l);
+            }
+            PortName pn = Ports.Parse(sel[0]);
+            title.Text = sel.Count > 1 ? L.F("portsSelected", sel.Count) + "   " + Ports.Compact(sel) : pn == null ? sel[0] : pn.Long;
+            string desc = Common(facts, delegate(PortFacts f) { return f.Description; });
+            string mode = Common(facts, delegate(PortFacts f) { return f.Mode; });
+            string vlan = Common(facts, delegate(PortFacts f) { return f.Vlan; });
+            string state = Common(facts, delegate(PortFacts f) { return f.Status; });
+            values[0].Text = desc.Length == 0 ? L.T("noDescription") : desc;
+            values[0].ForeColor = desc.Length == 0 ? p.Muted : p.Text;
+            values[1].Text = mode == "access" ? L.T("modeAccess") : mode == "trunk" ? L.T("modeTrunk") : mode == "routed" ? L.T("modeRouted") : mode == "auto" ? L.T("modeAuto") : mode;
+            values[2].Text = vlan == "all" ? L.T("vlansAll") : vlan.Length == 0 ? "" : vlan;
+            values[3].Text = state == L.T("mixed") ? state : L.StatusText(state);
+            values[3].ForeColor = state == "connected" ? p.Success : state == "err-disabled" ? p.Danger : p.Text;
+            bool idle = session.State == SessionState.Connected && !session.Busy;
+            foreach (Btn b in Actions()) b.Enabled = idle;
+            modePen.Enabled = idle && !facts.Exists(delegate(PortFacts f) { return f.Mode == "routed"; });
+            vlanPen.Enabled = modePen.Enabled && (mode == "trunk" || !facts.Exists(delegate(PortFacts f) { return f.Mode == "trunk"; }));
+            onBtn.Visible = facts.Exists(delegate(PortFacts f) { return f.Status == "disabled"; });
+            offBtn.Visible = facts.Exists(delegate(PortFacts f) { return f.Status != "disabled"; });
+            string shownText = !read ? (loading || session.Busy ? L.T("readingConfig") : L.T("configUnread")) : text.Count == 0 ? L.T("configEmpty") : string.Join("\n", text.ToArray());
+            if (shownText != configText)
+            {
+                configText = shownText;
+                config.Highlight = read && text.Count > 0;
+                config.Text = shownText;
+            }
+            Lay();
+        }
+
+        private void ActionMenu(Control at, Point pt)
+        {
+            if (!deployBtn.Enabled) return;
+            ContextMenuStrip m = ThemedMenu.Make();
+            ThemedMenu.Item(m, L.T("deployHere"), "rocket_launch", delegate { page.DeployOn(session, plate.SelectedSorted()); });
+            m.Items.Add(new ToolStripSeparator());
+            ThemedMenu.Item(m, L.T("portOn"), "power", delegate { Act("on"); });
+            ThemedMenu.Item(m, L.T("portOff"), "power_off", delegate { Act("off"); });
+            ThemedMenu.Item(m, L.T("portRestart"), "restart_alt", delegate { Act("restart"); });
+            m.Items.Add(new ToolStripSeparator());
+            ThemedMenu.Item(m, L.T("portDescMenu"), "edit", delegate { Act("desc"); });
+            if (vlanPen.Enabled) ThemedMenu.Item(m, L.T("vlanMenu"), "lan", delegate { Act("vlan"); });
+            m.Closed += delegate { BeginInvoke((Action)m.Dispose); };
+            m.Show(at, pt);
+        }
+
+        private void Act(string what)
+        {
+            List<string> ports = plate.SelectedSorted();
+            if (ports.Count == 0) return;
+            page.PortAction(session, what, ports, plate.Status);
+        }
+
+        public void SelectPorts(IEnumerable<string> names)
+        {
+            plate.SetSelection(names);
+            ShowSelection();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            Lay();
+        }
+
+        private void Lay()
+        {
+            if (panel == null || vlanPen == null) return;
+            int gap = Ui.D(10);
+            int ph = Ui.D(190);
+            board.Bounds = new Rectangle(0, 0, Width, Math.Max(Ui.D(120), Height - ph - gap));
+            panel.Bounds = new Rectangle(0, board.Bottom + gap, Width, ph);
+            int x = board.Width - Ui.D(16);
+            foreach (Btn b in new[] { refreshBtn, importBtn, backupBtn })
+            {
+                b.Location = new Point(x - b.Width, Ui.D(18));
+                x = b.Left - Ui.D(6);
+            }
+            int top = board.HeaderHeight + Ui.D(6);
+            int lh = Ui.D(20);
+            legend.Bounds = new Rectangle(Ui.D(20), board.Height - Ui.D(14) - lh, board.Width - Ui.D(40), lh);
+            int need = plate.Layout2(board.Width - Ui.D(54));
+            bool room = legend.Top - top - Ui.D(8) >= need;
+            legend.Visible = room && scroll.Visible;
+            Rectangle inner = new Rectangle(Ui.D(20), top, board.Width - Ui.D(40), Math.Max(Ui.D(20), (room ? legend.Top - Ui.D(8) : board.Height - Ui.D(6)) - top));
+            scroll.Bounds = inner;
+            plate.Bounds = new Rectangle(0, 0, inner.Width - Ui.D(14), need);
+            scroll.SetContentHeight(need);
+            if (problem != null) problem.Bounds = new Rectangle(Ui.D(16), top, board.Width - Ui.D(32), board.Height - top - Ui.D(16));
+            int total = spin.Width + Ui.D(12) + waitText.Width;
+            int cy = top + (board.Height - top) / 2;
+            spin.Location = new Point((board.Width - total) / 2, cy - spin.Height / 2);
+            waitText.Location = new Point(spin.Right + Ui.D(12), cy - waitText.Height / 2);
+            int left = Math.Max(Ui.D(330), Math.Min(Ui.D(480), panel.Width / 2 - Ui.D(20)));
+            int px = Ui.D(20), nw = 0;
+            title.Bounds = new Rectangle(px, Ui.D(10), left, Ui.D(26));
+            hint.Bounds = new Rectangle(px, Ui.D(38), panel.Width - Ui.D(40), Ui.D(24));
+            foreach (Label l in names) nw = Math.Max(nw, Ui.Measure(l.Text, l.Font).Width + Ui.D(24));
+            for (int n = 0; n < 4; n++)
+            {
+                int y = Ui.D(40) + n * Ui.D(26);
+                names[n].Bounds = new Rectangle(px, y, nw, Ui.D(26));
+                int spare = n < 3 ? Ui.D(34) : (onBtn.Visible ? onBtn.Width + Ui.D(8) : 0) + (offBtn.Visible ? offBtn.Width + Ui.D(8) : 0);
+                int vw = Math.Min(Ui.Measure(values[n].Text, values[n].Font).Width + Ui.D(10), left - nw - spare);
+                values[n].Bounds = new Rectangle(px + nw, y, vw, Ui.D(26));
+                int end = values[n].Right + Ui.D(4);
+                if (n < 3) new[] { descPen, modePen, vlanPen }[n].Location = new Point(end, y);
+                else
+                    foreach (Btn b in new[] { onBtn, offBtn })
+                    {
+                        if (!b.Visible) continue;
+                        b.Height = Ui.D(26);
+                        b.Location = new Point(end, y);
+                        end = b.Right + Ui.D(6);
+                    }
+            }
+            deployBtn.Location = new Point(px, Ui.D(147));
+            restartBtn.Location = new Point(deployBtn.Right + Ui.D(8), Ui.D(147));
+            int cx = px + left + Ui.D(16);
+            config.Bounds = new Rectangle(cx, Ui.D(12), panel.Width - cx - Ui.D(14), ph - Ui.D(24));
+        }
+    }
+
+    internal sealed class PortFacts
+    {
+        public string Description = "", Mode = "auto", Vlan = "", Status = "";
+
+        public static PortFacts Of(List<string> lines, PortStatus st)
+        {
+            PortFacts f = new PortFacts();
+            string seen = st == null ? "" : st.Vlan;
+            f.Status = st == null ? "" : st.Status;
+            if (lines == null)
+            {
+                f.Description = st == null ? "" : st.Name;
+                f.Mode = seen == "trunk" || seen == "routed" ? seen : seen.Length > 0 ? "access" : "auto";
+                f.Vlan = f.Mode == "access" ? seen : "";
+                return f;
+            }
+            string access = "", allowed = "";
+            foreach (string raw in lines)
+            {
+                string l = Cisco.Norm(raw);
+                if (l.StartsWith("description ")) f.Description = raw.Trim().Substring(12).Trim();
+                else if (l == "no switchport") f.Mode = "routed";
+                else if (l == "switchport mode access") f.Mode = "access";
+                else if (l == "switchport mode trunk") f.Mode = "trunk";
+                else if (l.StartsWith("switchport access vlan ")) access = l.Substring(23);
+                else if (l.StartsWith("switchport trunk allowed vlan add ")) allowed += "," + l.Substring(34);
+                else if (l.StartsWith("switchport trunk allowed vlan ")) allowed = l.Substring(30);
+            }
+            if (f.Mode == "trunk") f.Vlan = allowed.Length == 0 ? "all" : allowed;
+            else if (f.Mode != "routed") f.Vlan = access.Length > 0 ? access : "1";
+            return f;
         }
     }
 }

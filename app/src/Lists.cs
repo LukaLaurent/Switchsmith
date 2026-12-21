@@ -25,6 +25,15 @@ namespace Switchsmith
         private int dragStart, dragOffset;
         public int Gap = 2;
         public int PadTop = 0;
+        public Func<object, bool> CanDrag;
+        public event Action<object, object> Dropped;
+        public event Action<Point> BackgroundMenu;
+        public object DropTarget;
+        private bool overList;
+        private object pressed;
+        private Point pressAt;
+        private int pressClicks;
+        private bool moving;
 
         public ItemList()
         {
@@ -142,6 +151,20 @@ namespace Switchsmith
                 Invalidate();
                 return;
             }
+            if (pressed != null && !moving && (Math.Abs(e.X - pressAt.X) > D(5) || Math.Abs(e.Y - pressAt.Y) > D(5)) && CanDrag != null && CanDrag(pressed)) moving = true;
+            if (moving)
+            {
+                if (e.Y < D(16)) offset -= D(8);
+                else if (e.Y > Height - D(16)) offset += D(8);
+                Clamp();
+                overList = ClientRectangle.Contains(e.Location);
+                int over = overList ? HitTest(e.Location) : -1;
+                DropTarget = over >= 0 ? Items[over] : null;
+                hover = -1;
+                Cursor = overList ? Cursors.SizeAll : Cursors.No;
+                Invalidate();
+                return;
+            }
             int h = HitTest(e.Location);
             if (h >= 0 && !Selectable(Items[h])) h = -1;
             if (h != hover) { hover = h; Invalidate(); }
@@ -168,8 +191,20 @@ namespace Switchsmith
                 return;
             }
             int h = HitTest(e.Location);
-            if (h < 0) return;
+            if (h < 0)
+            {
+                Action<Point> bg = BackgroundMenu;
+                if (bg != null && e.Button == MouseButtons.Right) bg(e.Location);
+                return;
+            }
             object item = Items[h];
+            if (e.Button == MouseButtons.Left)
+            {
+                pressed = item;
+                pressAt = e.Location;
+                pressClicks = e.Clicks;
+                Capture = true;
+            }
             if (Selectable(item))
             {
                 if (h != selected)
@@ -179,12 +214,6 @@ namespace Switchsmith
                     EventHandler ev = SelectionChanged;
                     if (ev != null) ev(this, EventArgs.Empty);
                 }
-            }
-            Action<object, Point> click = ItemClicked;
-            if (click != null && e.Button == MouseButtons.Left)
-            {
-                int y = TopOf(h) - offset;
-                click(item, new Point(e.X, e.Y - y));
             }
             if (e.Button == MouseButtons.Right)
             {
@@ -197,7 +226,16 @@ namespace Switchsmith
         {
             dragging = false;
             Capture = false;
+            object item = pressed, target = DropTarget;
+            bool dropped = moving && overList;
+            bool click = item != null && !moving && pressClicks == 1;
+            pressed = null;
+            DropTarget = null;
+            moving = overList = false;
+            Cursor = Cursors.Default;
             base.OnMouseUp(e);
+            if (dropped && Dropped != null) Dropped(item, target);
+            else if (click && ItemClicked != null) ItemClicked(item, e.Location);
         }
 
         protected override void OnMouseDoubleClick(MouseEventArgs e)
@@ -264,6 +302,7 @@ namespace Switchsmith
                 {
                     Rectangle r = new Rectangle(0, y, w, h);
                     PaintItem(g, r, Items[i], i == selected, i == hover);
+                    if (moving && Items[i] == DropTarget) Ui.StrokeRound(g, new RectangleF(r.X + D(6) + 0.5f, r.Y + 0.5f, r.Width - D(12) - 1, r.Height - 1), 8 * Sc, p.Orange, 1.6f * Sc);
                 }
                 y += h + D(Gap);
                 if (y > Height) break;

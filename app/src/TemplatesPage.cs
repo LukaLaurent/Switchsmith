@@ -22,6 +22,10 @@ namespace Switchsmith
         private Btn exportBtn, listMenuBtn;
         private CodeBox body, preview;
         private Toggle reset;
+        private Segmented method, portCount;
+        private int wantedMethod;
+        private ScrollPanel varScroll;
+        private readonly Dictionary<string, Toggle> askToggles = new Dictionary<string, Toggle>(StringComparer.OrdinalIgnoreCase);
         private ColorPicker colors;
         private Dropdown iconPick;
         private Btn saveBtn, deployBtn, dupBtn, delBtn;
@@ -66,7 +70,7 @@ namespace Switchsmith
             Controls.Add(area);
             varTimer = new Timer();
             varTimer.Interval = 300;
-            varTimer.Tick += delegate { varTimer.Stop(); BuildVars(); UpdatePreview(); };
+            varTimer.Tick += delegate { varTimer.Stop(); BuildVars(); ShowMethod(); UpdatePreview(); };
             Store.TemplatesChanged += OnTemplatesChanged;
             BuildEditor();
             Fill();
@@ -186,6 +190,20 @@ namespace Switchsmith
             rl.Name = "resetLabel";
             editor.Controls.Add(rl);
             Tips.Set(rl, L.T("resetFirstTip"));
+            method = new Segmented(new[] { L.T("methodBoth"), L.T("modeRange"), L.T("modeSingle") }, 0);
+            method.Changed += delegate { wantedMethod = method.SelectedIndex; Changed(); UpdatePreview(); };
+            Tips.Set(method, L.T("methodTip"));
+            editor.Controls.Add(method);
+            Label ml = Ui.Label(L.T("modeTitle"), Fonts.Body(13.5f * Ui.Sc), p.Text);
+            ml.Name = "methodLabel";
+            editor.Controls.Add(ml);
+            portCount = new Segmented(new[] { L.T("portsSeveral"), L.T("portsOne") }, 0);
+            portCount.Changed += delegate { Changed(); ShowMethod(); UpdatePreview(); };
+            Tips.Set(portCount, L.T("portsAllowedTip"));
+            editor.Controls.Add(portCount);
+            Label pl = Ui.Label(L.T("portsAllowed"), Fonts.Body(13.5f * Ui.Sc), p.Text);
+            pl.Name = "portsLabel";
+            editor.Controls.Add(pl);
             dirtyLabel = Ui.Label(L.T("unsaved"), Fonts.Body(12.5f * Ui.Sc), p.Orange);
             dirtyLabel.Visible = false;
             editor.Controls.Add(dirtyLabel);
@@ -220,6 +238,9 @@ namespace Switchsmith
             area.Controls.Add(varsCard);
             varsEmpty = Ui.Label(L.T("variablesNone"), Fonts.Body(13f * Ui.Sc), p.Muted);
             varsCard.Controls.Add(varsEmpty);
+            varScroll = new ScrollPanel();
+            varScroll.BackColor = p.Surface;
+            varsCard.Controls.Add(varScroll);
 
             previewCard = new Card();
             previewCard.Title = L.T("previewTitle");
@@ -264,30 +285,28 @@ namespace Switchsmith
             int iconW = D(150);
             name.Bounds = new Rectangle(x, D(22), w, D(44));
             int ry = name.Bottom + D(12);
-            if (w >= D(560))
-            {
-                colors.Location = new Point(x + w - colors.Width, ry - D(4));
-                iconPick.Bounds = new Rectangle(colors.Left - D(12) - iconW, ry, iconW, D(40));
-                description.Bounds = new Rectangle(x, ry, iconPick.Left - x - D(12), D(40));
-            }
-            else
-            {
-                description.Bounds = new Rectangle(x, ry, w, D(40));
-                ry = description.Bottom + D(12);
-                iconPick.Bounds = new Rectangle(x, ry, iconW, D(40));
-                colors.Location = new Point(iconPick.Right + D(14), ry - D(4));
-            }
+            description.Bounds = new Rectangle(x, ry, w, D(40));
+            ry = description.Bottom + D(12);
+            iconPick.Bounds = new Rectangle(x, ry, iconW, D(40));
+            colors.Location = new Point(iconPick.Right + D(14), ry - D(4));
             Control ct = editor.Controls["cmdTitle"];
-            ct.Location = new Point(x, Math.Max(description.Bottom, iconPick.Bottom) + D(22));
+            ct.Location = new Point(x, Math.Max(description.Bottom, iconPick.Bottom) + D(16));
             bodyHint.Location = new Point(x, ct.Bottom + D(4));
             bodyHint.MaximumSize = new Size(w, 0);
             int footer = D(70);
             int by = bodyHint.Bottom + D(12);
-            int resetRow = D(44);
-            body.Bounds = new Rectangle(x, by, w, Math.Max(D(120), editor.Height - by - footer - resetRow));
+            int resetRow = D(128);
+            body.Bounds = new Rectangle(x, by, w, Math.Max(D(90), editor.Height - by - footer - resetRow));
             reset.Location = new Point(x, body.Bottom + D(12));
             Control rl = editor.Controls["resetLabel"];
             rl.Location = new Point(reset.Right + D(10), reset.Top + (reset.Height - rl.Height) / 2);
+            int oy = reset.Bottom + D(10);
+            Control ml = editor.Controls["methodLabel"], pl = editor.Controls["portsLabel"];
+            portCount.Location = new Point(x + w - portCount.Width, oy);
+            pl.Location = new Point(x, oy + (portCount.Height - pl.Height) / 2);
+            oy = portCount.Bottom + D(6);
+            method.Location = new Point(x + w - method.Width, oy);
+            ml.Location = new Point(x, oy + (method.Height - ml.Height) / 2);
             int fy = editor.Height - D(20) - saveBtn.Height;
             saveBtn.Location = new Point(x + w - saveBtn.Width, fy);
             deployBtn.Location = new Point(saveBtn.Left - D(8) - deployBtn.Width, fy);
@@ -297,19 +316,28 @@ namespace Switchsmith
             exportBtn.Location = new Point(dupBtn.Right + D(4), fy);
 
             int cx = ew + D(16);
-            int varsH = Math.Max(D(150), Math.Min(D(64) + varFields.Count * D(72) + D(10), area.Height / 2));
+            int varsH = Math.Max(D(150), Math.Min(D(64) + varFields.Count * D(72) + D(6), area.Height / 2));
             if (varFields.Count == 0) varsH = D(118);
             varsCard.Bounds = new Rectangle(cx, 0, colW, varsH);
             varsEmpty.Location = new Point(D(20), varsCard.HeaderHeight);
             varsEmpty.MaximumSize = new Size(colW - D(40), 0);
-            int vy = varsCard.HeaderHeight;
+            varScroll.Visible = varFields.Count > 0;
+            varScroll.Bounds = new Rectangle(D(20), varsCard.HeaderHeight, colW - D(26), varsH - varsCard.HeaderHeight - D(10));
+            int vneed = varFields.Count * D(72);
+            int vw = colW - D(40);
+            int vy = 0;
             foreach (KeyValuePair<string, TextField> kv in varFields)
             {
-                Control lab = varsCard.Controls["l_" + kv.Key];
-                lab.Location = new Point(D(20), vy);
-                kv.Value.Bounds = new Rectangle(D(20), vy + D(22), colW - D(40), D(38));
+                Control lab = varScroll.Content.Controls["l_" + kv.Key], askLabel = varScroll.Content.Controls["a_" + kv.Key];
+                Toggle ask = askToggles[kv.Key];
+                askLabel.Location = new Point(vw - askLabel.Width, vy);
+                ask.Location = new Point(vw - ask.Width, vy + D(27));
+                lab.Bounds = new Rectangle(0, vy, Math.Max(D(40), askLabel.Left - D(8)), D(20));
+                kv.Value.Bounds = new Rectangle(0, vy + D(22), ask.Left - D(10), D(38));
                 vy += D(72);
             }
+            varScroll.SetContentHeight(vneed);
+            varScroll.Content.Width = colW - D(26);
             previewCard.Bounds = new Rectangle(cx, varsCard.Bottom + D(16), colW, area.Height - varsCard.Bottom - D(16));
             preview.Bounds = new Rectangle(D(16), previewCard.HeaderHeight, colW - D(32), previewCard.Height - previewCard.HeaderHeight - D(16));
             FitPreview();
@@ -339,12 +367,16 @@ namespace Switchsmith
             description.Text = editing.Description;
             body.Text = editing.Body;
             reset.Checked = editing.ResetFirst;
+            wantedMethod = editing.Method == "range" ? 1 : editing.Method == "single" ? 2 : 0;
+            portCount.SelectedIndex = editing.OnePort ? 1 : 0;
             colors.Selected = editing.Color;
             iconPick.SelectValue(editing.Icon);
             if (iconPick.SelectedIndex < 0) iconPick.SelectedIndex = 0;
             loading = false;
             SetDirty(false);
+            DropVars();
             BuildVars();
+            ShowMethod();
             UpdatePreview();
             list.SelectItem(FindInList(editing));
             Lay();
@@ -365,33 +397,61 @@ namespace Switchsmith
             list.Invalidate();
         }
 
+        private void ShowMethod()
+        {
+            bool free = portCount.SelectedIndex == 0 && !Cisco.UsesPort(body.Text);
+            method.Enabled = free;
+            method.SelectedIndex = free ? wantedMethod : 2;
+        }
+
+        private void DropVars()
+        {
+            foreach (KeyValuePair<string, TextField> kv in varFields)
+            {
+                foreach (Control c in new Control[] { varScroll.Content.Controls["l_" + kv.Key], varScroll.Content.Controls["a_" + kv.Key], askToggles[kv.Key], kv.Value })
+                {
+                    varScroll.Content.Controls.Remove(c);
+                    c.Dispose();
+                }
+            }
+            varFields.Clear();
+            askToggles.Clear();
+        }
+
         private void BuildVars()
         {
             if (editing == null) return;
             List<string> vars = Cisco.Variables(body.Text);
             Dictionary<string, string> keep = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (KeyValuePair<string, TextField> kv in varFields) keep[kv.Key] = kv.Value.Text;
+            HashSet<string> asked = new HashSet<string>(editing.Ask, StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, Toggle> kv in askToggles) if (kv.Value.Checked) asked.Add(kv.Key); else asked.Remove(kv.Key);
             bool same = vars.Count == varFields.Count;
             if (same) foreach (string v in vars) if (!varFields.ContainsKey(v)) same = false;
             if (!same)
             {
-                foreach (KeyValuePair<string, TextField> kv in varFields)
-                {
-                    Control lab = varsCard.Controls["l_" + kv.Key];
-                    varsCard.Controls.Remove(lab); lab.Dispose();
-                    varsCard.Controls.Remove(kv.Value); kv.Value.Dispose();
-                }
-                varFields.Clear();
+                DropVars();
                 foreach (string v in vars)
                 {
                     string def;
                     if (!keep.TryGetValue(v, out def) && !editing.Defaults.TryGetValue(v, out def)) def = "";
-                    Label lab = Ui.Label(L.F("defaultFor", v), Fonts.Strong(12.5f * Ui.Sc), Theme.P.Text);
+                    Label lab = Ui.Label(L.Pretty(v), Fonts.Strong(12.5f * Ui.Sc), Theme.P.Text);
                     lab.Name = "l_" + v;
-                    varsCard.Controls.Add(lab);
+                    lab.AutoSize = false;
+                    lab.AutoEllipsis = true;
+                    varScroll.Content.Controls.Add(lab);
+                    Label askLabel = Ui.Label(L.T("askLabel"), Fonts.Body(12.5f * Ui.Sc), Theme.P.Muted);
+                    askLabel.Name = "a_" + v;
+                    varScroll.Content.Controls.Add(askLabel);
+                    Toggle ask = new Toggle(asked.Contains(v));
+                    ask.Changed += delegate { Changed(); };
+                    ask.Tip = L.T("askTip");
+                    Tips.Set(askLabel, L.T("askTip"));
+                    varScroll.Content.Controls.Add(ask);
+                    askToggles[v] = ask;
                     TextField f = new TextField(def, L.T("phDefault"), null, false, true);
                     f.Changed += delegate { Changed(); };
-                    varsCard.Controls.Add(f);
+                    varScroll.Content.Controls.Add(f);
                     varFields[v] = f;
                 }
             }
@@ -413,11 +473,12 @@ namespace Switchsmith
             if (editing == null || preview == null) return;
             Template t = Current();
             List<string> lines = new List<string>();
-            lines.Add("interface range Gi1/0/1-4");
+            string where = t.ForcedMode == "single" ? "Gi1/0/1" : "range Gi1/0/1-4";
+            lines.Add("interface " + where);
             Dictionary<string, string> vals = Values();
             foreach (string l in t.Lines) lines.Add(" " + Cisco.Render(l, vals, "Gi1/0/1"));
             lines.Add(" exit");
-            if (t.ResetFirst) lines.Insert(0, "default interface range Gi1/0/1-4");
+            if (t.ResetFirst) lines.Insert(0, "default interface " + where);
             preview.Text = string.Join("\n", lines.ToArray());
             FitPreview();
         }
@@ -443,6 +504,10 @@ namespace Switchsmith
             t.ResetFirst = reset.Checked;
             t.Color = colors.Selected;
             t.Icon = iconPick.Value as string ?? "settings_ethernet";
+            t.Method = wantedMethod == 1 ? "range" : wantedMethod == 2 ? "single" : "both";
+            t.OnePort = portCount.SelectedIndex == 1;
+            t.Ask.Clear();
+            foreach (KeyValuePair<string, Toggle> kv in askToggles) if (kv.Value.Checked) t.Ask.Add(kv.Key);
             t.Defaults.Clear();
             foreach (KeyValuePair<string, string> kv in Values()) if (kv.Value.Length > 0) t.Defaults[kv.Key] = kv.Value;
             return t;

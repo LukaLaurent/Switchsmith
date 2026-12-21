@@ -10,6 +10,8 @@ namespace Switchsmith
         public static readonly List<Session> All = new List<Session>();
         public static readonly Dictionary<string, Dictionary<string, PortStatus>> StatusCache = new Dictionary<string, Dictionary<string, PortStatus>>();
         public static readonly Dictionary<string, DateTime> StatusTime = new Dictionary<string, DateTime>();
+        public static readonly Dictionary<string, ConfigFile> Configs = new Dictionary<string, ConfigFile>();
+        public static readonly HashSet<string> Stale = new HashSet<string>();
         public static event Action ListChanged;
         public static event Action<Session> StateChanged;
 
@@ -110,6 +112,26 @@ namespace Switchsmith
             foreach (PortStatus p in list) d[p.Port] = p;
             StatusCache[hostId] = d;
             StatusTime[hostId] = DateTime.Now;
+        }
+
+        public static List<string> ConfigOf(string hostId, string port)
+        {
+            ConfigFile f;
+            List<string> l;
+            return Configs.TryGetValue(hostId, out f) && f != null && f.Ports.TryGetValue(port, out l) ? l : null;
+        }
+
+        public static void SaveResults(string hostId, HistoryEntry e)
+        {
+            ConfigFile f;
+            if (!Configs.TryGetValue(hostId, out f) || f == null) return;
+            foreach (PortResult r in e.Results)
+            {
+                if (r.Status != "ok" && r.Status != "warn") continue;
+                List<string> l = new List<string>();
+                foreach (string line in Cisco.SplitLines(r.After)) if (line.Trim().Length > 0) l.Add(line.Trim());
+                f.Ports[r.Port] = l;
+            }
         }
 
         public static Dictionary<string, PortStatus> StatusOf(string hostId)

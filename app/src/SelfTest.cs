@@ -125,6 +125,12 @@ namespace Switchsmith
                 TestDemo();
                 TestJson();
                 TestDeploy();
+                TestTemplates();
+                TestFolders();
+                TestConfig();
+                TestPortActions();
+                TestSwitchFile();
+                TestFacts();
                 TestStack();
                 TestInstall();
             }
@@ -295,6 +301,171 @@ namespace Switchsmith
             Eq(Template.FromJson(Json.ParseObj(Json.Write(t.ToJson()))).Defaults["vlan"], "2", "json dict");
         }
 
+        private static void TestTemplates()
+        {
+            Template t = new Template();
+            t.Body = "description {{wifi_desc}}\nswitchport access vlan {{vlan}}";
+            Eq(t.Method, "both", "template method default");
+            Ok(t.ForcedMode == null && !t.OnePort && t.Ask.Count == 0, "template option defaults");
+            t.Ask.Add("wifi_desc");
+            t.Ask.Add("gone");
+            t.Method = "range";
+            Template b = Template.FromJson(Json.ParseObj(Json.Write(t.ToJson())));
+            Ok(b.Ask.Contains("WIFI_DESC") && b.Method == "range", "template options saved");
+            Eq(string.Join(",", b.AskedVariables.ToArray()), "wifi_desc", "asked variables");
+            Eq(b.ForcedMode, "range", "range only");
+            b.OnePort = true;
+            Eq(b.ForcedMode, "single", "one port is single");
+            Ok(Template.FromJson(Json.ParseObj(Json.Write(b.ToJson()))).OnePort, "one port saved");
+            b.OnePort = false;
+            b.Body = "description {{port}}";
+            Eq(b.ForcedMode, "single", "port variable is single");
+            Dictionary<string, string> v = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            v["vlan"] = "2";
+            Eq(t.MissingValue(v), "wifi_desc", "missing value");
+            Template old = Template.FromJson(Json.ParseObj("{\"name\":\"x\",\"body\":\"shutdown\"}"));
+            Ok(old.Method == "both" && !old.OnePort && old.Ask.Count == 0, "older template file");
+        }
+
+        private static void TestFolders()
+        {
+            List<Host> hosts = new List<Host>(Store.Hosts);
+            List<string> folders = new List<string>(Store.Folders);
+            List<string> closed = new List<string>(Store.Collapsed);
+            try
+            {
+                Store.Hosts.Clear(); Store.Folders.Clear(); Store.Collapsed.Clear();
+                Eq(Store.EnsureFolder("Site A/Floor 1"), "Site A/Floor 1", "folder made");
+                Eq(Store.Folders.Count, 2, "parent folder made");
+                Eq(Store.EnsureFolder("site a/floor 1"), "Site A/Floor 1", "folder name case");
+                Store.EnsureFolder("Site B/Floor 1");
+                Host h = new Host(); h.Name = "x"; h.Group = "Site A/Floor 1";
+                Store.Hosts.Add(h);
+                Store.Collapsed.Add("Site A/Floor 1");
+                Ok(!Store.RenameFolder("Site A", "Site A/Floor 1/Site A"), "folder not inside itself");
+                Ok(!Store.RenameFolder("Site A", "Site B"), "folder name taken");
+                Ok(Store.RenameFolder("Site A", "Site B/Site A"), "folder moved");
+                Eq(h.Group, "Site B/Site A/Floor 1", "switch follows folder");
+                Ok(Store.Collapsed.Contains("Site B/Site A/Floor 1"), "closed state follows folder");
+                Store.DeleteFolder("Site B/Site A");
+                Eq(h.Group, "Site B/Floor 1 2", "deleted folder keeps content");
+                Store.DeleteFolder("Site B/Floor 1 2");
+                Eq(h.Group, "Site B", "switch moves up");
+                Store.DeleteFolder("Site B");
+                Eq(h.Group, "", "switch at top");
+                Eq(string.Join(",", Store.Folders.ToArray()), "Floor 1", "folders left");
+            }
+            finally
+            {
+                Store.Hosts.Clear(); Store.Hosts.AddRange(hosts);
+                Store.Folders.Clear(); Store.Folders.AddRange(folders);
+                Store.Collapsed.Clear(); foreach (string c in closed) Store.Collapsed.Add(c);
+            }
+        }
+
+        private static void TestConfig()
+        {
+            ConfigFile v = ConfigFile.Parse("vlan 10,20-22\r\n!\r\nvlan 30\r\n name Voice\r\nvlan 1002\r\nvlan internal allocation policy ascending\r\ninterface Vlan1\r\n ip address 1.1.1.1 255.0.0.0\r\ninterface GigabitEthernet1/0/1\r\n description A\r\n!\r\nline vty 0 4\r\n login\r\n");
+            Eq(string.Join(",", new List<int>(v.Vlans.Keys).ConvertAll(delegate(int i) { return i.ToString(); }).ToArray()), "10,20,21,22,30", "config vlans");
+            Eq(v.Vlans[30], "Voice", "config vlan name");
+            Ok(v.Ports.Count == 1 && v.Ports["Gi1/0/1"].Count == 1, "config ports");
+
+            Session s = DemoSession("C9300-48P");
+            string running;
+            ConfigFile a = Deployer.Read(s, out running);
+            Ok(a.Ports.Count >= 56 && a.Vlans.Count > 0, "backup read");
+            string text = a.Write(null);
+            Ok(!text.Contains("secret") && text.Contains("interface GigabitEthernet1/0/1"), "backup without passwords");
+            Ok(a.Write(running).Contains("enable secret"), "full backup");
+            ConfigFile f = ConfigFile.Parse(text.Replace("\n", "\r\n"));
+            Eq(f.Host, s.Host.Name, "backup switch name");
+            ConfigDiff none = f.Against(a);
+            Ok(none.Changed.Count == 0 && none.Missing.Count == 0 && none.Vlans.Count == 0, "backup matches itself");
+            Eq(ConfigFile.Parse(a.Write(running)).Against(a).Changed.Count, 0, "full backup matches itself");
+
+            s.Run("configure terminal", 5000);
+            s.Run("no vlan 30", 5000);
+            s.Run("interface range Gi1/0/1-2", 5000);
+            s.Run("description Changed", 5000);
+            s.Run("shutdown", 5000);
+            s.Run("end", 5000);
+            ConfigFile now = Deployer.Read(s, out running);
+            ConfigDiff d = f.Against(now);
+            Eq(string.Join(",", d.Changed.ToArray()), "Gi1/0/1,Gi1/0/2", "changed ports found");
+            Eq(d.Vlans.Count, a.Vlans.ContainsKey(30) ? 1 : 0, "missing vlan found");
+            Deployer run = new Deployer(s, f.Plan(s.Host, d.Changed, d.Vlans));
+            run.Run();
+            Eq(SwitchesPage.Problems(run.Entry), "", "import without problems");
+            d = f.Against(Deployer.Read(s, out running));
+            Ok(d.Changed.Count == 0 && d.Vlans.Count == 0, "import restores");
+            s.Dispose();
+
+            Session s2 = DemoSession("WS-C2960X-24PS-L");
+            d = f.Against(Deployer.Read(s2, out running));
+            Ok(d.Missing.Contains("Gi1/0/48") && !d.Missing.Contains("Gi1/0/1") && !d.Changed.Contains("Gi1/0/48"), "ports of another model reported");
+            s2.Dispose();
+        }
+
+        private static void TestSwitchFile()
+        {
+            Host a = new Host(); a.Name = "A"; a.Group = "Site/Floor 1"; a.Password = Secret.Protect("x"); a.Enable = Secret.Protect("y"); a.Address = "10.0.0.1";
+            JObj o = Json.ParseObj(Json.Write(SwitchFile.Write(new List<Host> { a }, new List<string> { "Site/Floor 1", "Site/Floor 1/Empty" }, "Site")));
+            Ok(!Json.Write(o).Contains(a.Password) && !Json.Write(o).Contains("password"), "switch export without passwords");
+            SwitchFile f = SwitchFile.Read(o);
+            Ok(f.Hosts.Count == 1 && f.Hosts[0].Group == "Floor 1" && f.Hosts[0].Id != a.Id && f.Hosts[0].Address == "10.0.0.1", "switch file read");
+            Ok(SwitchFile.Read(Json.ParseObj("{\"app\":\"Switchsmith\",\"templates\":[]}")) == null, "template file refused as switches");
+            List<Host> hosts = new List<Host>(Store.Hosts);
+            List<string> folders = new List<string>(Store.Folders);
+            try
+            {
+                Store.Hosts.Clear(); Store.Folders.Clear();
+                f.AddTo("New");
+                SwitchFile.Read(o).AddTo("New");
+                Ok(Store.Hosts[0].Group == "New/Floor 1" && Store.Hosts[1].Name == "A 2", "switches added in a folder");
+                Ok(Store.FindFolder("New/Floor 1/Empty") != null, "empty folder kept");
+            }
+            finally
+            {
+                Store.Hosts.Clear(); Store.Hosts.AddRange(hosts);
+                Store.Folders.Clear(); Store.Folders.AddRange(folders);
+            }
+        }
+
+        private static void TestFacts()
+        {
+            PortFacts f = PortFacts.Of(new List<string> { "description PORT-TEST", "switchport mode access", "switchport access vlan 20" }, null);
+            Ok(f.Description == "PORT-TEST" && f.Mode == "access" && f.Vlan == "20", "port facts access");
+            f = PortFacts.Of(new List<string> { "switchport trunk allowed vlan 2,3", "switchport trunk allowed vlan add 9", "switchport mode trunk" }, null);
+            Ok(f.Mode == "trunk" && f.Vlan == "2,3,9", "port facts trunk");
+            Eq(PortFacts.Of(new List<string> { "switchport mode trunk" }, null).Vlan, "all", "port facts all vlans");
+            Eq(PortFacts.Of(new List<string>(), null).Vlan, "1", "port facts default");
+            Eq(PortFacts.Of(new List<string> { "no switchport" }, null).Mode, "routed", "port facts routed");
+            Eq(Cisco.CheckApplied(new List<string> { "switchport trunk allowed vlan 2,3,4,9" }, "switchport trunk allowed vlan 2-4,9"), null, "allowed vlans written another way");
+            Eq(Cisco.CheckApplied(new List<string> { "switchport trunk allowed vlan all" }, "switchport mode trunk"), null, "all vlans not shown");
+            Ok(Cisco.CheckApplied(new List<string> { "switchport trunk allowed vlan 2" }, "switchport trunk allowed vlan 3") != null, "wrong allowed vlans found");
+        }
+
+        private static void TestPortActions()
+        {
+            Session s = DemoSession("C9300-48P");
+            string[] two = { "Gi1/0/5", "Gi1/0/6" };
+            Deployer d = new Deployer(s, DeployPlan.ForAction(s.Host, "x", two, "shutdown"));
+            d.Run();
+            Eq(d.Entry.Overall, "ok", "disable ports");
+            Eq(Deployer.Detect(s).Find(delegate(PortStatus p) { return p.Port == "Gi1/0/5"; }).Status, "disabled", "port shows disabled");
+            d = new Deployer(s, DeployPlan.ForAction(s.Host, "x", two, "no shutdown"));
+            d.Run();
+            Ok(Deployer.Detect(s).Find(delegate(PortStatus p) { return p.Port == "Gi1/0/5"; }).Status != "disabled", "port enabled again");
+            d = new Deployer(s, DeployPlan.ForAction(s.Host, "x", two, "switchport mode access", "switchport access vlan 1"));
+            d.Run();
+            Eq(d.Entry.Overall, "ok", "access vlan 1");
+            Ok(Deployer.PortConfig(s, new List<string>(two)).Contains("interface GigabitEthernet1/0/6"), "port configuration");
+            s.Run("configure terminal", 5000);
+            s.Run("interface Gi1/0/5", 5000);
+            Eq(Deployer.Detect(s).Count, 56, "status read from config mode");
+            s.Dispose();
+        }
+
         private static Session DemoSession(string model)
         {
             Host h = new Host();
@@ -391,7 +562,13 @@ namespace Switchsmith
             Store.Settings.WindowW = w;
             Store.Settings.WindowH = h;
             Store.Settings.Maximized = false;
-            if (args.Contains("--samples") && Store.Hosts.Count == 0) { Samples.AddHosts(); Store.SaveHosts(); }
+            if (args.Contains("--samples") && Store.Hosts.Count == 0) 
+            {
+                Samples.AddHosts();
+                string[] places = { "Head office/Floor 1", "Head office/Floor 2", "Head office", "Warehouse" };
+                for (int i = 0; i < Store.Hosts.Count; i++) Store.Hosts[i].Group = Store.EnsureFolder(places[i % places.Length]);
+                Store.SaveHosts();
+            }
             MainForm f = new MainForm(0);
             f.StartPosition = FormStartPosition.Manual;
             f.Location = new Point(-32000 + 10, 10);
@@ -405,6 +582,13 @@ namespace Switchsmith
                 f.Switches.Connect(lab);
                 WaitFor(delegate { Session s = Sessions.For(lab.Id); return s != null && s.State == SessionState.Connected && s.AtPrompt; }, 15000);
                 Pump(800);
+                WaitFor(delegate { return Sessions.StatusTime.ContainsKey(lab.Id) && !Sessions.For(lab.Id).Busy; }, 15000);
+                WaitFor(delegate { return Sessions.Configs.ContainsKey(lab.Id); }, 15000);
+                Pump(400);
+                f.Switches.Visual.SelectPorts(new[] { "Gi1/0/5" });
+                Shot(f, Path.Combine(dir, "visual-one.png"));
+                if (args.Contains("--perf") || args.Contains("--typing")) f.Switches.SetView(false);
+                Pump(300);
                 if (args.Contains("--perf"))
                 {
                     TerminalView tv = FindTerm(f);
@@ -453,6 +637,7 @@ namespace Switchsmith
                     }
                     else Console.WriteLine("TYPING no terminal");
                 }
+                if (args.Contains("--clicks")) { Clicks(f, lab, dir); Sessions.CloseAll(); f.Close(); f.Dispose(); return; }
                 if (args.Contains("--scenario"))
                 {
                     Session ses = Sessions.For(lab.Id);
@@ -504,9 +689,17 @@ namespace Switchsmith
                     {
                         f.SelectTab(t);
                         if (t == 0 && lab != null && Sessions.For(lab.Id) != null) f.Switches.ShowSessionFor(lab.Id);
-                        if (t > 0) f.HideToast();
+                        if (t == 0 && f.Switches.Visual != null) f.Switches.Visual.SelectPorts(Ports.Expand("Gi1/0/3-5", null));
+                        f.HideToast();
                         Pump(350);
                         Shot(f, prefix + t + "-" + new[] { "switches", "deploy", "templates", "settings", "about" }[t] + ".png");
+                        if (t == 0 && f.Switches.Visual != null)
+                        {
+                            f.Switches.SetView(false);
+                            Pump(300);
+                            Shot(f, prefix + "0c-console.png");
+                            f.Switches.SetView(true);
+                        }
                         if (t == 3)
                         {
                             foreach (Control c in AllControls(f)) { ScrollPanel sp = c as ScrollPanel; if (sp != null) sp.ScrollTo(sp.Max); }
@@ -533,6 +726,34 @@ namespace Switchsmith
                     Pump(200);
                     DialogShot(f, new HostDialog(lab), Path.Combine(dir, theme + "-dlg-host.png"));
                     DialogShot(f, new HostDialog(null), Path.Combine(dir, theme + "-dlg-host-new.png"));
+                    L.Lang = args.Contains("--fr") ? "fr" : "en";
+                    Template at = Store.Templates.Find(delegate(Template x) { return x.Ask.Count > 0; });
+                    if (at != null)
+                    {
+                        DialogShot(f, new ValuesForm(at, at.Defaults), Path.Combine(dir, theme + "-dlg-values.png"));
+                        DialogShot(f, new QuickDeployForm(new List<string>(new[] { "Gi1/0/5" })), Path.Combine(dir, theme + "-dlg-quick.png"));
+                    }
+                    DialogShot(f, new ChoiceForm(L.F("importSwitchesTitle", 6), L.T("importSwitchesText"), false), Path.Combine(dir, theme + "-dlg-import-switches.png"));
+                    DialogShot(f, new BackupForm(lab ?? new Host()), Path.Combine(dir, theme + "-dlg-backup.png"));
+                    ConfigFile saved = new ConfigFile(), current = new ConfigFile();
+                    saved.Host = "SW-FLOOR1";
+                    saved.Date = "2026-12-20 14:05";
+                    List<PortStatus> live = new List<PortStatus>();
+                    foreach (DemoIf di in DemoSwitch.Factory("C9300-48P").Ifs)
+                    {
+                        saved.Ports[di.Name] = new List<string>(di.Lines);
+                        current.Ports[di.Name] = new List<string>(di.Lines);
+                        PortStatus ps = new PortStatus();
+                        ps.Port = di.Name;
+                        ps.Status = "connected";
+                        ps.Vlan = di.Name == "Gi1/0/12" ? "trunk" : "10";
+                        live.Add(ps);
+                    }
+                    for (int i = 1; i <= 24; i++) saved.Ports["Gi2/0/" + i] = new List<string>();
+                    for (int i = 5; i <= 12; i++) saved.Ports["Gi1/0/" + i].Add("description Office");
+                    saved.Vlans[50] = "Cameras";
+                    DialogShot(f, new ImportForm(lab ?? new Host(), saved, saved.Against(current), live), Path.Combine(dir, theme + "-dlg-import.png"));
+                    L.Lang = "en";
                     if (lab != null) DialogShot(f, new ChoiceForm(lab), Path.Combine(dir, theme + "-dlg-choice.png"));
                     DialogShot(f, new MessageForm("Deploy now?", "Wifi-Hotspot will be applied to 12 ports on Lab Core 9300:\nGi1/0/3-9, Gi1/0/11\n\nSwitchsmith will type 24 commands.", "rocket_launch", Theme.P.Orange, Theme.P.OrangeSoft, false, "Deploy on 12 ports", "Cancel", false), Path.Combine(dir, theme + "-dlg-confirm.png"));
                     StringBuilder cmds = new StringBuilder();
@@ -560,6 +781,127 @@ namespace Switchsmith
         }
 
         [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+
+        private static void Mouse(Control c, int msg, int x, int y, int keys)
+        {
+            SendMessage(c.Handle, msg, (IntPtr)keys, (IntPtr)((y << 16) | (x & 0xFFFF)));
+        }
+
+        private static void Click(Control c, int x, int y)
+        {
+            Mouse(c, 0x200, x, y, 0);
+            Mouse(c, 0x201, x, y, 1);
+            Mouse(c, 0x202, x, y, 0);
+            Pump(60);
+        }
+
+        private static void Say(bool ok, string name)
+        {
+            Console.WriteLine((ok ? "OK    " : "FAIL  ") + name);
+        }
+
+        private static T Find<T>(Control root, Predicate<T> match) where T : Control
+        {
+            foreach (Control c in AllControls(root)) { T t = c as T; if (t != null && t.Visible && match(t)) return t; }
+            return null;
+        }
+
+        private static int RowY(ItemList list, Predicate<object> match)
+        {
+            return list.Items.FindIndex(match) * Ui.D(35) + Ui.D(17);
+        }
+
+        private static void Idle(Host h)
+        {
+            Pump(300);
+            WaitFor(delegate { Session s = Sessions.For(h.Id); return s != null && !s.Busy; }, 15000);
+            Pump(300);
+        }
+
+        private static void Clicks(MainForm f, Host lab, string dir)
+        {
+            ItemList list = Find<ItemList>(f.Switches, delegate(ItemList l) { return l.CanDrag != null; });
+            Predicate<object> ware = delegate(object o) { FolderRow r = o as FolderRow; return r != null && r.Path == "Warehouse"; };
+            int all = list.Items.Count;
+            int y = RowY(list, ware);
+            Click(list, Ui.D(120), y);
+            Say(list.Items.Count == all && list.SelectedItem is FolderRow, "a click selects a folder without closing it");
+            Click(list, Ui.D(22), y);
+            Say(list.Items.Count == all - 1, "a click on the arrow closes it");
+            Click(list, Ui.D(120), y);
+            Mouse(list, 0x203, Ui.D(120), y, 1);
+            Mouse(list, 0x202, Ui.D(120), y, 0);
+            Pump(80);
+            Say(list.Items.Count == all, "a double click opens it");
+            Host moved = Store.Hosts.Find(delegate(Host h) { return h.Group == "Head office"; });
+            int from = RowY(list, delegate(object o) { return o == moved; });
+            y = RowY(list, ware);
+            Mouse(list, 0x201, Ui.D(120), from, 1);
+            for (int i = 1; i <= 5; i++) { Mouse(list, 0x200, Ui.D(120), from + (y - from) * i / 5, 1); Pump(20); }
+            Mouse(list, 0x202, Ui.D(120), y, 0);
+            Pump(100);
+            Say(moved.Group == "Warehouse", "a switch is dragged into a folder");
+
+            f.Switches.ShowSessionFor(lab.Id);
+            Idle(lab);
+            Btn off = Find<Btn>(f.Switches.Visual, delegate(Btn b) { return b.Text == L.T("portOff"); });
+            Say(off == null, "no port action before a port is picked");
+            Faceplate plate = Find<Faceplate>(f.Switches.Visual, delegate(Faceplate p) { return true; });
+            Click(plate, Ui.D(18), Ui.D(36));
+            Say(f.Switches.Visual.Chosen.Count == 1, "a click picks one port");
+            string port = f.Switches.Visual.Chosen[0];
+            off = Find<Btn>(f.Switches.Visual, delegate(Btn b) { return b.Text == L.T("portOff"); });
+            Click(off, 10, 10);
+            Idle(lab);
+            Say(Sessions.StatusOf(lab.Id)[port].Status == "disabled" && Sessions.ConfigOf(lab.Id, port).Contains("shutdown"), "Disable turns the port off");
+            Shot(f, Path.Combine(dir, "clicks-off.png"));
+            Btn on = Find<Btn>(f.Switches.Visual, delegate(Btn b) { return b.Text == L.T("portOn"); });
+            Click(on, 10, 10);
+            Idle(lab);
+            Say(Sessions.StatusOf(lab.Id)[port].Status != "disabled", "Enable turns it on again");
+            f.Switches.PortAction(Sessions.For(lab.Id), "trunk", new List<string> { port }, Sessions.StatusOf(lab.Id));
+            Idle(lab);
+            Say(PortFacts.Of(Sessions.ConfigOf(lab.Id, port), null).Mode == "trunk", "the mode changes to trunk");
+
+            f.Switches.SetView(false);
+            Sessions.For(lab.Id).UserSend("conf t\rint " + port + "\rdescription From console\rend\r");
+            Pump(900);
+            f.Switches.SetView(true);
+            Idle(lab);
+            Say(PortFacts.Of(Sessions.ConfigOf(lab.Id, port), null).Description == "From console", "console changes show in the visual view");
+
+            Btn deploy = Find<Btn>(f.Switches, delegate(Btn b) { return b.Text == L.T("deploy") && !f.Switches.Visual.Contains(b); });
+            Say(deploy != null, "Deploy stays in the toolbar");
+            Click(deploy, 10, 10);
+            Say(f.Tab == 1, "the toolbar Deploy opens the deploy page");
+            Template wifi = Store.Templates.Find(delegate(Template x) { return x.Name == "Wifi-Hotspot"; });
+            Dictionary<string, string> v = new Dictionary<string, string>(wifi.Defaults, StringComparer.OrdinalIgnoreCase);
+            v["description"] = "Asked value";
+            f.HideToast();
+            f.Deploy.RunNow(lab, new List<string> { port }, wifi, v);
+            WaitFor(delegate { return DeployPage.Run != null && DeployPage.Run.Done; }, 30000);
+            Pump(700);
+            Say(Find<Toast>(f, delegate(Toast t) { return true; }) == null, "no notification over the results");
+            Shot(f, Path.Combine(dir, "clicks-results.png"));
+            f.SelectTab(0);
+            f.Switches.ShowSessionFor(lab.Id);
+            Pump(1200);
+            Idle(lab);
+            Say(PortFacts.Of(Sessions.ConfigOf(lab.Id, port), null).Description == "Asked value", "the asked value is on the port");
+
+            wifi.OnePort = true;
+            f.Deploy.Prepare(lab, new List<string> { "Gi1/0/1", "Gi1/0/2" }, wifi.Id);
+            f.SelectTab(1);
+            f.Deploy.ShowPortsStep();
+            Pump(300);
+            Faceplate pick = Find<Faceplate>(f.Deploy, delegate(Faceplate p) { return p.Selectable; });
+            Say(pick.Single && pick.Selected.Count == 0, "a one port template refuses two ports");
+            pick.SetSelection(new[] { "Gi1/0/1" });
+            Click(pick, Ui.D(18) + Ui.D(42), Ui.D(36));
+            Say(pick.Selected.Count == 1 && !pick.Selected.Contains("Gi1/0/1"), "picking another port replaces the first");
+            Shot(f, Path.Combine(dir, "clicks-oneport.png"));
+            wifi.OnePort = false;
+        }
 
         private static List<Control> AllControls(Control c)
         {

@@ -40,6 +40,11 @@ namespace Switchsmith
         public SessionState State = SessionState.Connecting;
         public string Hostname = "";
         public string CloseReason;
+        public bool Visual = true;
+        public bool ConsoleForLogin;
+        public bool Typed;
+        public volatile bool NeedsInput;
+        private volatile bool enabling;
         public string Status = "";
         public DateTime Started = DateTime.Now;
 
@@ -81,6 +86,7 @@ namespace Switchsmith
             CloseReason = null;
             passwordsSent = enableSent = usersSent = 0;
             hostKeyAsked = enableTried = keyChanged = prepared = false;
+            NeedsInput = false;
             Started = DateTime.Now;
             OpenLog();
             Banner(L.F("connectingTo", Host.Name, Host.Target));
@@ -208,13 +214,14 @@ namespace Switchsmith
                 RawSend(Host.Username + "\r");
                 return;
             }
+            if (fresh && UserRx.IsMatch(lastLine) && lastLine.Length < 40 && Host.Kind != "ssh") NeedsInput = true;
             if (fresh && PasswordRx.IsMatch(lastLine) && lastLine.Length < 80)
             {
                 answeredAbs = curAbs;
                 bool enablePrompt = enableTried && State == SessionState.Connected;
                 if (enablePrompt)
                 {
-                    if (enableSent == 0 && !busy)
+                    if (enableSent == 0 && !enabling)
                     {
                         enableSent++;
                         RawSend(EnableSecret + "\r");
@@ -228,6 +235,7 @@ namespace Switchsmith
                     RawSend(pw + "\r");
                     return;
                 }
+                NeedsInput = true;
                 if (passwordsSent == 1)
                 {
                     passwordsSent++;
@@ -244,6 +252,7 @@ namespace Switchsmith
                     State = SessionState.Connected;
                     Host.LastConnected = DateTime.Now;
                 }
+                NeedsInput = false;
                 Hostname = Cisco.Hostname(trimmed);
                 if (trimmed.EndsWith(">") && !enableTried && EnableSecret.Length > 0 && !busy)
                 {
@@ -287,6 +296,7 @@ namespace Switchsmith
         public void UserSend(string s)
         {
             if (busy) return;
+            Typed = true;
             RawSend(s);
         }
 
@@ -334,8 +344,11 @@ namespace Switchsmith
             lock (logGate) CloseLog();
         }
 
+        private readonly System.Threading.SemaphoreSlim turn = new System.Threading.SemaphoreSlim(1, 1);
+
         public void BeginBusy(string status)
         {
+            turn.Wait();
             busy = true;
             stopRequested = false;
             Status = status;
@@ -346,6 +359,7 @@ namespace Switchsmith
         {
             busy = false;
             Status = "";
+            turn.Release();
             Raise();
         }
 
@@ -407,7 +421,7 @@ namespace Switchsmith
                 if (!nudged && State == SessionState.Connected && (DateTime.Now - lastData).TotalMilliseconds > 1500 && !AtPrompt)
                 {
                     nudged = true;
-                    RawSend("\r");
+                    RawSend("\x15\r");
                 }
                 if (DateTime.Now > end) throw new TimeoutException(L.T("noPrompt"));
                 Thread.Sleep(40);
@@ -416,6 +430,7 @@ namespace Switchsmith
 
         public void Prepare()
         {
+            if (CursorLine.Contains("(")) Run("end", 8000);
             if (prepared) return;
             Run("terminal length 0", 8000);
             Run("terminal width 512", 8000);
@@ -427,6 +442,13 @@ namespace Switchsmith
             string l = CursorLine;
             if (l.EndsWith("#")) return;
             string secret = EnableSecret;
+            enabling = true;
+            try { Enable(secret); }
+            finally { enabling = false; }
+        }
+
+        private void Enable(string secret)
+        {
             long start = Term.CursorAbs;
             RawSend("enable\r");
             DateTime end = DateTime.Now.AddSeconds(10);

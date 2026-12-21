@@ -29,8 +29,13 @@ even on PCs where Smart App Control blocks unsigned `.exe` files. No console win
   pick Lab switch when adding one to practice.
 - Each connection opens in its own tab with a terminal: copy on select, right-click paste, Tab completion,
   `?` help and Ctrl+Shift+6, like PuTTY.
-- On the first connection, Switchsmith asks whether to read the ports from the switch (`show interfaces status`)
-  or let you type them, with ranges such as `Gi1/0/1-48, Te1/1/1-4`.
+- Two views, with a switch at the top of the tab. **Visual** shows the ports of the switch and their state. Click a port
+  to see its description, mode, VLAN, status and configuration, change them with the pen, enable or disable the port,
+  or deploy a template on it. Select several ports with Ctrl or by dragging. **Console** is the terminal.
+- **Folders** organize the list: create them with the folder button, drag switches and folders into them, double-click
+  to open. Right-click a folder or a switch to export it to a file, or to import a file. Passwords are never exported.
+- **Back up** saves the ports and VLANs of a switch, or its whole configuration, to a file. **Import** compares a file
+  with the switch, lists the ports that do not exist on it, and lets you pick the ports to replace.
 - Older switches that only offer old SSH algorithms are handled automatically.
 
 ## Templates
@@ -45,8 +50,11 @@ spanning-tree portfast trunk
 no shutdown
 ```
 
-Values written as `{{vlan}}` are set once in the template. `{{port}}` is replaced by each port name.
-A template can reset the port first with `default interface`.
+Values written as `{{vlan}}` have a default in the template. Turn on **Ask** beside one to be asked for it at each
+deployment. `{{port}}` is replaced by each port name.
+A template can reset the port first with `default interface`, be limited to one port per deployment, and be limited to
+one way of sending: as a range or one port at a time.
+A new install comes with two examples, Wifi-Hotspot and Printer.
 Templates can be exported one by one or all together, and imported on another PC.
 
 ## Deploy

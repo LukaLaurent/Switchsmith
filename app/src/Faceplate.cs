@@ -30,7 +30,11 @@ namespace Switchsmith
         public Dictionary<string, string> Results = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> Messages = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public event Action<string> PortClicked;
+        public event Action<Point> PortMenu;
         public bool Selectable = true;
+        public bool ShowStatus;
+        public bool PickOne;
+        private bool single;
         public event EventHandler SelectionChanged;
         private Slot hover;
         private Slot anchor;
@@ -45,6 +49,16 @@ namespace Switchsmith
             pulse = new Timer();
             pulse.Interval = 60;
             pulse.Tick += delegate { pulseStep = (pulseStep + 1) % 20; Invalidate(); };
+        }
+
+        public bool Single
+        {
+            get { return single; }
+            set
+            {
+                single = value;
+                if (single && Selected.Count > 1) SelectNone();
+            }
         }
 
         private int PortW { get { return D(36); } }
@@ -214,13 +228,45 @@ namespace Switchsmith
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Button != MouseButtons.Left) return;
             Slot s = HitTest(e.Location);
-            if (s == null) return;
+            if (e.Button == MouseButtons.Right && s != null && Selectable && PortMenu != null)
+            {
+                if (!Selected.Contains(s.Name))
+                {
+                    Selected.Clear();
+                    Selected.Add(s.Name);
+                    anchor = s;
+                    Raise();
+                }
+                PortMenu(e.Location);
+                return;
+            }
+            if (e.Button != MouseButtons.Left || s == null) return;
             if (!Selectable)
             {
                 Action<string> pc = PortClicked;
                 if (pc != null) pc(s.Name);
+                return;
+            }
+            if (single)
+            {
+                bool had = Selected.Contains(s.Name);
+                Selected.Clear();
+                if (!had) Selected.Add(s.Name);
+                anchor = s;
+                Raise();
+                return;
+            }
+            if (PickOne && (ModifierKeys & (Keys.Shift | Keys.Control)) == 0)
+            {
+                bool only = Selected.Count == 1 && Selected.Contains(s.Name);
+                Selected.Clear();
+                if (!only) Selected.Add(s.Name);
+                anchor = s;
+                paintAdd = true;
+                painting = !only;
+                Capture = true;
+                Raise();
                 return;
             }
             if ((ModifierKeys & Keys.Shift) != 0 && anchor != null)
@@ -283,6 +329,7 @@ namespace Switchsmith
             HashSet<string> have = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (Slot s in order) have.Add(s.Name);
             foreach (string n in names) if (have.Contains(n)) Selected.Add(n);
+            if (single && Selected.Count > 1) Selected.Clear();
             Invalidate();
         }
 
@@ -321,6 +368,15 @@ namespace Switchsmith
             Color fill = sel ? (hv ? p.OrangeHover : p.Orange) : (hv ? p.HoverFill : p.Surface2);
             Color border = sel ? p.Orange : (hv ? p.Faint : p.Border);
             Color text = sel ? p.OnOrange : (disabled ? p.Faint : p.Text);
+            if (ShowStatus && st != null && !sel)
+            {
+                Color sc = st.Status == "connected" ? p.Success : st.Status == "err-disabled" ? p.Danger : Color.Empty;
+                if (!sc.IsEmpty)
+                {
+                    fill = Theme.Mix(sc, p.Surface, hv ? 0.62f : p.Dark ? 0.72f : 0.8f);
+                    border = sc;
+                }
+            }
             if (result != null && !sel)
             {
                 Color rc = Ui.StatusColor(result);
