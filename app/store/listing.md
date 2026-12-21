@@ -70,6 +70,8 @@ Works with Catalyst switches running IOS or IOS XE. Cisco and Catalyst are trade
 - Roll back: the configuration is saved before each deployment, and one click puts it back
 - Switch templates: commands for the whole switch, such as creating a VLAN
 - Templates can ask for a value at each deployment, and be limited to one port or one method
+- Values can be a list of choices or a number with limits and leading zeros, like Camera - C05
+- The Store version tells you when an update is ready
 - Text fields no longer drift to the right
 
 **Product features**
@@ -79,7 +81,7 @@ Works with Catalyst switches running IOS or IOS XE. Cisco and Catalyst are trade
 - Folders to organize switches, with export and import
 - Back up and import the configuration of ports and VLANs
 - A terminal like PuTTY: copy on select, right-click paste, Tab and ? help
-- Port templates with values asked at each deployment, a live preview, import and export
+- Port templates with values asked at each deployment (text, list or number), a live preview, import and export
 - Deploy on a range, one port at a time or the whole switch, then save to the startup config
 - Roll back a deployment in one click
 - Click the ports on a picture of the switch or type a range
@@ -121,6 +123,8 @@ Fonctionne avec les switchs Catalyst sous IOS ou IOS XE. Cisco et Catalyst sont 
 - Retour en arrière : la configuration est sauvegardée avant chaque déploiement, et un clic la remet
 - Modèles de switch : des commandes pour tout le switch, comme créer un VLAN
 - Les modèles peuvent demander une valeur à chaque déploiement, et être limités à un port ou à une méthode
+- Les valeurs peuvent être une liste de choix ou un nombre avec limites et zéros devant, comme Camera - C05
+- La version du Store te prévient quand une mise à jour est prête
 - Le texte des champs ne glisse plus vers la droite
 
 **Fonctionnalités**
@@ -130,7 +134,7 @@ Fonctionne avec les switchs Catalyst sous IOS ou IOS XE. Cisco et Catalyst sont 
 - Dossiers pour ranger les switchs, avec export et import
 - Sauvegarde et import de la configuration des ports et des VLAN
 - Un terminal comme PuTTY : copie à la sélection, collage au clic droit, Tab et aide avec ?
-- Modèles de port avec valeurs demandées au déploiement, aperçu en direct, import et export
+- Modèles de port avec valeurs demandées au déploiement (texte, liste ou nombre), aperçu en direct, import et export
 - Déploiement par plage, port par port ou sur tout le switch, puis enregistrement dans la startup config
 - Retour en arrière en un clic après un déploiement
 - Clique sur les ports sur l'image du switch ou tape une plage

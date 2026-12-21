@@ -7,8 +7,9 @@ namespace Switchsmith
 {
     internal sealed class ValuesPane : ScrollPanel
     {
-        private readonly List<KeyValuePair<string, TextField>> fields = new List<KeyValuePair<string, TextField>>();
+        private readonly List<KeyValuePair<string, Control>> fields = new List<KeyValuePair<string, Control>>();
         private readonly List<Label> labels = new List<Label>();
+        private Template template;
         public event EventHandler Submit;
 
         public ValuesPane()
@@ -23,25 +24,46 @@ namespace Switchsmith
         public void Load(Template t, Dictionary<string, string> values)
         {
             foreach (Label l in labels) { Content.Controls.Remove(l); l.Dispose(); }
-            foreach (KeyValuePair<string, TextField> kv in fields) { Content.Controls.Remove(kv.Value); kv.Value.Dispose(); }
+            foreach (KeyValuePair<string, Control> kv in fields) { Content.Controls.Remove(kv.Value); kv.Value.Dispose(); }
             labels.Clear();
             fields.Clear();
+            template = t;
             if (t != null)
             {
                 foreach (string v in t.AskedVariables)
                 {
                     string text;
                     if (!values.TryGetValue(v, out text)) text = "";
-                    Label l = Ui.Label(L.Pretty(v), Fonts.Strong(13f * Ui.Sc), Theme.P.Text);
-                    TextField f = new TextField(text, null, null, false, true);
-                    f.Submit += delegate { EventHandler h = Submit; if (h != null) h(this, EventArgs.Empty); };
+                    VarSpec spec = t.Spec(v);
+                    Label l = Ui.Label(Caption(v, spec), Fonts.Strong(13f * Ui.Sc), Theme.P.Text);
+                    Control c;
+                    if (spec.Kind == "list")
+                    {
+                        Dropdown d = new Dropdown();
+                        foreach (string n in spec.Names) d.Items.Add(new DropItem(n, n));
+                        d.SelectValue(spec.Format(text));
+                        if (d.SelectedIndex < 0 && d.Items.Count > 0) d.SelectedIndex = 0;
+                        c = d;
+                    }
+                    else
+                    {
+                        TextField f = new TextField(text, null, spec.Kind == "number" ? "numbers" : null, false, true);
+                        f.Submit += delegate { EventHandler h = Submit; if (h != null) h(this, EventArgs.Empty); };
+                        c = f;
+                    }
                     Content.Controls.Add(l);
-                    Content.Controls.Add(f);
+                    Content.Controls.Add(c);
                     labels.Add(l);
-                    fields.Add(new KeyValuePair<string, TextField>(v, f));
+                    fields.Add(new KeyValuePair<string, Control>(v, c));
                 }
             }
             Lay();
+        }
+
+        private static string Caption(string v, VarSpec spec)
+        {
+            string range = spec.Kind == "number" ? spec.Range : "";
+            return range.Length > 0 ? L.Pretty(v) + "   " + range : L.Pretty(v);
         }
 
         private void Lay()
@@ -50,7 +72,9 @@ namespace Switchsmith
             int w = Width - (need > Height ? Ui.D(16) : 0);
             for (int i = 0; i < fields.Count; i++)
             {
-                labels[i].Location = new Point(0, i * Ui.D(74));
+                labels[i].AutoSize = false;
+                labels[i].AutoEllipsis = true;
+                labels[i].Bounds = new Rectangle(0, i * Ui.D(74), w, Ui.D(22));
                 fields[i].Value.Bounds = new Rectangle(0, i * Ui.D(74) + Ui.D(24), w, Ui.D(40));
             }
             SetContentHeight(need);
@@ -64,27 +88,120 @@ namespace Switchsmith
 
         public bool Read(Dictionary<string, string> into)
         {
-            TextField bad = null;
-            foreach (KeyValuePair<string, TextField> kv in fields)
+            Control bad = null;
+            for (int i = 0; i < fields.Count; i++)
             {
-                string v = kv.Value.Text.Trim();
-                if (v.Length == 0)
-                {
-                    kv.Value.Error = true;
-                    kv.Value.Invalidate();
-                    if (bad == null) bad = kv.Value;
-                }
+                KeyValuePair<string, Control> kv = fields[i];
+                VarSpec spec = template.Spec(kv.Key);
+                Dropdown d = kv.Value as Dropdown;
+                TextField f = kv.Value as TextField;
+                string v = d != null ? (d.Value as string ?? "") : f.Text.Trim();
+                string problem = v.Length == 0 ? L.T("valueNeeded") : spec.Check(v);
+                labels[i].Text = problem == null ? Caption(kv.Key, spec) : L.Pretty(kv.Key) + "   " + problem;
+                labels[i].ForeColor = problem == null ? Theme.P.Text : Theme.P.Danger;
+                if (f != null) { f.Error = problem != null; f.Invalidate(); }
+                if (problem != null && bad == null) bad = kv.Value;
                 into[kv.Key] = v;
             }
-            if (bad != null) bad.Box.Focus();
+            if (bad is TextField) ((TextField)bad).Box.Focus();
+            else if (bad != null) bad.Focus();
             return bad == null;
         }
 
         public void FocusFirst()
         {
             if (fields.Count == 0) return;
-            fields[0].Value.Box.Focus();
-            fields[0].Value.Box.SelectAll();
+            TextField f = fields[0].Value as TextField;
+            if (f == null) { fields[0].Value.Focus(); return; }
+            f.Box.Focus();
+            f.Box.SelectAll();
+        }
+    }
+
+    internal sealed class VarForm : DialogForm
+    {
+        private readonly Segmented kind, digits;
+        private readonly CodeBox choices;
+        private readonly TextField min, max;
+        private readonly Label choicesHint, minLabel, maxLabel, digitsLabel, digitsHint, problem;
+        public VarSpec Spec;
+
+        public VarForm(string name, VarSpec s) : base(L.F("varTitle", L.Pretty(name)), "tune", 520, 460)
+        {
+            int x = Ui.D(24), w = Ui.D(472);
+            AddLabel(Body, L.T("varKind"), x, Ui.D(18), w, true);
+            kind = new Segmented(new[] { L.T("kindText"), L.T("kindList"), L.T("kindNumber") }, new[] { "edit", "list", "numbers" }, s.Kind == "list" ? 1 : s.Kind == "number" ? 2 : 0);
+            kind.Location = new Point(x, Ui.D(44));
+            kind.Changed += delegate { ShowKind(); };
+            Body.Controls.Add(kind);
+            int y = Ui.D(100);
+            choicesHint = AddLabel(Body, L.F("varChoices", name), x, y, w, false);
+            choices = new CodeBox(string.Join("\n", s.Choices.ToArray()), false);
+            choices.Highlight = false;
+            choices.Bounds = new Rectangle(x, choicesHint.Bottom + Ui.D(8), w, Ui.D(150));
+            Body.Controls.Add(choices);
+            minLabel = AddLabel(Body, L.T("varMin"), x, y, Ui.D(140), true);
+            min = new TextField(s.Min.HasValue ? s.Min.Value.ToString() : "", L.T("phNone"), null, false, true);
+            min.Bounds = new Rectangle(x, y + Ui.D(26), Ui.D(140), Ui.D(40));
+            Body.Controls.Add(min);
+            maxLabel = AddLabel(Body, L.T("varMax"), x + Ui.D(156), y, Ui.D(140), true);
+            max = new TextField(s.Max.HasValue ? s.Max.Value.ToString() : "", L.T("phNone"), null, false, true);
+            max.Bounds = new Rectangle(x + Ui.D(156), y + Ui.D(26), Ui.D(140), Ui.D(40));
+            Body.Controls.Add(max);
+            digitsLabel = AddLabel(Body, L.T("varDigits"), x, y + Ui.D(86), w, true);
+            digits = new Segmented(new[] { L.T("digitsAny"), "2", "3", "4" }, Math.Max(0, Math.Min(3, s.Digits - 1)));
+            digits.Location = new Point(x, y + Ui.D(112));
+            Body.Controls.Add(digits);
+            digitsHint = AddLabel(Body, L.T("varDigitsHint"), x, digits.Bottom + Ui.D(8), w, false);
+            problem = AddLabel(Body, "", x, choices.Bottom + Ui.D(10), w, false);
+            problem.ForeColor = Theme.P.Danger;
+            Height = HeaderH + FooterH + problem.Bottom + Ui.D(14);
+            AddButton(L.T("cancel"), null, BtnKind.Secondary, DialogResult.Cancel);
+            AddButton(L.T("save"), "check", BtnKind.Primary, delegate { Accept(); });
+            ShowKind();
+        }
+
+        private void ShowKind()
+        {
+            bool list = kind.SelectedIndex == 1, number = kind.SelectedIndex == 2;
+            choicesHint.Visible = choices.Visible = list;
+            foreach (Control c in new Control[] { minLabel, min, maxLabel, max, digitsLabel, digits, digitsHint }) c.Visible = number;
+            problem.Text = "";
+        }
+
+        private bool Whole(TextField f, out int? value)
+        {
+            value = null;
+            string t = f.Text.Trim();
+            if (t.Length == 0) return true;
+            int n;
+            if (!int.TryParse(t, out n)) { f.Error = true; f.Invalidate(); return false; }
+            value = n;
+            return true;
+        }
+
+        private void Accept()
+        {
+            VarSpec s = new VarSpec();
+            s.Kind = kind.SelectedIndex == 1 ? "list" : kind.SelectedIndex == 2 ? "number" : "text";
+            if (s.Kind == "list")
+            {
+                foreach (string l in choices.Text.Replace("\r", "").Split('\n'))
+                    if (VarSpec.NameOf(l).Length > 0 && !s.Names.Contains(VarSpec.NameOf(l))) s.Choices.Add(l.Trim());
+                if (s.Choices.Count == 0) { problem.Text = L.T("varNoChoices"); return; }
+            }
+            if (s.Kind == "number")
+            {
+                int? a, b;
+                if (!Whole(min, out a) || !Whole(max, out b)) { problem.Text = L.T("numberNeeded"); return; }
+                if (a.HasValue && b.HasValue && a.Value > b.Value) { problem.Text = L.T("varBadRange"); return; }
+                s.Min = a;
+                s.Max = b;
+                s.Digits = digits.SelectedIndex == 0 ? 0 : digits.SelectedIndex + 1;
+            }
+            Spec = s;
+            DialogResult = DialogResult.OK;
+            Close();
         }
     }
 

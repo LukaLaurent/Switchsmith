@@ -25,6 +25,7 @@ namespace Switchsmith
         private Segmented method, portCount, scope;
         private int wantedMethod;
         private ScrollPanel varScroll;
+        private readonly Dictionary<string, VarSpec> specs = new Dictionary<string, VarSpec>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Toggle> askToggles = new Dictionary<string, Toggle>(StringComparer.OrdinalIgnoreCase);
         private ColorPicker colors;
         private Dropdown iconPick;
@@ -339,7 +340,9 @@ namespace Switchsmith
                 askLabel.Location = new Point(vw - askLabel.Width, vy);
                 ask.Location = new Point(vw - ask.Width, vy + D(27));
                 lab.Bounds = new Rectangle(0, vy, Math.Max(D(40), askLabel.Left - D(8)), D(20));
-                kv.Value.Bounds = new Rectangle(0, vy + D(22), ask.Left - D(10), D(38));
+                Control tune = varScroll.Content.Controls["t_" + kv.Key];
+                tune.Location = new Point(ask.Left - D(8) - tune.Width, vy + D(22) + (D(38) - tune.Height) / 2);
+                kv.Value.Bounds = new Rectangle(0, vy + D(22), tune.Left - D(4), D(38));
                 vy += D(72);
             }
             varScroll.SetContentHeight(vneed);
@@ -375,6 +378,8 @@ namespace Switchsmith
             reset.Checked = editing.ResetFirst;
             wantedMethod = editing.Method == "range" ? 1 : editing.Method == "single" ? 2 : 0;
             portCount.SelectedIndex = editing.OnePort ? 1 : 0;
+            specs.Clear();
+            foreach (KeyValuePair<string, VarSpec> kv in editing.Specs) specs[kv.Key] = kv.Value.Clone();
             scope.SelectedIndex = editing.ForSwitch ? 1 : 0;
             ShowScope();
             colors.Selected = editing.Color;
@@ -426,7 +431,7 @@ namespace Switchsmith
         {
             foreach (KeyValuePair<string, TextField> kv in varFields)
             {
-                foreach (Control c in new Control[] { varScroll.Content.Controls["l_" + kv.Key], varScroll.Content.Controls["a_" + kv.Key], askToggles[kv.Key], kv.Value })
+                foreach (Control c in new Control[] { varScroll.Content.Controls["l_" + kv.Key], varScroll.Content.Controls["a_" + kv.Key], varScroll.Content.Controls["t_" + kv.Key], askToggles[kv.Key], kv.Value })
                 {
                     varScroll.Content.Controls.Remove(c);
                     c.Dispose();
@@ -453,7 +458,7 @@ namespace Switchsmith
                 {
                     string def;
                     if (!keep.TryGetValue(v, out def) && !editing.Defaults.TryGetValue(v, out def)) def = "";
-                    Label lab = Ui.Label(L.Pretty(v), Fonts.Strong(12.5f * Ui.Sc), Theme.P.Text);
+                    Label lab = Ui.Label(VarCaption(v), Fonts.Strong(12.5f * Ui.Sc), Theme.P.Text);
                     lab.Name = "l_" + v;
                     lab.AutoSize = false;
                     lab.AutoEllipsis = true;
@@ -466,6 +471,11 @@ namespace Switchsmith
                     ask.Tip = L.T("askTip");
                     Tips.Set(askLabel, L.T("askTip"));
                     varScroll.Content.Controls.Add(ask);
+                    string name = v;
+                    Btn tune = new Btn(null, "tune", BtnKind.Ghost, delegate { EditVar(name); }).Small();
+                    tune.Name = "t_" + v;
+                    tune.Tip = L.T("varTypeTip");
+                    varScroll.Content.Controls.Add(tune);
                     askToggles[v] = ask;
                     TextField f = new TextField(def, L.T("phDefault"), null, false, true);
                     f.Changed += delegate { Changed(); };
@@ -478,6 +488,30 @@ namespace Switchsmith
             else varsEmpty.Text = L.T("variablesNone");
             Lay();
         }
+
+        private string VarCaption(string v)
+        {
+            VarSpec s;
+            if (!specs.TryGetValue(v, out s) || s.Kind == "text") return L.Pretty(v);
+            return L.Pretty(v) + "   " + L.T(s.Kind == "list" ? "kindList" : "kindNumber");
+        }
+
+        private void EditVar(string v)
+        {
+            VarSpec s;
+            if (!specs.TryGetValue(v, out s)) s = new VarSpec();
+            using (VarForm f = new VarForm(v, s))
+            {
+                if (f.ShowDialog(main) != DialogResult.OK) return;
+                specs[v] = f.Spec;
+            }
+            TextField field = varFields[v];
+            if (f2(v) && specs[v].Check(field.Text) != null) field.Text = specs[v].Names[0];
+            varScroll.Content.Controls["l_" + v].Text = VarCaption(v);
+            Changed();
+        }
+
+        private bool f2(string v) { return specs[v].Kind == "list"; }
 
         private Dictionary<string, string> Values()
         {
@@ -493,14 +527,14 @@ namespace Switchsmith
             List<string> lines = new List<string>();
             if (t.ForSwitch)
             {
-                foreach (string l in t.Lines) lines.Add(Cisco.Render(l, Values(), ""));
+                foreach (string l in t.Lines) lines.Add(Cisco.Render(l, t.Resolve(Values()), ""));
                 preview.Text = string.Join("\n", lines.ToArray());
                 FitPreview();
                 return;
             }
             string where = t.ForcedMode == "single" ? "Gi1/0/1" : "range Gi1/0/1-4";
             lines.Add("interface " + where);
-            Dictionary<string, string> vals = Values();
+            Dictionary<string, string> vals = t.Resolve(Values());
             foreach (string l in t.Lines) lines.Add(" " + Cisco.Render(l, vals, "Gi1/0/1"));
             lines.Add(" exit");
             if (t.ResetFirst) lines.Insert(0, "default interface " + where);
@@ -536,6 +570,12 @@ namespace Switchsmith
             foreach (KeyValuePair<string, Toggle> kv in askToggles) if (kv.Value.Checked) t.Ask.Add(kv.Key);
             t.Defaults.Clear();
             foreach (KeyValuePair<string, string> kv in Values()) if (kv.Value.Length > 0) t.Defaults[kv.Key] = kv.Value;
+            t.Specs.Clear();
+            foreach (string v in Cisco.Variables(t.Body))
+            {
+                VarSpec s;
+                if (specs.TryGetValue(v, out s) && s.Kind != "text") t.Specs[v] = s.Clone();
+            }
             return t;
         }
 
@@ -561,6 +601,14 @@ namespace Switchsmith
                     body.Text = "configure terminal\n" + t.Body + "\nend";
                     t = Current();
                 }
+            }
+            foreach (KeyValuePair<string, VarSpec> kv in t.Specs)
+            {
+                string def;
+                string wrong = t.Defaults.TryGetValue(kv.Key, out def) ? kv.Value.Check(def) : null;
+                if (wrong == null) continue;
+                main.Notify(L.F("badDefault", L.Pretty(kv.Key), wrong), "warn");
+                return false;
             }
             string bad = t.ForSwitch ? null : BadLine(t);
             if (bad != null && !Dialogs.Ask(main, L.T("checkCommands"), L.F("badLineText", bad), L.T("saveAnyway"), L.T("cancel"), "warning", false)) return false;

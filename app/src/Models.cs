@@ -106,6 +106,7 @@ namespace Switchsmith
         public bool ForSwitch;
         public Dictionary<string, string> Defaults = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> Ask = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, VarSpec> Specs = new Dictionary<string, VarSpec>(StringComparer.OrdinalIgnoreCase);
         public DateTime Modified = DateTime.Now;
 
         public JObj ToJson()
@@ -119,6 +120,9 @@ namespace Switchsmith
             List<object> ask = new List<object>();
             foreach (string a in Ask) ask.Add(a);
             o["ask"] = ask;
+            JObj kinds = new JObj();
+            foreach (KeyValuePair<string, VarSpec> kv in Specs) if (kv.Value.Kind != "text") kinds[kv.Key] = kv.Value.ToJson();
+            o["kinds"] = kinds;
             o["method"] = Method;
             o["onePort"] = OnePort;
             o["scope"] = ForSwitch ? "switch" : "port";
@@ -134,6 +138,11 @@ namespace Switchsmith
             t.ResetFirst = o.Bool("resetFirst", false);
             foreach (KeyValuePair<string, object> kv in o.Obj("defaults")) t.Defaults[kv.Key] = Convert.ToString(kv.Value, CultureInfo.InvariantCulture);
             foreach (string a in o.Strs("ask")) t.Ask.Add(a);
+            foreach (KeyValuePair<string, object> kv in o.Obj("kinds"))
+            {
+                JObj j = kv.Value as JObj;
+                if (j != null) t.Specs[kv.Key] = VarSpec.FromJson(j);
+            }
             string method = o.Str("method", "both");
             t.Method = method == "range" || method == "single" ? method : "both";
             t.OnePort = o.Bool("onePort", false);
@@ -162,6 +171,25 @@ namespace Switchsmith
             get { return Cisco.Variables(Body).FindAll(delegate(string v) { return Ask.Contains(v); }); }
         }
 
+        public VarSpec Spec(string name)
+        {
+            VarSpec s;
+            return Specs.TryGetValue(name, out s) ? s : new VarSpec();
+        }
+
+        public Dictionary<string, string> Resolve(Dictionary<string, string> values)
+        {
+            Dictionary<string, string> d = new Dictionary<string, string>(values ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, VarSpec> kv in Specs)
+            {
+                string v;
+                if (!d.TryGetValue(kv.Key, out v)) continue;
+                d[kv.Key] = kv.Value.Format(v);
+                if (kv.Value.Kind == "list") d[kv.Key + ".code"] = kv.Value.Code(v);
+            }
+            return d;
+        }
+
         public string MissingValue(Dictionary<string, string> values)
         {
             foreach (string v in Cisco.Variables(Body))
@@ -185,6 +213,102 @@ namespace Switchsmith
                 }
                 return r;
             }
+        }
+    }
+
+    internal sealed class VarSpec
+    {
+        public string Kind = "text";
+        public List<string> Choices = new List<string>();
+        public int? Min, Max;
+        public int Digits;
+
+        public JObj ToJson()
+        {
+            JObj o = new JObj();
+            o["kind"] = Kind;
+            if (Kind == "list") o["choices"] = new List<object>(Choices.ToArray());
+            if (Kind == "number")
+            {
+                if (Min.HasValue) o["min"] = Min.Value;
+                if (Max.HasValue) o["max"] = Max.Value;
+                o["digits"] = Digits;
+            }
+            return o;
+        }
+
+        public static VarSpec FromJson(JObj o)
+        {
+            VarSpec s = new VarSpec();
+            string k = o.Str("kind", "text");
+            s.Kind = k == "list" || k == "number" ? k : "text";
+            foreach (string c in o.Strs("choices")) if (c.Trim().Length > 0) s.Choices.Add(c.Trim());
+            if (o.ContainsKey("min")) s.Min = o.Int("min", 0);
+            if (o.ContainsKey("max")) s.Max = o.Int("max", 0);
+            s.Digits = Math.Max(0, Math.Min(6, o.Int("digits", 0)));
+            return s;
+        }
+
+        public VarSpec Clone() { return FromJson(Json.ParseObj(Json.Write(ToJson()))); }
+
+        public static string NameOf(string choice)
+        {
+            int i = choice.IndexOf('=');
+            return (i < 0 ? choice : choice.Substring(0, i)).Trim();
+        }
+
+        public static string CodeOf(string choice)
+        {
+            int i = choice.IndexOf('=');
+            return i < 0 ? choice.Trim() : choice.Substring(i + 1).Trim();
+        }
+
+        public List<string> Names { get { return Choices.ConvertAll(delegate(string c) { return NameOf(c); }); } }
+
+        private string Find(string value)
+        {
+            return Choices.Find(delegate(string c) { return string.Equals(NameOf(c), (value ?? "").Trim(), StringComparison.CurrentCultureIgnoreCase); });
+        }
+
+        public string Check(string value)
+        {
+            value = (value ?? "").Trim();
+            if (value.Length == 0) return null;
+            if (Kind == "list") return Find(value) == null ? L.T("notInList") : null;
+            if (Kind != "number") return null;
+            int n;
+            if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out n)) return L.T("numberNeeded");
+            if (Min.HasValue && n < Min.Value) return L.F("numberMin", Min.Value);
+            if (Max.HasValue && n > Max.Value) return L.F("numberMax", Max.Value);
+            return null;
+        }
+
+        public string Range
+        {
+            get
+            {
+                if (Min.HasValue && Max.HasValue) return L.F("numberRange", Min.Value, Max.Value);
+                if (Min.HasValue) return L.F("numberMin", Min.Value);
+                if (Max.HasValue) return L.F("numberMax", Max.Value);
+                return "";
+            }
+        }
+
+        public string Format(string value)
+        {
+            value = (value ?? "").Trim();
+            if (Kind == "list") { string c = Find(value); return c == null ? value : NameOf(c); }
+            int n;
+            if (Kind != "number" || !int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out n)) return value;
+            string s = Math.Abs(n).ToString(CultureInfo.InvariantCulture);
+            if (Digits > 0) s = s.PadLeft(Digits, '0');
+            return n < 0 ? "-" + s : s;
+        }
+
+        public string Code(string value)
+        {
+            string c = Find(value);
+            return c == null ? (value ?? "").Trim() : CodeOf(c);
         }
     }
 

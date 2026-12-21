@@ -29,7 +29,8 @@ $version = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
 $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$refs = 'System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Security.dll'
+$meta = Join-Path $env:WINDIR 'System32\WinMetadata'
+$refs = @('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Security.dll', (Join-Path $fw 'System.Runtime.dll'), (Join-Path $meta 'Windows.Foundation.winmd'), (Join-Path $meta 'Windows.Services.winmd'))
 $sources = @(Get-ChildItem (Join-Path $app 'src') -Filter *.cs) + @(Get-ChildItem $store -Filter *.cs) | ForEach-Object { $_.FullName }
 $exe = Join-Path $stage 'Switchsmith.exe'
 & (Join-Path $fw 'csc.exe') /nologo /target:winexe /platform:x64 /optimize+ /langversion:5 /warn:4 "/out:$exe" "/win32icon:$(Join-Path $root 'assets\icon.ico')" ($refs | ForEach-Object { "/reference:$_" }) $sources

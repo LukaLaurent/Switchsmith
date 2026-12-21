@@ -13,7 +13,7 @@ namespace Switchsmith
     internal static class Cisco
     {
         public static readonly Regex PromptRx = new Regex(@"^([A-Za-z0-9_.:\-/]{1,64})(\((config[^)]*)\))?([>#])\s?$", RegexOptions.Compiled);
-        private static readonly Regex VarRx = new Regex(@"\{\{\s*([A-Za-z_][A-Za-z0-9_\-]*)\s*\}\}", RegexOptions.Compiled);
+        private static readonly Regex VarRx = new Regex(@"\{\{\s*([A-Za-z_][A-Za-z0-9_\-]*)(\.code)?\s*\}\}", RegexOptions.Compiled);
         private static readonly string[] StatusWords = { "connected", "notconnect", "disabled", "err-disabled", "inactive", "monitoring", "suspended", "sfpAbsent", "xcvrAbsent", "noXcvr", "faulty", "notpresent", "routed" };
 
         public static bool IsPrompt(string line)
@@ -164,7 +164,8 @@ namespace Switchsmith
                 string n = m.Groups[1].Value;
                 if (string.Equals(n, "port", StringComparison.OrdinalIgnoreCase)) return port ?? "";
                 string v;
-                if (values != null && values.TryGetValue(n, out v)) return v ?? "";
+                if (values != null && values.TryGetValue(n + m.Groups[2].Value, out v)) return v ?? "";
+                if (values != null && m.Groups[2].Success && values.TryGetValue(n, out v)) return v ?? "";
                 return "";
             });
         }

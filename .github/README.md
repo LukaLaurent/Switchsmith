@@ -52,6 +52,9 @@ no shutdown
 
 Values written as `{{vlan}}` have a default in the template. Turn on **Ask** beside one to be asked for it at each
 deployment. `{{port}}` is replaced by each port name.
+The settings button beside a value makes it a list (pick one of your choices) or a number (with a minimum, a maximum
+and a number of digits, so 5 can become 05). A list choice written `Camera = C` also gives `{{name.code}}`, here C, so
+`description {{equipment}} - {{equipment.code}}{{number}}` becomes `Camera - C05`.
 A template can reset the port first with `default interface`, be limited to one port per deployment, and be limited to
 one way of sending: as a range or one port at a time.
 

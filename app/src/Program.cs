@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Switchsmith")]
-[assembly: AssemblyVersion("1.3.1.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
 
 namespace Switchsmith
 {
@@ -21,6 +21,8 @@ namespace Switchsmith
         internal static string Root;
         internal static bool IsExe;
         internal static string PackageFamily;
+        internal static Action<MainForm> Ready;
+
         internal static bool Packaged { get { return PackageFamily != null; } }
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern int GetCurrentPackageFamilyName(ref uint length, StringBuilder name);
@@ -228,7 +230,7 @@ namespace Switchsmith
                     }
                     else if (!Packaged) Install.Refresh();
                     MainForm form = new MainForm(0);
-                    form.Shown += delegate { CloseSplash(); };
+                    form.Shown += delegate { CloseSplash(); if (Ready != null) Ready(form); };
                     Thread watcher = new Thread(delegate()
                     {
                         try

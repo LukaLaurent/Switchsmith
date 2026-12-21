@@ -448,7 +448,7 @@ namespace Switchsmith
             base.OnMouseWheel(e);
         }
 
-        private static readonly Regex Var = new Regex(@"\{\{\s*[A-Za-z_][A-Za-z0-9_\-]*\s*\}\}", RegexOptions.Compiled);
+        private static readonly Regex Var = new Regex(@"\{\{\s*[A-Za-z_][A-Za-z0-9_\-]*(\.code)?\s*\}\}", RegexOptions.Compiled);
         private static readonly Regex Comment = new Regex(@"(?m)^\s*!.*$", RegexOptions.Compiled);
         private static readonly Regex Neg = new Regex(@"(?m)^\s*(no|default)\b", RegexOptions.Compiled);
         private static readonly Regex Err = new Regex(@"(?m)^\s*%.*$", RegexOptions.Compiled);

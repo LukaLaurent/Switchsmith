@@ -324,6 +324,35 @@ namespace Switchsmith
             Dictionary<string, string> v = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             v["vlan"] = "2";
             Eq(t.MissingValue(v), "wifi_desc", "missing value");
+            Template cam = new Template();
+            cam.Body = "description {{equipment}} - {{equipment.code}}{{number}}";
+            VarSpec list = new VarSpec();
+            list.Kind = "list";
+            list.Choices.AddRange(new[] { "Camera = C", "Haut-parleur = HP", "Visiophone" });
+            VarSpec num = new VarSpec();
+            num.Kind = "number";
+            num.Min = 1;
+            num.Max = 99;
+            num.Digits = 2;
+            cam.Specs["equipment"] = list;
+            cam.Specs["number"] = num;
+            cam = Template.FromJson(Json.ParseObj(Json.Write(cam.ToJson())));
+            Eq(string.Join(",", Cisco.Variables(cam.Body).ToArray()), "equipment,number", "code is not a new value");
+            Ok(cam.Spec("number").Max == 99 && cam.Spec("number").Digits == 2 && cam.Spec("equipment").Choices.Count == 3, "value kinds saved");
+            Dictionary<string, string> cv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            cv["equipment"] = "camera";
+            cv["number"] = "5";
+            Eq(Cisco.Render(cam.Body, cam.Resolve(cv), ""), "description Camera - C05", "list code and digits");
+            cv["equipment"] = "Visiophone";
+            cv["number"] = "13";
+            Eq(Cisco.Render(cam.Body, cam.Resolve(cv), ""), "description Visiophone - Visiophone13", "choice without code");
+            Ok(list.Check("Fax") != null && list.Check("haut-parleur") == null, "list check");
+            Ok(num.Check("0") != null && num.Check("100") != null && num.Check("x") != null && num.Check("42") == null, "number check");
+            Eq(DeployPlan.FromTemplate(new Host(), cam, cv, new[] { "Gi1/0/1" }, "single").Lines["Gi1/0/1"][0], "description Visiophone - Visiophone13", "deploy uses kinds");
+            Template plain = new Template();
+            plain.Body = "description {{x.code}}";
+            cv["x"] = "free";
+            Eq(Cisco.Render(plain.Body, plain.Resolve(cv), ""), "description free", "code of a text value");
             Template old = Template.FromJson(Json.ParseObj("{\"name\":\"x\",\"body\":\"shutdown\"}"));
             Ok(old.Method == "both" && !old.OnePort && old.Ask.Count == 0, "older template file");
         }
@@ -831,6 +860,7 @@ namespace Switchsmith
                         Shot(f, Path.Combine(dir, theme + "-stack-ports.png"));
                     }
                     DialogShot(f, new MessageForm("Could not read the ports", "The switch did not show its prompt in time.", null, Color.Empty, Color.Empty, true, "OK", null, false), Path.Combine(dir, theme + "-dlg-problem.png"));
+                    DialogShot(f, new MessageForm(L.T("updateTitle"), L.T("updateText"), "download", Theme.P.Orange, Theme.P.OrangeSoft, false, L.T("updateNow"), L.T("later"), false), Path.Combine(dir, theme + "-dlg-update.png"));
                 }
             }
             Sessions.CloseAll();
@@ -932,6 +962,62 @@ namespace Switchsmith
             Say(Find<EmptyState>(f.Switches, delegate(EmptyState x) { return true; }) != null, "an empty folder says so");
             Store.DeleteFolder("Empty");
             Store.SaveHosts();
+
+            Template video = new Template();
+            video.Name = "Videosurveillance";
+            video.Icon = "videocam";
+            video.Body = "description {{equipment}} - {{equipment.code}}{{number}}\nswitchport mode access\nswitchport access vlan 40";
+            VarSpec eq = new VarSpec();
+            eq.Kind = "list";
+            eq.Choices.AddRange(new[] { "Camera = C", "Haut-parleur = HP", "Visiophone = V" });
+            VarSpec nb = new VarSpec();
+            nb.Kind = "number";
+            nb.Min = 1;
+            nb.Max = 99;
+            nb.Digits = 2;
+            video.Specs["equipment"] = eq;
+            video.Specs["number"] = nb;
+            video.Ask.Add("equipment");
+            video.Ask.Add("number");
+            video.Defaults["equipment"] = "Camera";
+            Store.Templates.Add(video);
+            Store.SaveTemplates();
+            DialogShot(f, new ValuesForm(video, video.Defaults), Path.Combine(dir, "clicks-values-kinds.png"));
+            ValuesForm vf = new ValuesForm(video, video.Defaults);
+            vf.StartPosition = FormStartPosition.Manual;
+            vf.Location = new Point(-32000 + 10, 10);
+            vf.ShowInTaskbar = false;
+            vf.Show(f);
+            Pump(300);
+            ValuesPane vp = Find<ValuesPane>(vf, delegate(ValuesPane x) { return true; });
+            TextField numField = Find<TextField>(vp, delegate(TextField x) { return true; });
+            Dictionary<string, string> got = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            numField.Text = "150";
+            Say(!vp.Read(got), "a number above the maximum is refused");
+            numField.Text = "7";
+            Say(vp.Read(got) && got["equipment"] == "Camera" && got["number"] == "7", "a list choice and a number are read");
+            vf.Close();
+            vf.Dispose();
+            DialogShot(f, new VarForm("number", nb), Path.Combine(dir, "clicks-var-number.png"));
+            using (VarForm lf = new VarForm("equipment", eq))
+            {
+                CodeBox cb = (CodeBox)AllControls(lf).Find(delegate(Control x) { return x is CodeBox; });
+                Say(cb.Text == "Camera = C\nHaut-parleur = HP\nVisiophone = V", "the list dialog shows the choices");
+            }
+            DialogShot(f, new VarForm("equipment", eq), Path.Combine(dir, "clicks-var-list.png"));
+            f.SelectTab(2);
+            f.Templates.Select(video.Id);
+            Pump(400);
+            Shot(f, Path.Combine(dir, "clicks-video-template.png"));
+            f.SelectTab(1);
+            f.Deploy.RunNow(lab, new List<string> { "Gi1/0/20" }, video, got);
+            WaitFor(delegate { return DeployPage.Run != null && DeployPage.Run.Done; }, 30000);
+            Pump(500);
+            f.SelectTab(0);
+            f.Switches.ShowSessionFor(lab.Id);
+            Pump(1200);
+            Idle(lab);
+            Say(PortFacts.Of(Sessions.ConfigOf(lab.Id, "Gi1/0/20"), null).Description == "Camera - C07", "the port gets Camera - C07");
 
             f.Switches.ShowSessionFor(lab.Id);
             Idle(lab);

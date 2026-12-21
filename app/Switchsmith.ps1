@@ -113,7 +113,7 @@ namespace Switchsmith
     internal static class Cisco
     {
         public static readonly Regex PromptRx = new Regex(@"^([A-Za-z0-9_.:\-/]{1,64})(\((config[^)]*)\))?([>#])\s?$", RegexOptions.Compiled);
-        private static readonly Regex VarRx = new Regex(@"\{\{\s*([A-Za-z_][A-Za-z0-9_\-]*)\s*\}\}", RegexOptions.Compiled);
+        private static readonly Regex VarRx = new Regex(@"\{\{\s*([A-Za-z_][A-Za-z0-9_\-]*)(\.code)?\s*\}\}", RegexOptions.Compiled);
         private static readonly string[] StatusWords = { "connected", "notconnect", "disabled", "err-disabled", "inactive", "monitoring", "suspended", "sfpAbsent", "xcvrAbsent", "noXcvr", "faulty", "notpresent", "routed" };
 
         public static bool IsPrompt(string line)
@@ -264,7 +264,8 @@ namespace Switchsmith
                 string n = m.Groups[1].Value;
                 if (string.Equals(n, "port", StringComparison.OrdinalIgnoreCase)) return port ?? "";
                 string v;
-                if (values != null && values.TryGetValue(n, out v)) return v ?? "";
+                if (values != null && values.TryGetValue(n + m.Groups[2].Value, out v)) return v ?? "";
+                if (values != null && m.Groups[2].Success && values.TryGetValue(n, out v)) return v ?? "";
                 return "";
             });
         }
@@ -3005,6 +3006,7 @@ namespace Switchsmith
 
         public static DeployPlan FromTemplate(Host host, Template t, Dictionary<string, string> values, IEnumerable<string> ports, string mode)
         {
+            values = t.Resolve(values);
             DeployPlan p = new DeployPlan();
             p.Host = host;
             p.TemplateName = t.Name;
@@ -6159,7 +6161,7 @@ namespace Switchsmith
             base.OnMouseWheel(e);
         }
 
-        private static readonly Regex Var = new Regex(@"\{\{\s*[A-Za-z_][A-Za-z0-9_\-]*\s*\}\}", RegexOptions.Compiled);
+        private static readonly Regex Var = new Regex(@"\{\{\s*[A-Za-z_][A-Za-z0-9_\-]*(\.code)?\s*\}\}", RegexOptions.Compiled);
         private static readonly Regex Comment = new Regex(@"(?m)^\s*!.*$", RegexOptions.Compiled);
         private static readonly Regex Neg = new Regex(@"(?m)^\s*(no|default)\b", RegexOptions.Compiled);
         private static readonly Regex Err = new Regex(@"(?m)^\s*%.*$", RegexOptions.Compiled);
@@ -7522,6 +7524,31 @@ namespace Switchsmith
 
             { "newFolder", new[] { "New folder", "Nouveau dossier" } },
             { "newSubfolder", new[] { "New subfolder", "Nouveau sous-dossier" } },
+            { "updateTitle", new[] { "Update available", "Mise à jour disponible" } },
+            { "updateText", new[] { "A new version of Switchsmith is ready in the Microsoft Store.", "Une nouvelle version de Switchsmith est prête dans le Microsoft Store." } },
+            { "updateNow", new[] { "Update", "Mettre à jour" } },
+            { "kindText", new[] { "Text", "Texte" } },
+            { "kindList", new[] { "List", "Liste" } },
+            { "kindNumber", new[] { "Number", "Nombre" } },
+            { "varTitle", new[] { "Value {0}", "Valeur {0}" } },
+            { "varTypeTip", new[] { "Text, list or number", "Texte, liste ou nombre" } },
+            { "varKind", new[] { "Kind of value", "Type de valeur" } },
+            { "varChoices", new[] { "One choice per line. To add a short code, write Camera = C, then {{{{{0}.code}}}} gives C.", "Un choix par ligne. Pour ajouter un code court, écris Camera = C, puis {{{{{0}.code}}}} donne C." } },
+            { "varMin", new[] { "Minimum", "Minimum" } },
+            { "varMax", new[] { "Maximum", "Maximum" } },
+            { "phNone", new[] { "None", "Aucun" } },
+            { "varDigits", new[] { "Digits", "Chiffres" } },
+            { "digitsAny", new[] { "As typed", "Comme tapé" } },
+            { "varDigitsHint", new[] { "With 2 digits, 5 becomes 05 and 13 stays 13.", "Avec 2 chiffres, 5 devient 05 et 13 reste 13." } },
+            { "varNoChoices", new[] { "Add at least one choice.", "Ajoute au moins un choix." } },
+            { "varBadRange", new[] { "The minimum is above the maximum.", "Le minimum est plus grand que le maximum." } },
+            { "numberNeeded", new[] { "Type a whole number", "Tape un nombre entier" } },
+            { "numberMin", new[] { "At least {0}", "Au moins {0}" } },
+            { "numberMax", new[] { "At most {0}", "Au plus {0}" } },
+            { "numberRange", new[] { "{0} to {1}", "De {0} à {1}" } },
+            { "notInList", new[] { "Pick one of the choices", "Choisis un des choix" } },
+            { "valueNeeded", new[] { "Needed", "Obligatoire" } },
+            { "badDefault", new[] { "Default of {0}: {1}", "Valeur par défaut de {0} : {1}" } },
             { "folderEmptyTitle", new[] { "No switches in this folder", "Aucun switch dans ce dossier" } },
             { "folderEmptyText", new[] { "Add one, or drag switches onto the folder in the list.", "Ajoutes-en un, ou glisse des switchs sur le dossier dans la liste." } },
             { "oneSwitch", new[] { "1 switch", "1 switch" } },
@@ -8688,6 +8715,7 @@ namespace Switchsmith
         public bool ForSwitch;
         public Dictionary<string, string> Defaults = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> Ask = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, VarSpec> Specs = new Dictionary<string, VarSpec>(StringComparer.OrdinalIgnoreCase);
         public DateTime Modified = DateTime.Now;
 
         public JObj ToJson()
@@ -8701,6 +8729,9 @@ namespace Switchsmith
             List<object> ask = new List<object>();
             foreach (string a in Ask) ask.Add(a);
             o["ask"] = ask;
+            JObj kinds = new JObj();
+            foreach (KeyValuePair<string, VarSpec> kv in Specs) if (kv.Value.Kind != "text") kinds[kv.Key] = kv.Value.ToJson();
+            o["kinds"] = kinds;
             o["method"] = Method;
             o["onePort"] = OnePort;
             o["scope"] = ForSwitch ? "switch" : "port";
@@ -8716,6 +8747,11 @@ namespace Switchsmith
             t.ResetFirst = o.Bool("resetFirst", false);
             foreach (KeyValuePair<string, object> kv in o.Obj("defaults")) t.Defaults[kv.Key] = Convert.ToString(kv.Value, CultureInfo.InvariantCulture);
             foreach (string a in o.Strs("ask")) t.Ask.Add(a);
+            foreach (KeyValuePair<string, object> kv in o.Obj("kinds"))
+            {
+                JObj j = kv.Value as JObj;
+                if (j != null) t.Specs[kv.Key] = VarSpec.FromJson(j);
+            }
             string method = o.Str("method", "both");
             t.Method = method == "range" || method == "single" ? method : "both";
             t.OnePort = o.Bool("onePort", false);
@@ -8744,6 +8780,25 @@ namespace Switchsmith
             get { return Cisco.Variables(Body).FindAll(delegate(string v) { return Ask.Contains(v); }); }
         }
 
+        public VarSpec Spec(string name)
+        {
+            VarSpec s;
+            return Specs.TryGetValue(name, out s) ? s : new VarSpec();
+        }
+
+        public Dictionary<string, string> Resolve(Dictionary<string, string> values)
+        {
+            Dictionary<string, string> d = new Dictionary<string, string>(values ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, VarSpec> kv in Specs)
+            {
+                string v;
+                if (!d.TryGetValue(kv.Key, out v)) continue;
+                d[kv.Key] = kv.Value.Format(v);
+                if (kv.Value.Kind == "list") d[kv.Key + ".code"] = kv.Value.Code(v);
+            }
+            return d;
+        }
+
         public string MissingValue(Dictionary<string, string> values)
         {
             foreach (string v in Cisco.Variables(Body))
@@ -8767,6 +8822,102 @@ namespace Switchsmith
                 }
                 return r;
             }
+        }
+    }
+
+    internal sealed class VarSpec
+    {
+        public string Kind = "text";
+        public List<string> Choices = new List<string>();
+        public int? Min, Max;
+        public int Digits;
+
+        public JObj ToJson()
+        {
+            JObj o = new JObj();
+            o["kind"] = Kind;
+            if (Kind == "list") o["choices"] = new List<object>(Choices.ToArray());
+            if (Kind == "number")
+            {
+                if (Min.HasValue) o["min"] = Min.Value;
+                if (Max.HasValue) o["max"] = Max.Value;
+                o["digits"] = Digits;
+            }
+            return o;
+        }
+
+        public static VarSpec FromJson(JObj o)
+        {
+            VarSpec s = new VarSpec();
+            string k = o.Str("kind", "text");
+            s.Kind = k == "list" || k == "number" ? k : "text";
+            foreach (string c in o.Strs("choices")) if (c.Trim().Length > 0) s.Choices.Add(c.Trim());
+            if (o.ContainsKey("min")) s.Min = o.Int("min", 0);
+            if (o.ContainsKey("max")) s.Max = o.Int("max", 0);
+            s.Digits = Math.Max(0, Math.Min(6, o.Int("digits", 0)));
+            return s;
+        }
+
+        public VarSpec Clone() { return FromJson(Json.ParseObj(Json.Write(ToJson()))); }
+
+        public static string NameOf(string choice)
+        {
+            int i = choice.IndexOf('=');
+            return (i < 0 ? choice : choice.Substring(0, i)).Trim();
+        }
+
+        public static string CodeOf(string choice)
+        {
+            int i = choice.IndexOf('=');
+            return i < 0 ? choice.Trim() : choice.Substring(i + 1).Trim();
+        }
+
+        public List<string> Names { get { return Choices.ConvertAll(delegate(string c) { return NameOf(c); }); } }
+
+        private string Find(string value)
+        {
+            return Choices.Find(delegate(string c) { return string.Equals(NameOf(c), (value ?? "").Trim(), StringComparison.CurrentCultureIgnoreCase); });
+        }
+
+        public string Check(string value)
+        {
+            value = (value ?? "").Trim();
+            if (value.Length == 0) return null;
+            if (Kind == "list") return Find(value) == null ? L.T("notInList") : null;
+            if (Kind != "number") return null;
+            int n;
+            if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out n)) return L.T("numberNeeded");
+            if (Min.HasValue && n < Min.Value) return L.F("numberMin", Min.Value);
+            if (Max.HasValue && n > Max.Value) return L.F("numberMax", Max.Value);
+            return null;
+        }
+
+        public string Range
+        {
+            get
+            {
+                if (Min.HasValue && Max.HasValue) return L.F("numberRange", Min.Value, Max.Value);
+                if (Min.HasValue) return L.F("numberMin", Min.Value);
+                if (Max.HasValue) return L.F("numberMax", Max.Value);
+                return "";
+            }
+        }
+
+        public string Format(string value)
+        {
+            value = (value ?? "").Trim();
+            if (Kind == "list") { string c = Find(value); return c == null ? value : NameOf(c); }
+            int n;
+            if (Kind != "number" || !int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out n)) return value;
+            string s = Math.Abs(n).ToString(CultureInfo.InvariantCulture);
+            if (Digits > 0) s = s.PadLeft(Digits, '0');
+            return n < 0 ? "-" + s : s;
+        }
+
+        public string Code(string value)
+        {
+            string c = Find(value);
+            return c == null ? (value ?? "").Trim() : CodeOf(c);
         }
     }
 
@@ -9393,8 +9544,9 @@ namespace Switchsmith
 {
     internal sealed class ValuesPane : ScrollPanel
     {
-        private readonly List<KeyValuePair<string, TextField>> fields = new List<KeyValuePair<string, TextField>>();
+        private readonly List<KeyValuePair<string, Control>> fields = new List<KeyValuePair<string, Control>>();
         private readonly List<Label> labels = new List<Label>();
+        private Template template;
         public event EventHandler Submit;
 
         public ValuesPane()
@@ -9409,25 +9561,46 @@ namespace Switchsmith
         public void Load(Template t, Dictionary<string, string> values)
         {
             foreach (Label l in labels) { Content.Controls.Remove(l); l.Dispose(); }
-            foreach (KeyValuePair<string, TextField> kv in fields) { Content.Controls.Remove(kv.Value); kv.Value.Dispose(); }
+            foreach (KeyValuePair<string, Control> kv in fields) { Content.Controls.Remove(kv.Value); kv.Value.Dispose(); }
             labels.Clear();
             fields.Clear();
+            template = t;
             if (t != null)
             {
                 foreach (string v in t.AskedVariables)
                 {
                     string text;
                     if (!values.TryGetValue(v, out text)) text = "";
-                    Label l = Ui.Label(L.Pretty(v), Fonts.Strong(13f * Ui.Sc), Theme.P.Text);
-                    TextField f = new TextField(text, null, null, false, true);
-                    f.Submit += delegate { EventHandler h = Submit; if (h != null) h(this, EventArgs.Empty); };
+                    VarSpec spec = t.Spec(v);
+                    Label l = Ui.Label(Caption(v, spec), Fonts.Strong(13f * Ui.Sc), Theme.P.Text);
+                    Control c;
+                    if (spec.Kind == "list")
+                    {
+                        Dropdown d = new Dropdown();
+                        foreach (string n in spec.Names) d.Items.Add(new DropItem(n, n));
+                        d.SelectValue(spec.Format(text));
+                        if (d.SelectedIndex < 0 && d.Items.Count > 0) d.SelectedIndex = 0;
+                        c = d;
+                    }
+                    else
+                    {
+                        TextField f = new TextField(text, null, spec.Kind == "number" ? "numbers" : null, false, true);
+                        f.Submit += delegate { EventHandler h = Submit; if (h != null) h(this, EventArgs.Empty); };
+                        c = f;
+                    }
                     Content.Controls.Add(l);
-                    Content.Controls.Add(f);
+                    Content.Controls.Add(c);
                     labels.Add(l);
-                    fields.Add(new KeyValuePair<string, TextField>(v, f));
+                    fields.Add(new KeyValuePair<string, Control>(v, c));
                 }
             }
             Lay();
+        }
+
+        private static string Caption(string v, VarSpec spec)
+        {
+            string range = spec.Kind == "number" ? spec.Range : "";
+            return range.Length > 0 ? L.Pretty(v) + "   " + range : L.Pretty(v);
         }
 
         private void Lay()
@@ -9436,7 +9609,9 @@ namespace Switchsmith
             int w = Width - (need > Height ? Ui.D(16) : 0);
             for (int i = 0; i < fields.Count; i++)
             {
-                labels[i].Location = new Point(0, i * Ui.D(74));
+                labels[i].AutoSize = false;
+                labels[i].AutoEllipsis = true;
+                labels[i].Bounds = new Rectangle(0, i * Ui.D(74), w, Ui.D(22));
                 fields[i].Value.Bounds = new Rectangle(0, i * Ui.D(74) + Ui.D(24), w, Ui.D(40));
             }
             SetContentHeight(need);
@@ -9450,27 +9625,120 @@ namespace Switchsmith
 
         public bool Read(Dictionary<string, string> into)
         {
-            TextField bad = null;
-            foreach (KeyValuePair<string, TextField> kv in fields)
+            Control bad = null;
+            for (int i = 0; i < fields.Count; i++)
             {
-                string v = kv.Value.Text.Trim();
-                if (v.Length == 0)
-                {
-                    kv.Value.Error = true;
-                    kv.Value.Invalidate();
-                    if (bad == null) bad = kv.Value;
-                }
+                KeyValuePair<string, Control> kv = fields[i];
+                VarSpec spec = template.Spec(kv.Key);
+                Dropdown d = kv.Value as Dropdown;
+                TextField f = kv.Value as TextField;
+                string v = d != null ? (d.Value as string ?? "") : f.Text.Trim();
+                string problem = v.Length == 0 ? L.T("valueNeeded") : spec.Check(v);
+                labels[i].Text = problem == null ? Caption(kv.Key, spec) : L.Pretty(kv.Key) + "   " + problem;
+                labels[i].ForeColor = problem == null ? Theme.P.Text : Theme.P.Danger;
+                if (f != null) { f.Error = problem != null; f.Invalidate(); }
+                if (problem != null && bad == null) bad = kv.Value;
                 into[kv.Key] = v;
             }
-            if (bad != null) bad.Box.Focus();
+            if (bad is TextField) ((TextField)bad).Box.Focus();
+            else if (bad != null) bad.Focus();
             return bad == null;
         }
 
         public void FocusFirst()
         {
             if (fields.Count == 0) return;
-            fields[0].Value.Box.Focus();
-            fields[0].Value.Box.SelectAll();
+            TextField f = fields[0].Value as TextField;
+            if (f == null) { fields[0].Value.Focus(); return; }
+            f.Box.Focus();
+            f.Box.SelectAll();
+        }
+    }
+
+    internal sealed class VarForm : DialogForm
+    {
+        private readonly Segmented kind, digits;
+        private readonly CodeBox choices;
+        private readonly TextField min, max;
+        private readonly Label choicesHint, minLabel, maxLabel, digitsLabel, digitsHint, problem;
+        public VarSpec Spec;
+
+        public VarForm(string name, VarSpec s) : base(L.F("varTitle", L.Pretty(name)), "tune", 520, 460)
+        {
+            int x = Ui.D(24), w = Ui.D(472);
+            AddLabel(Body, L.T("varKind"), x, Ui.D(18), w, true);
+            kind = new Segmented(new[] { L.T("kindText"), L.T("kindList"), L.T("kindNumber") }, new[] { "edit", "list", "numbers" }, s.Kind == "list" ? 1 : s.Kind == "number" ? 2 : 0);
+            kind.Location = new Point(x, Ui.D(44));
+            kind.Changed += delegate { ShowKind(); };
+            Body.Controls.Add(kind);
+            int y = Ui.D(100);
+            choicesHint = AddLabel(Body, L.F("varChoices", name), x, y, w, false);
+            choices = new CodeBox(string.Join("\n", s.Choices.ToArray()), false);
+            choices.Highlight = false;
+            choices.Bounds = new Rectangle(x, choicesHint.Bottom + Ui.D(8), w, Ui.D(150));
+            Body.Controls.Add(choices);
+            minLabel = AddLabel(Body, L.T("varMin"), x, y, Ui.D(140), true);
+            min = new TextField(s.Min.HasValue ? s.Min.Value.ToString() : "", L.T("phNone"), null, false, true);
+            min.Bounds = new Rectangle(x, y + Ui.D(26), Ui.D(140), Ui.D(40));
+            Body.Controls.Add(min);
+            maxLabel = AddLabel(Body, L.T("varMax"), x + Ui.D(156), y, Ui.D(140), true);
+            max = new TextField(s.Max.HasValue ? s.Max.Value.ToString() : "", L.T("phNone"), null, false, true);
+            max.Bounds = new Rectangle(x + Ui.D(156), y + Ui.D(26), Ui.D(140), Ui.D(40));
+            Body.Controls.Add(max);
+            digitsLabel = AddLabel(Body, L.T("varDigits"), x, y + Ui.D(86), w, true);
+            digits = new Segmented(new[] { L.T("digitsAny"), "2", "3", "4" }, Math.Max(0, Math.Min(3, s.Digits - 1)));
+            digits.Location = new Point(x, y + Ui.D(112));
+            Body.Controls.Add(digits);
+            digitsHint = AddLabel(Body, L.T("varDigitsHint"), x, digits.Bottom + Ui.D(8), w, false);
+            problem = AddLabel(Body, "", x, choices.Bottom + Ui.D(10), w, false);
+            problem.ForeColor = Theme.P.Danger;
+            Height = HeaderH + FooterH + problem.Bottom + Ui.D(14);
+            AddButton(L.T("cancel"), null, BtnKind.Secondary, DialogResult.Cancel);
+            AddButton(L.T("save"), "check", BtnKind.Primary, delegate { Accept(); });
+            ShowKind();
+        }
+
+        private void ShowKind()
+        {
+            bool list = kind.SelectedIndex == 1, number = kind.SelectedIndex == 2;
+            choicesHint.Visible = choices.Visible = list;
+            foreach (Control c in new Control[] { minLabel, min, maxLabel, max, digitsLabel, digits, digitsHint }) c.Visible = number;
+            problem.Text = "";
+        }
+
+        private bool Whole(TextField f, out int? value)
+        {
+            value = null;
+            string t = f.Text.Trim();
+            if (t.Length == 0) return true;
+            int n;
+            if (!int.TryParse(t, out n)) { f.Error = true; f.Invalidate(); return false; }
+            value = n;
+            return true;
+        }
+
+        private void Accept()
+        {
+            VarSpec s = new VarSpec();
+            s.Kind = kind.SelectedIndex == 1 ? "list" : kind.SelectedIndex == 2 ? "number" : "text";
+            if (s.Kind == "list")
+            {
+                foreach (string l in choices.Text.Replace("\r", "").Split('\n'))
+                    if (VarSpec.NameOf(l).Length > 0 && !s.Names.Contains(VarSpec.NameOf(l))) s.Choices.Add(l.Trim());
+                if (s.Choices.Count == 0) { problem.Text = L.T("varNoChoices"); return; }
+            }
+            if (s.Kind == "number")
+            {
+                int? a, b;
+                if (!Whole(min, out a) || !Whole(max, out b)) { problem.Text = L.T("numberNeeded"); return; }
+                if (a.HasValue && b.HasValue && a.Value > b.Value) { problem.Text = L.T("varBadRange"); return; }
+                s.Min = a;
+                s.Max = b;
+                s.Digits = digits.SelectedIndex == 0 ? 0 : digits.SelectedIndex + 1;
+            }
+            Spec = s;
+            DialogResult = DialogResult.OK;
+            Close();
         }
     }
 
@@ -9999,7 +10267,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Switchsmith")]
-[assembly: AssemblyVersion("1.3.1.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
 
 namespace Switchsmith
 {
@@ -10010,6 +10278,8 @@ namespace Switchsmith
         internal static string Root;
         internal static bool IsExe;
         internal static string PackageFamily;
+        internal static Action<MainForm> Ready;
+
         internal static bool Packaged { get { return PackageFamily != null; } }
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern int GetCurrentPackageFamilyName(ref uint length, StringBuilder name);
@@ -10217,7 +10487,7 @@ namespace Switchsmith
                     }
                     else if (!Packaged) Install.Refresh();
                     MainForm form = new MainForm(0);
-                    form.Shown += delegate { CloseSplash(); };
+                    form.Shown += delegate { CloseSplash(); if (Ready != null) Ready(form); };
                     Thread watcher = new Thread(delegate()
                     {
                         try
@@ -10723,6 +10993,35 @@ namespace Switchsmith
             Dictionary<string, string> v = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             v["vlan"] = "2";
             Eq(t.MissingValue(v), "wifi_desc", "missing value");
+            Template cam = new Template();
+            cam.Body = "description {{equipment}} - {{equipment.code}}{{number}}";
+            VarSpec list = new VarSpec();
+            list.Kind = "list";
+            list.Choices.AddRange(new[] { "Camera = C", "Haut-parleur = HP", "Visiophone" });
+            VarSpec num = new VarSpec();
+            num.Kind = "number";
+            num.Min = 1;
+            num.Max = 99;
+            num.Digits = 2;
+            cam.Specs["equipment"] = list;
+            cam.Specs["number"] = num;
+            cam = Template.FromJson(Json.ParseObj(Json.Write(cam.ToJson())));
+            Eq(string.Join(",", Cisco.Variables(cam.Body).ToArray()), "equipment,number", "code is not a new value");
+            Ok(cam.Spec("number").Max == 99 && cam.Spec("number").Digits == 2 && cam.Spec("equipment").Choices.Count == 3, "value kinds saved");
+            Dictionary<string, string> cv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            cv["equipment"] = "camera";
+            cv["number"] = "5";
+            Eq(Cisco.Render(cam.Body, cam.Resolve(cv), ""), "description Camera - C05", "list code and digits");
+            cv["equipment"] = "Visiophone";
+            cv["number"] = "13";
+            Eq(Cisco.Render(cam.Body, cam.Resolve(cv), ""), "description Visiophone - Visiophone13", "choice without code");
+            Ok(list.Check("Fax") != null && list.Check("haut-parleur") == null, "list check");
+            Ok(num.Check("0") != null && num.Check("100") != null && num.Check("x") != null && num.Check("42") == null, "number check");
+            Eq(DeployPlan.FromTemplate(new Host(), cam, cv, new[] { "Gi1/0/1" }, "single").Lines["Gi1/0/1"][0], "description Visiophone - Visiophone13", "deploy uses kinds");
+            Template plain = new Template();
+            plain.Body = "description {{x.code}}";
+            cv["x"] = "free";
+            Eq(Cisco.Render(plain.Body, plain.Resolve(cv), ""), "description free", "code of a text value");
             Template old = Template.FromJson(Json.ParseObj("{\"name\":\"x\",\"body\":\"shutdown\"}"));
             Ok(old.Method == "both" && !old.OnePort && old.Ask.Count == 0, "older template file");
         }
@@ -11230,6 +11529,7 @@ namespace Switchsmith
                         Shot(f, Path.Combine(dir, theme + "-stack-ports.png"));
                     }
                     DialogShot(f, new MessageForm("Could not read the ports", "The switch did not show its prompt in time.", null, Color.Empty, Color.Empty, true, "OK", null, false), Path.Combine(dir, theme + "-dlg-problem.png"));
+                    DialogShot(f, new MessageForm(L.T("updateTitle"), L.T("updateText"), "download", Theme.P.Orange, Theme.P.OrangeSoft, false, L.T("updateNow"), L.T("later"), false), Path.Combine(dir, theme + "-dlg-update.png"));
                 }
             }
             Sessions.CloseAll();
@@ -11331,6 +11631,62 @@ namespace Switchsmith
             Say(Find<EmptyState>(f.Switches, delegate(EmptyState x) { return true; }) != null, "an empty folder says so");
             Store.DeleteFolder("Empty");
             Store.SaveHosts();
+
+            Template video = new Template();
+            video.Name = "Videosurveillance";
+            video.Icon = "videocam";
+            video.Body = "description {{equipment}} - {{equipment.code}}{{number}}\nswitchport mode access\nswitchport access vlan 40";
+            VarSpec eq = new VarSpec();
+            eq.Kind = "list";
+            eq.Choices.AddRange(new[] { "Camera = C", "Haut-parleur = HP", "Visiophone = V" });
+            VarSpec nb = new VarSpec();
+            nb.Kind = "number";
+            nb.Min = 1;
+            nb.Max = 99;
+            nb.Digits = 2;
+            video.Specs["equipment"] = eq;
+            video.Specs["number"] = nb;
+            video.Ask.Add("equipment");
+            video.Ask.Add("number");
+            video.Defaults["equipment"] = "Camera";
+            Store.Templates.Add(video);
+            Store.SaveTemplates();
+            DialogShot(f, new ValuesForm(video, video.Defaults), Path.Combine(dir, "clicks-values-kinds.png"));
+            ValuesForm vf = new ValuesForm(video, video.Defaults);
+            vf.StartPosition = FormStartPosition.Manual;
+            vf.Location = new Point(-32000 + 10, 10);
+            vf.ShowInTaskbar = false;
+            vf.Show(f);
+            Pump(300);
+            ValuesPane vp = Find<ValuesPane>(vf, delegate(ValuesPane x) { return true; });
+            TextField numField = Find<TextField>(vp, delegate(TextField x) { return true; });
+            Dictionary<string, string> got = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            numField.Text = "150";
+            Say(!vp.Read(got), "a number above the maximum is refused");
+            numField.Text = "7";
+            Say(vp.Read(got) && got["equipment"] == "Camera" && got["number"] == "7", "a list choice and a number are read");
+            vf.Close();
+            vf.Dispose();
+            DialogShot(f, new VarForm("number", nb), Path.Combine(dir, "clicks-var-number.png"));
+            using (VarForm lf = new VarForm("equipment", eq))
+            {
+                CodeBox cb = (CodeBox)AllControls(lf).Find(delegate(Control x) { return x is CodeBox; });
+                Say(cb.Text == "Camera = C\nHaut-parleur = HP\nVisiophone = V", "the list dialog shows the choices");
+            }
+            DialogShot(f, new VarForm("equipment", eq), Path.Combine(dir, "clicks-var-list.png"));
+            f.SelectTab(2);
+            f.Templates.Select(video.Id);
+            Pump(400);
+            Shot(f, Path.Combine(dir, "clicks-video-template.png"));
+            f.SelectTab(1);
+            f.Deploy.RunNow(lab, new List<string> { "Gi1/0/20" }, video, got);
+            WaitFor(delegate { return DeployPage.Run != null && DeployPage.Run.Done; }, 30000);
+            Pump(500);
+            f.SelectTab(0);
+            f.Switches.ShowSessionFor(lab.Id);
+            Pump(1200);
+            Idle(lab);
+            Say(PortFacts.Of(Sessions.ConfigOf(lab.Id, "Gi1/0/20"), null).Description == "Camera - C07", "the port gets Camera - C07");
 
             f.Switches.ShowSessionFor(lab.Id);
             Idle(lab);
@@ -14193,6 +14549,7 @@ namespace Switchsmith
         private Segmented method, portCount, scope;
         private int wantedMethod;
         private ScrollPanel varScroll;
+        private readonly Dictionary<string, VarSpec> specs = new Dictionary<string, VarSpec>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Toggle> askToggles = new Dictionary<string, Toggle>(StringComparer.OrdinalIgnoreCase);
         private ColorPicker colors;
         private Dropdown iconPick;
@@ -14507,7 +14864,9 @@ namespace Switchsmith
                 askLabel.Location = new Point(vw - askLabel.Width, vy);
                 ask.Location = new Point(vw - ask.Width, vy + D(27));
                 lab.Bounds = new Rectangle(0, vy, Math.Max(D(40), askLabel.Left - D(8)), D(20));
-                kv.Value.Bounds = new Rectangle(0, vy + D(22), ask.Left - D(10), D(38));
+                Control tune = varScroll.Content.Controls["t_" + kv.Key];
+                tune.Location = new Point(ask.Left - D(8) - tune.Width, vy + D(22) + (D(38) - tune.Height) / 2);
+                kv.Value.Bounds = new Rectangle(0, vy + D(22), tune.Left - D(4), D(38));
                 vy += D(72);
             }
             varScroll.SetContentHeight(vneed);
@@ -14543,6 +14902,8 @@ namespace Switchsmith
             reset.Checked = editing.ResetFirst;
             wantedMethod = editing.Method == "range" ? 1 : editing.Method == "single" ? 2 : 0;
             portCount.SelectedIndex = editing.OnePort ? 1 : 0;
+            specs.Clear();
+            foreach (KeyValuePair<string, VarSpec> kv in editing.Specs) specs[kv.Key] = kv.Value.Clone();
             scope.SelectedIndex = editing.ForSwitch ? 1 : 0;
             ShowScope();
             colors.Selected = editing.Color;
@@ -14594,7 +14955,7 @@ namespace Switchsmith
         {
             foreach (KeyValuePair<string, TextField> kv in varFields)
             {
-                foreach (Control c in new Control[] { varScroll.Content.Controls["l_" + kv.Key], varScroll.Content.Controls["a_" + kv.Key], askToggles[kv.Key], kv.Value })
+                foreach (Control c in new Control[] { varScroll.Content.Controls["l_" + kv.Key], varScroll.Content.Controls["a_" + kv.Key], varScroll.Content.Controls["t_" + kv.Key], askToggles[kv.Key], kv.Value })
                 {
                     varScroll.Content.Controls.Remove(c);
                     c.Dispose();
@@ -14621,7 +14982,7 @@ namespace Switchsmith
                 {
                     string def;
                     if (!keep.TryGetValue(v, out def) && !editing.Defaults.TryGetValue(v, out def)) def = "";
-                    Label lab = Ui.Label(L.Pretty(v), Fonts.Strong(12.5f * Ui.Sc), Theme.P.Text);
+                    Label lab = Ui.Label(VarCaption(v), Fonts.Strong(12.5f * Ui.Sc), Theme.P.Text);
                     lab.Name = "l_" + v;
                     lab.AutoSize = false;
                     lab.AutoEllipsis = true;
@@ -14634,6 +14995,11 @@ namespace Switchsmith
                     ask.Tip = L.T("askTip");
                     Tips.Set(askLabel, L.T("askTip"));
                     varScroll.Content.Controls.Add(ask);
+                    string name = v;
+                    Btn tune = new Btn(null, "tune", BtnKind.Ghost, delegate { EditVar(name); }).Small();
+                    tune.Name = "t_" + v;
+                    tune.Tip = L.T("varTypeTip");
+                    varScroll.Content.Controls.Add(tune);
                     askToggles[v] = ask;
                     TextField f = new TextField(def, L.T("phDefault"), null, false, true);
                     f.Changed += delegate { Changed(); };
@@ -14646,6 +15012,30 @@ namespace Switchsmith
             else varsEmpty.Text = L.T("variablesNone");
             Lay();
         }
+
+        private string VarCaption(string v)
+        {
+            VarSpec s;
+            if (!specs.TryGetValue(v, out s) || s.Kind == "text") return L.Pretty(v);
+            return L.Pretty(v) + "   " + L.T(s.Kind == "list" ? "kindList" : "kindNumber");
+        }
+
+        private void EditVar(string v)
+        {
+            VarSpec s;
+            if (!specs.TryGetValue(v, out s)) s = new VarSpec();
+            using (VarForm f = new VarForm(v, s))
+            {
+                if (f.ShowDialog(main) != DialogResult.OK) return;
+                specs[v] = f.Spec;
+            }
+            TextField field = varFields[v];
+            if (f2(v) && specs[v].Check(field.Text) != null) field.Text = specs[v].Names[0];
+            varScroll.Content.Controls["l_" + v].Text = VarCaption(v);
+            Changed();
+        }
+
+        private bool f2(string v) { return specs[v].Kind == "list"; }
 
         private Dictionary<string, string> Values()
         {
@@ -14661,14 +15051,14 @@ namespace Switchsmith
             List<string> lines = new List<string>();
             if (t.ForSwitch)
             {
-                foreach (string l in t.Lines) lines.Add(Cisco.Render(l, Values(), ""));
+                foreach (string l in t.Lines) lines.Add(Cisco.Render(l, t.Resolve(Values()), ""));
                 preview.Text = string.Join("\n", lines.ToArray());
                 FitPreview();
                 return;
             }
             string where = t.ForcedMode == "single" ? "Gi1/0/1" : "range Gi1/0/1-4";
             lines.Add("interface " + where);
-            Dictionary<string, string> vals = Values();
+            Dictionary<string, string> vals = t.Resolve(Values());
             foreach (string l in t.Lines) lines.Add(" " + Cisco.Render(l, vals, "Gi1/0/1"));
             lines.Add(" exit");
             if (t.ResetFirst) lines.Insert(0, "default interface " + where);
@@ -14704,6 +15094,12 @@ namespace Switchsmith
             foreach (KeyValuePair<string, Toggle> kv in askToggles) if (kv.Value.Checked) t.Ask.Add(kv.Key);
             t.Defaults.Clear();
             foreach (KeyValuePair<string, string> kv in Values()) if (kv.Value.Length > 0) t.Defaults[kv.Key] = kv.Value;
+            t.Specs.Clear();
+            foreach (string v in Cisco.Variables(t.Body))
+            {
+                VarSpec s;
+                if (specs.TryGetValue(v, out s) && s.Kind != "text") t.Specs[v] = s.Clone();
+            }
             return t;
         }
 
@@ -14729,6 +15125,14 @@ namespace Switchsmith
                     body.Text = "configure terminal\n" + t.Body + "\nend";
                     t = Current();
                 }
+            }
+            foreach (KeyValuePair<string, VarSpec> kv in t.Specs)
+            {
+                string def;
+                string wrong = t.Defaults.TryGetValue(kv.Key, out def) ? kv.Value.Check(def) : null;
+                if (wrong == null) continue;
+                main.Notify(L.F("badDefault", L.Pretty(kv.Key), wrong), "warn");
+                return false;
             }
             string bad = t.ForSwitch ? null : BadLine(t);
             if (bad != null && !Dialogs.Ask(main, L.T("checkCommands"), L.F("badLineText", bad), L.T("saveAnyway"), L.T("cancel"), "warning", false)) return false;

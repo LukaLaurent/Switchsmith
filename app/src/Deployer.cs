@@ -22,6 +22,7 @@ namespace Switchsmith
 
         public static DeployPlan FromTemplate(Host host, Template t, Dictionary<string, string> values, IEnumerable<string> ports, string mode)
         {
+            values = t.Resolve(values);
             DeployPlan p = new DeployPlan();
             p.Host = host;
             p.TemplateName = t.Name;
