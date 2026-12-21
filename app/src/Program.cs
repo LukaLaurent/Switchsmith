@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Switchsmith")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 
 namespace Switchsmith
 {
@@ -383,6 +383,12 @@ namespace Switchsmith
             Add("Printer", L.T("samplePrinter"), 3, "print",
                 "description Printer {{port}}\nswitchport mode access\nswitchport access vlan {{vlan}}\nspanning-tree portfast\nno shutdown",
                 new[] { "vlan", "30" }, true);
+            Template vlan = Add("New-VLAN", L.T("sampleVlan"), 1, "lan",
+                "configure terminal\nvlan {{vlan}}\nname {{name}}\nend",
+                new[] { "vlan", "20", "name", "Office" }, false);
+            vlan.ForSwitch = true;
+            vlan.Ask.Add("vlan");
+            vlan.Ask.Add("name");
         }
 
         private static Template Add(string name, string desc, int color, string icon, string body, string[] defaults, bool reset)

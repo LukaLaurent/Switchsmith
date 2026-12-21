@@ -112,6 +112,8 @@ namespace Switchsmith
         private bool lastCr;
         private int termLength = 24, termWidth = 80;
         private bool askingEnable;
+        private Action onEnter;
+        private static readonly Dictionary<string, DemoState> flash = new Dictionary<string, DemoState>();
         private int enableTries;
         private Queue<string> pager;
         private bool pagerActive;
@@ -299,6 +301,16 @@ namespace Switchsmith
             }
             if (c == '\n' && lastCr) { lastCr = false; return; }
             lastCr = c == '\r';
+            if (onEnter != null)
+            {
+                if (c != '\r' && c != '\n') return;
+                Action a = onEnter;
+                onEnter = null;
+                Out("\r\n");
+                a();
+                if (onEnter == null) Prompt();
+                return;
+            }
             switch (c)
             {
                 case '\x1b': escState = 1; return;
@@ -316,7 +328,7 @@ namespace Switchsmith
                         }
                         if (Latency > 0 && cmd.Trim().Length > 0) Thread.Sleep(Latency);
                         Execute(cmd);
-                        if (!askingEnable && !pagerActive) Prompt();
+                        if (!askingEnable && !pagerActive && onEnter == null) Prompt();
                         return;
                     }
                 case '\b':
@@ -519,6 +531,9 @@ namespace Switchsmith
                     yield return "show startup-config|Contents of startup configuration";
                     yield return "write memory|Write to NV memory";
                     yield return "copy running-config startup-config|Update (merge with) configuration";
+                    yield return "copy running-config <word>|Copy to a file";
+                    yield return "configure replace <word> force|Replace the running-config with a new config file";
+                    yield return "delete /force <word>|Delete a file";
                     yield return "reload|Halt and perform a cold restart";
                 }
                 yield break;
@@ -733,6 +748,11 @@ namespace Switchsmith
             int bar = text.IndexOf(" | ", StringComparison.Ordinal);
             if (bar > 0) { pipe = text.Substring(bar + 3).Trim(); text = text.Substring(0, bar); }
             ParseResult p = ParseCmd(text, Tree(TreeMode));
+            if (p.Error == "invalid" && mode == "vlan")
+            {
+                ParseResult global = ParseCmd(text, Tree("config"));
+                if (global.Error == null) { mode = "config"; p = global; }
+            }
             if (p.Error == "invalid") { Invalid(text, p.ErrorAt); return; }
             if (p.Error != null) { Out(p.Error + "\r\n\r\n"); return; }
             string first = p.Words[0];
@@ -769,7 +789,22 @@ namespace Switchsmith
                     Action q = Quit;
                     if (q != null) q();
                     return;
+                case "delete":
+                    lock (flash) flash.Remove(id + "|" + p.Values[2]);
+                    return;
                 case "configure":
+                    if (p.Words[1] == "replace")
+                    {
+                        DemoState from;
+                        lock (flash) flash.TryGetValue(id + "|" + p.Values[2], out from);
+                        if (from == null) { Out("%Error opening " + p.Values[2] + " (No such file or directory)\r\n"); return; }
+                        from = from.Clone();
+                        st.Hostname = from.Hostname;
+                        foreach (DemoIf i in from.Ifs) st.Find(i.Name).Lines = i.Lines;
+                        Thread.Sleep(300);
+                        Out("Total number of passes: 1\r\nRollback Done\r\n\r\n");
+                        return;
+                    }
                     Out("Enter configuration commands, one per line.  End with CNTL/Z.\r\n");
                     mode = "config";
                     return;
@@ -780,6 +815,25 @@ namespace Switchsmith
                     return;
                 case "write":
                 case "copy":
+                    if (w0 == "copy" && p.Words[2] != "startup-config")
+                    {
+                        string target = p.Values[2], key = id + "|" + target;
+                        Action save = delegate
+                        {
+                            lock (flash) flash[key] = st.Clone();
+                            Out("14872 bytes copied in 0.412 secs (36097 bytes/sec)\r\n");
+                        };
+                        Out("Destination filename [" + target.Substring(target.IndexOf(':') + 1) + "]? ");
+                        onEnter = delegate
+                        {
+                            bool there;
+                            lock (flash) there = flash.ContainsKey(key);
+                            if (!there) { save(); return; }
+                            Out("%Warning:There is a file already existing with this name \r\nDo you want to over write? [confirm]");
+                            onEnter = save;
+                        };
+                        return;
+                    }
                     if (w0 == "copy") Out("Destination filename [startup-config]? \r\n");
                     Out("Building configuration...\r\n");
                     Thread.Sleep(400);

@@ -144,7 +144,7 @@ namespace Switchsmith
             pick = new Dropdown();
             pick.Placeholder = L.T("pickTemplate");
             pick.Bounds = new Rectangle(x, Ui.D(44), w, Ui.D(40));
-            List<Template> all = new List<Template>(Store.Templates);
+            List<Template> all = Store.Templates.FindAll(delegate(Template any) { return !any.ForSwitch; });
             all.Sort(delegate(Template a, Template b) { return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase); });
             foreach (Template t in all)
                 pick.Items.Add(new DropItem(t.Name, t.Id) { Dot = Theme.Accents[Math.Max(0, Math.Min(Theme.Accents.Length - 1, t.Color))] });

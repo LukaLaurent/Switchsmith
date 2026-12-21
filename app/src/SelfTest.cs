@@ -124,7 +124,8 @@ namespace Switchsmith
                 TestVt();
                 TestDemo();
                 TestJson();
-                TestDeploy();
+                TestSwitchTemplate();
+            TestDeploy();
                 TestTemplates();
                 TestFolders();
                 TestConfig();
@@ -466,6 +467,55 @@ namespace Switchsmith
             s.Dispose();
         }
 
+        private static void TestSwitchTemplate()
+        {
+            Template t = new Template();
+            t.Name = "Whole";
+            t.ForSwitch = true;
+            t.Body = "configure terminal\nhostname {{host}}\nvlan {{vlan}}\nname Office\nexit\nno vlan 30\ninterface Gi1/0/5\ndescription Changed\nend\nshow clock";
+            Ok(Template.FromJson(Json.ParseObj(Json.Write(t.ToJson()))).ForSwitch, "switch template saved");
+            Template bare = new Template();
+            bare.Body = "vlan 5";
+            Eq(TemplatesPage.NeedsConfig(bare), "vlan 5", "missing configure terminal noticed");
+            Ok(TemplatesPage.NeedsConfig(t) == null, "configure terminal found");
+            Dictionary<string, string> v = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            v["host"] = "RENAMED";
+            v["vlan"] = "777";
+            Session s = DemoSession("C9300-48P");
+            for (int round = 0; round < 2; round++)
+            {
+                DeployPlan plan = DeployPlan.FromTemplate(s.Host, t, v, new string[0], "range");
+                plan.Backup = plan.WriteMemory = true;
+                Ok(plan.Configures && plan.Dangerous == null && !plan.Empty, "switch plan");
+                Deployer d = new Deployer(s, plan);
+                d.Run();
+                Eq(d.Entry.Overall, "ok", "switch template deploys " + d.Entry.Summary);
+                Ok(d.Entry.CanGoBack && d.Entry.WroteMemory && File.Exists(d.Entry.Backup), "switch backup kept");
+                Ok(d.Entry.Results[d.Entry.Results.Count - 1].After.Contains("CET"), "answer of a command kept");
+                Ok(s.CursorLine.StartsWith("RENAMED#") && s.Run("show vlan brief", 10000).Contains("777"), "switch changed");
+            }
+            s.Run("configure terminal", 5000);
+            s.Run("hostname SW-CORE-01", 5000);
+            s.Run("end", 5000);
+            t.Body = "configure terminal\nhostname BROKEN\nvlan 888\nexit\nno vlan 10\nvlan 20\nname Moved\ninterface Gi1/0/6\nshutdown\nexit\nnonsense\nvlan 889";
+            DeployPlan broken = DeployPlan.FromTemplate(s.Host, t, v, new string[0], "range");
+            broken.Backup = broken.WriteMemory = true;
+            string vlans = s.Run("show vlan brief", 10000), config = s.Run("show running-config", 30000);
+            Deployer b = new Deployer(s, broken);
+            b.Run();
+            Ok(b.Entry.Count("failed") == 1 && b.Entry.Count("skipped") == 1 && !b.Entry.WroteMemory && s.CursorLine.EndsWith("BROKEN#"), "stops at the first error");
+            Ok(s.Run("show vlan brief", 10000) != vlans && s.Run("show running-config", 30000) != config, "the switch was changed");
+            Deployer u = new Deployer(s, Deployer.RollbackPlan(b.Entry, s.Host));
+            u.Run();
+            Eq(u.Entry.Overall, "ok", "switch rollback " + u.Entry.Summary);
+            Ok(!u.Entry.CanGoBack, "no roll back of a roll back");
+            Eq(s.Run("show vlan brief", 10000), vlans, "VLANs are back");
+            Eq(s.Run("show running-config", 30000), config, "configuration is back");
+            t.Body = "configure terminal\nend\nreload";
+            Eq(DeployPlan.FromTemplate(s.Host, t, v, new string[0], "range").Dangerous, "reload", "dangerous command noticed");
+            s.Dispose();
+        }
+
         private static Session DemoSession(string model)
         {
             Host h = new Host();
@@ -502,7 +552,9 @@ namespace Switchsmith
             Eq(d.Entry.Overall, "ok", "range deploy overall");
             Eq(d.Entry.Count("ok"), 12, "range deploy count");
             Ok(d.Entry.WroteMemory, "write memory");
-            Ok(File.Exists(d.Entry.Backup), "backup file");
+            Ok(File.Exists(d.Entry.Backup) && d.Entry.CanGoBack, "backup file");
+            ConfigFile keptFile = ConfigFile.Parse(File.ReadAllText(d.Entry.Backup));
+            Ok(keptFile.Ports.Count == 12 && keptFile.Ports["Gi1/0/47"].Contains("shutdown"), "backup holds the chosen ports");
             PortResult r47 = d.Entry.Results.Find(delegate(PortResult r) { return r.Port == "Gi1/0/47"; });
             Ok(r47.Before.Contains("shutdown") && !r47.After.Contains("\nshutdown") && r47.After.Contains("allowed vlan 2"), "before after captured");
             foreach (string line in Cisco.SplitLines(d.Entry.Transcript)) if (line.Contains("interface range")) { Ok(line.Contains(" , "), "range syntax sent"); break; }
@@ -519,6 +571,7 @@ namespace Switchsmith
             Ok(d2.Entry.Results[0].After.Contains("description Printer Gi1/0/20"), "port variable rendered");
 
             DeployPlan back = Deployer.RollbackPlan(d.Entry, h);
+            Ok(back.WriteMemory && back.Ports.Count == 12, "rollback saves startup when the deploy did");
             Deployer d3 = new Deployer(s, back);
             d3.Run();
             Eq(d3.Entry.Overall, "ok", "rollback overall");
@@ -699,6 +752,11 @@ namespace Switchsmith
                             Pump(300);
                             Shot(f, prefix + "0c-console.png");
                             f.Switches.SetView(true);
+                        }
+                        if (t == 2)
+                        {
+                            Template port = Store.Templates.Find(delegate(Template x) { return !x.ForSwitch; });
+                            if (port != null) { f.Templates.Select(port.Id); Pump(300); Shot(f, prefix + "2b-port-template.png"); }
                         }
                         if (t == 3)
                         {
@@ -888,6 +946,44 @@ namespace Switchsmith
             Pump(1200);
             Idle(lab);
             Say(PortFacts.Of(Sessions.ConfigOf(lab.Id, port), null).Description == "Asked value", "the asked value is on the port");
+
+            f.SelectTab(1);
+            Btn undo = Find<Btn>(f.Deploy, delegate(Btn b) { return b.Text == L.T("rollback") && b.Visible; });
+            Say(undo != null, "Roll back is offered after a deployment");
+            if (undo != null) Click(undo, 10, 10);
+            WaitFor(delegate { return DeployPage.Run != null && DeployPage.Run.Done; }, 30000);
+            Pump(700);
+            Shot(f, Path.Combine(dir, "clicks-rollback.png"));
+            f.SelectTab(0);
+            f.Switches.ShowSessionFor(lab.Id);
+            Pump(1200);
+            Idle(lab);
+            Say(PortFacts.Of(Sessions.ConfigOf(lab.Id, port), null).Description == "From console", "Roll back restores the port");
+
+            Template vlan = Store.Templates.Find(delegate(Template x) { return x.ForSwitch; });
+            f.Deploy.Prepare(lab, null, vlan.Id);
+            f.SelectTab(1);
+            Pump(200);
+            Shot(f, Path.Combine(dir, "clicks-switch-1.png"));
+            f.Deploy.ShowPortsStep();
+            Pump(300);
+            Say(Find<Faceplate>(f.Deploy, delegate(Faceplate p) { return p.Selectable && p.Visible; }) == null, "a switch template has no ports to pick");
+            Shot(f, Path.Combine(dir, "clicks-switch-2.png"));
+            Click(Find<Btn>(f.Deploy, delegate(Btn b) { return b.Text == L.T("deployOnSwitch") && b.Visible; }), 10, 10);
+            WaitFor(delegate { return DeployPage.Run != null && DeployPage.Run.Plan.Global && DeployPage.Run.Done; }, 30000);
+            Pump(700);
+            Shot(f, Path.Combine(dir, "clicks-switch-3.png"));
+            Say(DeployPage.Run.Deployer.Entry.Overall == "ok", "the switch template is deployed");
+            undo = Find<Btn>(f.Deploy, delegate(Btn b) { return b.Text == L.T("rollback") && b.Visible; });
+            Click(undo, 10, 10);
+            WaitFor(delegate { return DeployPage.Run.Plan.Undo != null && DeployPage.Run.Done; }, 30000);
+            Pump(700);
+            Shot(f, Path.Combine(dir, "clicks-switch-4.png"));
+            Say(DeployPage.Run.Deployer.Entry.Overall == "ok", "the switch is rolled back");
+            f.SelectTab(2);
+            f.Templates.Select(vlan.Id);
+            Pump(400);
+            Shot(f, Path.Combine(dir, "clicks-switch-template.png"));
 
             wifi.OnePort = true;
             f.Deploy.Prepare(lab, new List<string> { "Gi1/0/1", "Gi1/0/2" }, wifi.Id);

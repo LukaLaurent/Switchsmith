@@ -103,6 +103,7 @@ namespace Switchsmith
         public bool ResetFirst;
         public string Method = "both";
         public bool OnePort;
+        public bool ForSwitch;
         public Dictionary<string, string> Defaults = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> Ask = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public DateTime Modified = DateTime.Now;
@@ -120,6 +121,7 @@ namespace Switchsmith
             o["ask"] = ask;
             o["method"] = Method;
             o["onePort"] = OnePort;
+            o["scope"] = ForSwitch ? "switch" : "port";
             o["modified"] = Modified.ToString("o", CultureInfo.InvariantCulture);
             return o;
         }
@@ -135,6 +137,7 @@ namespace Switchsmith
             string method = o.Str("method", "both");
             t.Method = method == "range" || method == "single" ? method : "both";
             t.OnePort = o.Bool("onePort", false);
+            t.ForSwitch = o.Str("scope") == "switch";
             DateTime m = o.Date("modified");
             if (m != DateTime.MinValue) t.Modified = m;
             return t;
@@ -192,6 +195,8 @@ namespace Switchsmith
         public string Message = "";
         public string Before = "";
         public string After = "";
+        public string Label = "";
+        public bool Touched, Kept;
     }
 
     internal sealed class HistoryEntry
@@ -203,6 +208,8 @@ namespace Switchsmith
         public bool WroteMemory;
         public bool Stopped;
         public List<string> VlanErrors = new List<string>();
+        public bool Global, CanGoBack;
+        public SortedDictionary<int, string> VlansBefore, VlansAfter;
         public List<PortResult> Results = new List<PortResult>();
 
         public int Count(string status)
@@ -269,7 +276,6 @@ namespace Switchsmith
         public bool RightClickPaste = true;
         public bool SessionLogs;
         public bool ConfirmDeploy = true;
-        public bool BackupBeforeDeploy = true;
         public bool CheckBeforeDeploy = true;
         public bool VerifyAfterDeploy = true;
         public bool WriteMemory = true;
@@ -286,7 +292,7 @@ namespace Switchsmith
             JObj o = new JObj();
             o["language"] = Language; o["theme"] = Theme; o["termTheme"] = TermTheme; o["termFont"] = (double)TermFontSize;
             o["copyOnSelect"] = CopyOnSelect; o["rightClickPaste"] = RightClickPaste; o["sessionLogs"] = SessionLogs;
-            o["confirmDeploy"] = ConfirmDeploy; o["backupBeforeDeploy"] = BackupBeforeDeploy; o["checkBeforeDeploy"] = CheckBeforeDeploy;
+            o["confirmDeploy"] = ConfirmDeploy; o["checkBeforeDeploy"] = CheckBeforeDeploy;
             o["verifyAfterDeploy"] = VerifyAfterDeploy; o["writeMem"] = WriteMemory; o["labV2"] = LabV2; o["defaultMode"] = DefaultMode;
             o["defaultUser"] = DefaultUser; o["lineDelay"] = LineDelay;
             o["windowW"] = WindowW; o["windowH"] = WindowH; o["maximized"] = Maximized; o["sidebarW"] = SidebarW;
@@ -307,7 +313,7 @@ namespace Switchsmith
             if (o.TryGetValue("termFont", out fs) && fs is double) s.TermFontSize = (float)Math.Max(10, Math.Min(24, (double)fs));
             s.CopyOnSelect = o.Bool("copyOnSelect", true); s.RightClickPaste = o.Bool("rightClickPaste", true);
             s.ConfirmDeploy = o.Bool("confirmDeploy", true);
-            s.BackupBeforeDeploy = o.Bool("backupBeforeDeploy", true); s.CheckBeforeDeploy = o.Bool("checkBeforeDeploy", true);
+            s.CheckBeforeDeploy = o.Bool("checkBeforeDeploy", true);
             s.VerifyAfterDeploy = o.Bool("verifyAfterDeploy", true); s.WriteMemory = o.Bool("writeMem", true); s.LabV2 = o.Bool("labV2", false);
             s.DefaultMode = o.Str("defaultMode", "range") == "single" ? "single" : "range";
             s.DefaultUser = o.Str("defaultUser"); s.LineDelay = Math.Max(0, Math.Min(500, o.Int("lineDelay", 0)));

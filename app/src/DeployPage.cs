@@ -49,6 +49,8 @@ namespace Switchsmith
         private readonly Faceplate plate;
         private readonly ScrollPanel plateScroll;
         private readonly EmptyState noPorts;
+        private readonly CodeBox script;
+        private readonly Btn undoBtn;
 
         private readonly Card resultsCard;
         private readonly Bar progress;
@@ -145,6 +147,8 @@ namespace Switchsmith
                 if (h != null) SetHost(h);
             });
             portsCard.Controls.Add(noPorts);
+            script = new CodeBox("", true);
+            portsCard.Controls.Add(script);
             backBtn = new Btn(L.T("back"), "chevron_left", BtnKind.Secondary, delegate { GoTo(0); });
             commandsBtn = new Btn(L.T("showCommands"), "code", BtnKind.Ghost, delegate { ShowCommands(); });
             deployBtn = new Btn(L.T("deploy"), "rocket_launch", BtnKind.Primary, delegate { StartDeploy(); });
@@ -166,7 +170,16 @@ namespace Switchsmith
             results.Gap = 0;
             results.PaintItem = PaintResult;
             results.EmptyNova = false;
-            results.Activated += delegate(object o) { PortResult r = (PortResult)o; if (r.Message.Length > 0) Dialogs.Info(main, r.Port, r.Message, Ui.StatusIcon(r.Status)); };
+            results.Activated += delegate(object o)
+            {
+                PortResult r = (PortResult)o;
+                string name = r.Label.Length > 0 ? r.Label : r.Port;
+                if (r.Label.Length > 0 && r.After.Length > 0)
+                {
+                    using (CommandsForm f = new CommandsForm(r.After, name)) f.ShowDialog(main);
+                }
+                else if (r.Message.Length > 0) Dialogs.Info(main, name, r.Message, Ui.StatusIcon(r.Status));
+            };
             resultsCard.Controls.Add(results);
             results.Visible = false;
             resultPlate = new Faceplate();
@@ -192,6 +205,9 @@ namespace Switchsmith
             okBtn = new Btn(L.T("ok"), "check", BtnKind.Primary, delegate { ClearRun(); GoTo(0); });
             resultsCard.Controls.Add(stopBtn);
             resultsCard.Controls.Add(okBtn);
+            undoBtn = new Btn(L.T("rollback"), "undo", BtnKind.Secondary, delegate { GoBack(); });
+            undoBtn.Visible = false;
+            resultsCard.Controls.Add(undoBtn);
 
             poll = new System.Windows.Forms.Timer();
             poll.Interval = 120;
@@ -229,6 +245,8 @@ namespace Switchsmith
             if (host != null) { Host h = Store.FindHost(host.Id); if (h != null) SetHost(h, true); }
             UpdateHostState();
         }
+
+        private bool Whole { get { return template != null && template.ForSwitch; } }
 
         private bool Running { get { return Run != null && !Run.Done; } }
 
@@ -340,7 +358,8 @@ namespace Switchsmith
             template = t;
             templatePick.SelectValue(t == null ? null : t.Id);
             templateInfo.Text = t == null ? "" : (t.Description.Length > 0 ? t.Description : L.F("linesCount", t.Lines.Count));
-            plate.Single = t != null && t.OnePort;
+            plate.Single = t != null && t.OnePort && !t.ForSwitch;
+            steps.Rename(1, L.T(Whole ? "stepCommands" : "stepPorts"));
             SelectionToText();
             ApplyMode();
             UpdateContinue();
@@ -375,7 +394,7 @@ namespace Switchsmith
         {
             if (host == null || template == null) return null;
             DeployPlan plan = DeployPlan.FromTemplate(host, template, Values(), plate.SelectedSorted(), mode.SelectedIndex == 0 ? "range" : "single");
-            plan.Reset = template.ResetFirst;
+            plan.Backup = !plan.Global || plan.Configures;
             plan.WriteMemory = optWrite.Checked;
             return plan;
         }
@@ -415,7 +434,9 @@ namespace Switchsmith
             resultsCard.Visible = step == 2;
             if (step == 1)
             {
-                portsCard.Title = host == null ? L.T("portsTitle") : L.F("portsOf", host.Name);
+                portsCard.Title = host == null ? L.T("portsTitle") : L.F(Whole ? "commandsFor" : "portsOf", host.Name);
+                portsCard.Icon = Whole ? "code" : "settings_ethernet";
+                if (Whole && host != null) script.Text = string.Join("\n", MakePlan().Script().ToArray());
                 SelectionToText();
                 UpdateDeployButton();
             }
@@ -440,6 +461,7 @@ namespace Switchsmith
         private void ShowCount()
         {
             int n = plate.Selected.Count;
+            if (Whole) { SetCount(template.Name); return; }
             SetCount(n > 0 ? L.F("selectedCount", n) : plate.Single ? L.T("pickOnePort") : L.T("noneSelected"));
         }
 
@@ -460,6 +482,13 @@ namespace Switchsmith
 
         private void UpdateDeployButton()
         {
+            if (Whole)
+            {
+                deployBtn.SetText(L.T("deployOnSwitch"));
+                deployBtn.Enabled = true;
+                LayPorts();
+                return;
+            }
             int n = plate.Selected.Count;
             deployBtn.SetText(n == 0 ? L.T("deploy") : n == 1 ? L.T("deployToOne") : L.F("deployTo", n));
             deployBtn.Enabled = n > 0;
@@ -506,23 +535,46 @@ namespace Switchsmith
         private void Start(bool ask)
         {
             DeployPlan plan = MakePlan();
-            if (plan == null || plan.Ports.Count == 0) return;
+            if (plan == null || plan.Empty) return;
             Session existing = Sessions.For(host.Id);
             if (existing != null && existing.Busy) { main.Notify(L.T("busyWait"), "warn"); return; }
-            if (ask && Store.Settings.ConfirmDeploy && !Program.Rendering)
+            string danger = plan.Dangerous;
+            if (ask && (Store.Settings.ConfirmDeploy || danger != null) && !Program.Rendering)
             {
-                string text = L.F("confirmText", template.Name, plan.Ports.Count, host.Name, Ports.Compact(plan.Ports), plan.Script().Count);
+                string text = plan.Global ? L.F("confirmSwitch", template.Name, host.Name, plan.Steps.Count) : L.F("confirmText", template.Name, plan.Ports.Count, host.Name, Ports.Compact(plan.Ports), plan.Script().Count);
                 if (plan.WriteMemory) text += "\n\n" + L.T("confirmWrite");
-                if (!Dialogs.Ask(main, L.T("confirmTitle"), text, L.F("deployTo", plan.Ports.Count), L.T("cancel"), "rocket_launch", false)) return;
+                if (danger != null) text += "\n\n" + L.F("confirmDanger", danger);
+                string yes = plan.Global ? L.T("deployOnSwitch") : plan.Ports.Count == 1 ? L.T("deployToOne") : L.F("deployTo", plan.Ports.Count);
+                if (!Dialogs.Ask(main, L.T("confirmTitle"), text, yes, L.T("cancel"), "rocket_launch", danger != null)) return;
             }
-            Session s = existing;
+            Launch(plan);
+        }
+
+        private void GoBack()
+        {
+            if (Run == null || !Run.Done || !Run.Deployer.Entry.CanGoBack) return;
+            HistoryEntry e = Run.Deployer.Entry;
+            Host h = Store.FindHost(e.HostId);
+            if (h == null) { main.Notify(L.T("rollbackNoHost"), "warn"); return; }
+            Session existing = Sessions.For(h.Id);
+            if (existing != null && existing.Busy) { main.Notify(L.T("busyWait"), "warn"); return; }
+            DeployPlan plan = Deployer.RollbackPlan(e, h);
+            string text = e.Global ? L.F("restoreText", h.Name) : L.F("rollbackText", plan.Ports.Count, h.Name, Ports.Compact(plan.Ports));
+            if (!Program.Rendering && !Dialogs.Ask(main, L.T(e.Global ? "restoreTitle" : "rollbackTitle"), text, L.T("rollback"), L.T("cancel"), "undo", true)) return;
+            Launch(plan);
+        }
+
+        private void Launch(DeployPlan plan)
+        {
+            Host host = plan.Host;
+            Session s = Sessions.For(host.Id);
             if (s == null) s = Sessions.Open(host, 120, 32);
             else if (s.State == SessionState.Closed) Sessions.StartAsync(s);
             DeployRun run = new DeployRun();
             run.Plan = plan;
             run.Session = s;
             run.Deployer = new Deployer(s, plan);
-            foreach (string port in plan.Ports) run.Status[port] = "pending";
+            foreach (PortResult pr in run.Deployer.Entry.Results) run.Status[pr.Port] = "pending";
             run.Deployer.Step += delegate(string st) { lock (run.Gate) { run.Step = st; run.Version++; } };
             run.Deployer.PortChanged += delegate(PortResult r) { lock (run.Gate) { run.Status[r.Port] = r.Status; run.Version++; } };
             Run = run;
@@ -556,8 +608,7 @@ namespace Switchsmith
             foreach (string port in Run.Plan.Ports) if (rh.FindPort(port) == null) shown.Add(new PortInfo(port, ""));
             resultPlate.SetPorts(shown);
             resultPlate.SetSelection(new string[0]);
-            plate.SetSelection(Run.Plan.Ports);
-            SelectionToText();
+            if (!Run.Plan.Global) { plate.SetSelection(Run.Plan.Ports); SelectionToText(); }
             stopBtn.Enabled = true;
             stopBtn.SetText(L.T("stop"));
             Poll();
@@ -614,12 +665,19 @@ namespace Switchsmith
                 if (e.WroteMemory) summary += "   " + L.T("savedStartup");
                 stepLabel.Text = summary;
                 stepLabel.ForeColor = Ui.StatusColor(overall);
-                if (main.Tab != 1) main.Notify(overall == "ok" ? L.F("deployOk", e.TemplateName, e.Results.Count) : overall == "warn" ? L.T("deployWarn") : L.T("deployFailed"), overall == "ok" ? "ok" : overall == "warn" ? "warn" : "error");
+                if (main.Tab != 1) main.Notify(overall == "ok" ? OkText(e) : overall == "warn" ? L.T("deployWarn") : L.T("deployFailed"), overall == "ok" ? "ok" : overall == "warn" ? "warn" : "error");
                 seenVersion = run.Version;
             }
             stopBtn.Visible = running;
             okBtn.Visible = !running;
+            undoBtn.Visible = !running && run.Deployer.Entry.CanGoBack;
             LayResults();
+        }
+
+        private static string OkText(HistoryEntry e)
+        {
+            if (e.Kind == "rollback") return e.Global ? L.F("restoreOk", e.HostName) : L.T("rollbackOk");
+            return e.Global ? L.F("deployedOn", e.TemplateName, e.HostName) : L.F("deployOk", e.TemplateName, e.Results.Count);
         }
 
         private void PaintResult(Graphics g, Rectangle r, object item, bool sel, bool hover)
@@ -631,8 +689,14 @@ namespace Switchsmith
             ItemList.Row(g, r, false, hover);
             Color c = Ui.StatusColor(st);
             Icons.Draw(g, Ui.StatusIcon(st), new RectangleF(r.X + D(14), r.Y, D(22), D(40)), c, 20 * Ui.Sc, st == "ok" || st == "failed" || st == "warn");
-            Ui.Text(g, pr.Port, Fonts.Mono(13.5f * Ui.Sc), new Rectangle(r.X + D(44), r.Y, D(110), D(40)), p.Text, Ui.Left);
-            Ui.Text(g, L.ResultText(st), Fonts.Strong(12.5f * Ui.Sc), new Rectangle(r.X + D(150), r.Y, D(160), D(40)), c, Ui.Left);
+            if (pr.Label.Length > 0)
+            {
+                bool plain = Run != null && Run.Plan.Undo != null;
+                Ui.Text(g, pr.Label, plain ? Fonts.Body(13.5f * Ui.Sc) : Fonts.Mono(13.5f * Ui.Sc), new Rectangle(r.X + D(44), r.Y, r.Width - D(180), D(40)), p.Text, Ui.Left);
+                Ui.Text(g, L.ResultText(st), Fonts.Strong(12.5f * Ui.Sc), new Rectangle(r.Right - D(126), r.Y, D(116), D(40)), c, Ui.Left);
+            }
+            else Ui.Text(g, pr.Port, Fonts.Mono(13.5f * Ui.Sc), new Rectangle(r.X + D(44), r.Y, D(110), D(40)), p.Text, Ui.Left);
+            if (pr.Label.Length == 0) Ui.Text(g, L.ResultText(st), Fonts.Strong(12.5f * Ui.Sc), new Rectangle(r.X + D(150), r.Y, D(160), D(40)), c, Ui.Left);
             if (pr.Message.Length > 0)
                 Ui.Text(g, pr.Message.Replace("\n", "   "), Fonts.Body(12.5f * Ui.Sc), new Rectangle(r.X + D(44), r.Y + D(32), r.Width - D(60), D(20)), p.Muted, Ui.Left);
         }
@@ -696,13 +760,17 @@ namespace Switchsmith
             templateInfo.Bounds = new Rectangle(x, y, iw, D(20)); y += D(34);
             advBtn.Location = new Point(x - D(8), y - D(4)); y += advBtn.Height + D(6);
             c = setup.Controls["lblMode"];
-            c.Visible = mode.Visible = modeHint.Visible = optWrite.Visible = advanced;
+            c.Visible = mode.Visible = modeHint.Visible = advanced && !Whole;
+            optWrite.Visible = advanced;
             if (advanced)
             {
-                c.Location = new Point(x, y); y += D(26);
-                mode.Bounds = new Rectangle(x, y, iw, D(38)); y += D(46);
-                int hh = Ui.WrapHeight(modeHint.Text, modeHint.Font, iw) + D(2);
-                modeHint.Bounds = new Rectangle(x, y, iw, hh); y += hh + D(20);
+                if (!Whole)
+                {
+                    c.Location = new Point(x, y); y += D(26);
+                    mode.Bounds = new Rectangle(x, y, iw, D(38)); y += D(46);
+                    int hh = Ui.WrapHeight(modeHint.Text, modeHint.Font, iw) + D(2);
+                    modeHint.Bounds = new Rectangle(x, y, iw, hh); y += hh + D(20);
+                }
                 optWrite.Location = new Point(x, y); y += D(36);
             }
             y += D(8);
@@ -716,11 +784,13 @@ namespace Switchsmith
         {
             if (!portsCard.Visible) return;
             int w = portsCard.Width, h = portsCard.Height;
-            bool has = host != null && host.Ports.Count > 0;
+            bool whole = Whole;
+            bool has = host != null && host.Ports.Count > 0 && !whole;
             selText.Visible = noneBtn.Visible = has;
             allBtn.Visible = has && !plate.Single;
             commandsBtn.Visible = has;
-            deployBtn.Visible = has;
+            deployBtn.Visible = has || whole;
+            script.Visible = whole;
             int by = D(19);
             noneBtn.Location = new Point(w - D(16) - noneBtn.Width, by);
             allBtn.Location = new Point(noneBtn.Left - D(6) - allBtn.Width, by);
@@ -734,8 +804,9 @@ namespace Switchsmith
             commandsBtn.Location = new Point(deployBtn.Left - D(8) - commandsBtn.Width, fy);
             int top = portsCard.HeaderHeight + D(4);
             Rectangle inner = new Rectangle(D(20), top, w - D(40), h - top - footer - D(6));
-            noPorts.Visible = !has;
+            noPorts.Visible = !has && !whole;
             plateScroll.Visible = has;
+            if (whole) { script.Bounds = inner; return; }
             if (!has) { noPorts.Bounds = inner; return; }
             plateScroll.Bounds = inner;
             int need = plate.Layout2(inner.Width - D(14));
@@ -754,13 +825,18 @@ namespace Switchsmith
             int fy = h - D(18) - stopBtn.Height;
             stopBtn.Location = new Point(w - D(18) - stopBtn.Width, fy);
             okBtn.Location = new Point(w - D(18) - okBtn.Width, fy);
-            bool list = resultView.SelectedIndex == 1;
+            bool whole = Run != null && Run.Plan.Global;
+            bool list = whole || resultView.SelectedIndex == 1;
+            resultView.Visible = !whole;
+            undoBtn.Location = new Point(okBtn.Left - D(8) - undoBtn.Width, fy);
+            string legendText = L.T(whole ? "answersLegend" : "resultsLegend");
+            if (legend.Text != legendText) legend.Text = legendText;
             results.Visible = list;
             resultScroll.Visible = !list;
-            legend.Visible = !list;
+            legend.Visible = !list || whole;
             Rectangle body = new Rectangle(D(16), stepLabel.Bottom + D(10), w - D(32), fy - D(14) - stepLabel.Bottom - D(10));
             results.Bounds = body;
-            legend.Bounds = new Rectangle(D(20), fy + (stopBtn.Height - D(20)) / 2, Math.Max(D(40), okBtn.Left - D(36)), D(20));
+            legend.Bounds = new Rectangle(D(20), fy + (stopBtn.Height - D(20)) / 2, Math.Max(D(40), (Run != null && Run.Done && Run.Deployer.Entry.CanGoBack ? undoBtn : okBtn).Left - D(36)), D(20));
             Rectangle pb = new Rectangle(D(20), body.Y + D(4), w - D(40), body.Height - D(4));
             resultScroll.Bounds = pb;
             int need = resultPlate.Layout2(pb.Width - D(14));
@@ -773,6 +849,13 @@ namespace Switchsmith
     {
         private readonly string[] names;
         public int Current;
+
+        public void Rename(int index, string text)
+        {
+            if (names[index] == text) return;
+            names[index] = text;
+            Invalidate();
+        }
 
         public StepBar(string[] names)
         {

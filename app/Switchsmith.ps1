@@ -1688,6 +1688,8 @@ namespace Switchsmith
         private bool lastCr;
         private int termLength = 24, termWidth = 80;
         private bool askingEnable;
+        private Action onEnter;
+        private static readonly Dictionary<string, DemoState> flash = new Dictionary<string, DemoState>();
         private int enableTries;
         private Queue<string> pager;
         private bool pagerActive;
@@ -1875,6 +1877,16 @@ namespace Switchsmith
             }
             if (c == '\n' && lastCr) { lastCr = false; return; }
             lastCr = c == '\r';
+            if (onEnter != null)
+            {
+                if (c != '\r' && c != '\n') return;
+                Action a = onEnter;
+                onEnter = null;
+                Out("\r\n");
+                a();
+                if (onEnter == null) Prompt();
+                return;
+            }
             switch (c)
             {
                 case '\x1b': escState = 1; return;
@@ -1892,7 +1904,7 @@ namespace Switchsmith
                         }
                         if (Latency > 0 && cmd.Trim().Length > 0) Thread.Sleep(Latency);
                         Execute(cmd);
-                        if (!askingEnable && !pagerActive) Prompt();
+                        if (!askingEnable && !pagerActive && onEnter == null) Prompt();
                         return;
                     }
                 case '\b':
@@ -2095,6 +2107,9 @@ namespace Switchsmith
                     yield return "show startup-config|Contents of startup configuration";
                     yield return "write memory|Write to NV memory";
                     yield return "copy running-config startup-config|Update (merge with) configuration";
+                    yield return "copy running-config <word>|Copy to a file";
+                    yield return "configure replace <word> force|Replace the running-config with a new config file";
+                    yield return "delete /force <word>|Delete a file";
                     yield return "reload|Halt and perform a cold restart";
                 }
                 yield break;
@@ -2309,6 +2324,11 @@ namespace Switchsmith
             int bar = text.IndexOf(" | ", StringComparison.Ordinal);
             if (bar > 0) { pipe = text.Substring(bar + 3).Trim(); text = text.Substring(0, bar); }
             ParseResult p = ParseCmd(text, Tree(TreeMode));
+            if (p.Error == "invalid" && mode == "vlan")
+            {
+                ParseResult global = ParseCmd(text, Tree("config"));
+                if (global.Error == null) { mode = "config"; p = global; }
+            }
             if (p.Error == "invalid") { Invalid(text, p.ErrorAt); return; }
             if (p.Error != null) { Out(p.Error + "\r\n\r\n"); return; }
             string first = p.Words[0];
@@ -2345,7 +2365,22 @@ namespace Switchsmith
                     Action q = Quit;
                     if (q != null) q();
                     return;
+                case "delete":
+                    lock (flash) flash.Remove(id + "|" + p.Values[2]);
+                    return;
                 case "configure":
+                    if (p.Words[1] == "replace")
+                    {
+                        DemoState from;
+                        lock (flash) flash.TryGetValue(id + "|" + p.Values[2], out from);
+                        if (from == null) { Out("%Error opening " + p.Values[2] + " (No such file or directory)\r\n"); return; }
+                        from = from.Clone();
+                        st.Hostname = from.Hostname;
+                        foreach (DemoIf i in from.Ifs) st.Find(i.Name).Lines = i.Lines;
+                        Thread.Sleep(300);
+                        Out("Total number of passes: 1\r\nRollback Done\r\n\r\n");
+                        return;
+                    }
                     Out("Enter configuration commands, one per line.  End with CNTL/Z.\r\n");
                     mode = "config";
                     return;
@@ -2356,6 +2391,25 @@ namespace Switchsmith
                     return;
                 case "write":
                 case "copy":
+                    if (w0 == "copy" && p.Words[2] != "startup-config")
+                    {
+                        string target = p.Values[2], key = id + "|" + target;
+                        Action save = delegate
+                        {
+                            lock (flash) flash[key] = st.Clone();
+                            Out("14872 bytes copied in 0.412 secs (36097 bytes/sec)\r\n");
+                        };
+                        Out("Destination filename [" + target.Substring(target.IndexOf(':') + 1) + "]? ");
+                        onEnter = delegate
+                        {
+                            bool there;
+                            lock (flash) there = flash.ContainsKey(key);
+                            if (!there) { save(); return; }
+                            Out("%Warning:There is a file already existing with this name \r\nDo you want to over write? [confirm]");
+                            onEnter = save;
+                        };
+                        return;
+                    }
                     if (w0 == "copy") Out("Destination filename [startup-config]? \r\n");
                     Out("Building configuration...\r\n");
                     Thread.Sleep(400);
@@ -2942,6 +2996,9 @@ namespace Switchsmith
         public string Mode = "range";
         public bool Reset, Backup, Check, Verify, WriteMemory;
         public string Kind = "deploy";
+        public bool Global;
+        public HistoryEntry Undo;
+        public readonly List<string> Steps = new List<string>();
         public readonly List<string> Ports = new List<string>();
         public readonly SortedDictionary<int, string> Vlans = new SortedDictionary<int, string>();
         public readonly Dictionary<string, List<string>> Lines = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
@@ -2951,6 +3008,13 @@ namespace Switchsmith
             DeployPlan p = new DeployPlan();
             p.Host = host;
             p.TemplateName = t.Name;
+            if (t.ForSwitch)
+            {
+                p.Global = true;
+                p.Mode = "single";
+                foreach (string l in t.Lines) p.Steps.Add(Cisco.Render(l, values, ""));
+                return p;
+            }
             p.Mode = mode;
             p.Reset = t.ResetFirst;
             foreach (string port in Switchsmith.Ports.Sorted(ports))
@@ -2976,6 +3040,28 @@ namespace Switchsmith
                 p.Lines[port] = new List<string>(commands);
             }
             return p;
+        }
+
+        public bool Empty { get { return Global ? Steps.Count == 0 : Ports.Count == 0; } }
+
+        public bool Configures
+        {
+            get { return Steps.Exists(delegate(string s) { return Cisco.Norm(s).StartsWith("conf"); }); }
+        }
+
+        public string Dangerous
+        {
+            get
+            {
+                return Steps.Find(delegate(string s)
+                {
+                    string n = Cisco.Norm(s);
+                    if (n.StartsWith("do ")) n = n.Substring(3);
+                    foreach (string w in new[] { "reload", "erase", "write erase", "wr erase", "delete", "format", "factory-reset" })
+                        if (n == w || n.StartsWith(w + " ")) return true;
+                    return false;
+                });
+            }
         }
 
         public List<KeyValuePair<List<string>, List<string>>> Groups()
@@ -3018,6 +3104,12 @@ namespace Switchsmith
         public List<string> Script()
         {
             List<string> s = new List<string>();
+            if (Global)
+            {
+                s.AddRange(Steps);
+                if (WriteMemory) s.Add("write memory");
+                return s;
+            }
             s.Add("configure terminal");
             foreach (KeyValuePair<int, string> v in Vlans)
             {
@@ -3048,6 +3140,8 @@ namespace Switchsmith
     {
         private readonly Session s;
         private readonly DeployPlan plan;
+        private const string FlashCopy = "flash:switchsmith-before.cfg";
+        private bool inConfig;
         public readonly HistoryEntry Entry = new HistoryEntry();
         public event Action<string> Step;
         public event Action<PortResult> PortChanged;
@@ -3062,6 +3156,14 @@ namespace Switchsmith
             Entry.Mode = plan.Mode;
             Entry.Kind = plan.Kind;
             Entry.Commands = string.Join("\n", plan.Script().ToArray());
+            Entry.Global = plan.Global;
+            for (int i = 0; i < plan.Steps.Count; i++)
+            {
+                PortResult r = new PortResult();
+                r.Port = (i + 1).ToString(CultureInfo.InvariantCulture);
+                r.Label = plan.Steps[i];
+                Entry.Results.Add(r);
+            }
             foreach (string p in plan.Ports)
             {
                 PortResult r = new PortResult();
@@ -3088,6 +3190,7 @@ namespace Switchsmith
             PortResult r = Result(port);
             if (r == null) return;
             r.Status = status;
+            if (status == "running") r.Touched = true;
             if (message != null) r.Message = message;
             Action<PortResult> h = PortChanged;
             if (h != null) h(r);
@@ -3103,7 +3206,7 @@ namespace Switchsmith
         {
             s.BeginBusy(L.T("deploying"));
             s.BeginTranscript();
-            bool inConfig = false;
+            inConfig = false;
             try
             {
                 Say(L.T("stepReady"));
@@ -3111,13 +3214,14 @@ namespace Switchsmith
                 s.Prepare();
                 s.EnsureEnable();
 
-                if (plan.Backup)
+                if (plan.Backup) KeepCopy();
+                if (plan.Global)
                 {
-                    Say(L.T("stepBackup"));
-                    string cfg = s.Run("show running-config", 90000);
-                    Entry.Backup = SaveBackup(cfg);
+                    if (plan.Undo != null) Restore();
+                    else RunSteps();
+                    return;
                 }
-                if (plan.Check || plan.Kind == "rollback")
+                if (plan.Check)
                 {
                     int i = 0;
                     foreach (string p in plan.Ports)
@@ -3204,33 +3308,28 @@ namespace Switchsmith
                 }
                 else foreach (PortResult r in Entry.Results) if (r.Status == "applied") Mark(r.Port, "ok", "");
 
-                if (plan.WriteMemory)
-                {
-                    Say(L.T("stepWrite"));
-                    string w = s.Run("write memory", 120000, true);
-                    Entry.WroteMemory = w.Contains("[OK]");
-                    if (!Entry.WroteMemory) Entry.Summary = L.T("writeFailed") + " " + (Cisco.FirstError(w) ?? "");
-                }
+                WriteStartup();
             }
             catch (StopException)
             {
                 Entry.Stopped = true;
                 Entry.Summary = L.T("stopped");
-                SafeExit(inConfig);
+                SafeExit();
             }
             catch (Exception ex)
             {
                 Entry.Summary = ex.Message;
                 Log.Error("Deploy on " + plan.Host.Name + ": " + ex.Message);
-                SafeExit(inConfig);
+                SafeExit();
             }
             finally
             {
                 foreach (PortResult r in Entry.Results)
                 {
-                    if (r.Status == "pending" || r.Status == "running") Mark(r.Port, "skipped", Entry.Stopped ? L.T("stopped") : Entry.Summary);
+                    if (r.Status == "pending" || r.Status == "running") Mark(r.Port, "skipped", plan.Global ? "" : Entry.Stopped ? L.T("stopped") : Entry.Summary);
                     else if (r.Status == "applied") Mark(r.Port, "ok", "");
                 }
+                if (plan.Backup && !plan.Global) Entry.CanGoBack = Entry.Results.Exists(delegate(PortResult r) { return r.Touched && r.Kept; });
                 Entry.Transcript = s.EndTranscript();
                 Entry.Time = DateTime.Now;
                 s.EndBusy();
@@ -3238,7 +3337,125 @@ namespace Switchsmith
             }
         }
 
-        private void SafeExit(bool inConfig)
+        private void KeepCopy()
+        {
+            Say(L.T("stepBackup"));
+            string running = s.Run("show running-config", 120000);
+            ConfigFile all = ConfigFile.Parse(running);
+            if (all.Ports.Count == 0) throw new InvalidOperationException(L.T("backupFailed") + ". " + (Cisco.FirstError(running) ?? L.T("noPortsFound")));
+            ConfigFile kept = new ConfigFile();
+            kept.Host = plan.Host.Name;
+            kept.Date = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+            if (!plan.Global)
+            {
+                foreach (string p in plan.Ports)
+                {
+                    List<string> lines;
+                    if (!all.Ports.TryGetValue(p, out lines)) continue;
+                    PortResult r = Result(p);
+                    r.Before = string.Join("\n", lines.ToArray());
+                    r.Kept = true;
+                    kept.Ports[p] = lines;
+                }
+                Entry.Backup = SaveBackup(kept.Write(null));
+                return;
+            }
+            Entry.VlansBefore = ReadVlans();
+            foreach (KeyValuePair<int, string> v in Entry.VlansBefore) kept.Vlans[v.Key] = v.Value;
+            Entry.Backup = SaveBackup(kept.Write(running));
+            string o = s.Run("copy running-config " + FlashCopy, 120000, true);
+            if (o.IndexOf("copied", StringComparison.OrdinalIgnoreCase) >= 0 && Cisco.FirstError(o) == null) Entry.CanGoBack = true;
+            else
+            {
+                Entry.Summary = L.T("noWayBack");
+                Log.Warn("Copy to flash on " + plan.Host.Name + ": " + o);
+            }
+        }
+
+        private SortedDictionary<int, string> ReadVlans()
+        {
+            ConfigFile f = new ConfigFile();
+            f.AddVlans(s.Run("show vlan brief", 30000));
+            return f.Vlans;
+        }
+
+        private void RunSteps()
+        {
+            bool failed = false;
+            for (int i = 0; i < plan.Steps.Count && !failed; i++)
+            {
+                PortResult r = Entry.Results[i];
+                Mark(r.Port, "running", null);
+                Say(L.F("stepCommand", r.Label, i + 1, plan.Steps.Count));
+                inConfig = true;
+                string o = s.Run(r.Label, 120000, true);
+                inConfig = s.CursorLine.Contains("(");
+                r.After = o.Trim();
+                string error = Cisco.FirstError(o);
+                failed = error != null;
+                Mark(r.Port, failed ? "failed" : "applied", error ?? "");
+            }
+            if (inConfig) { s.Run("end", 10000); inConfig = false; }
+            if (plan.Backup) Entry.VlansAfter = ReadVlans();
+            if (failed) Entry.Summary = (L.T("stoppedAtError") + " " + Entry.Summary).Trim();
+            else WriteStartup();
+        }
+
+        private void Restore()
+        {
+            PortResult whole = Entry.Results[0], vlans = Entry.Results[1];
+            Mark(whole.Port, "running", null);
+            Say(L.T("restoreConfig"));
+            string o = s.Run("configure replace " + FlashCopy + " force", 300000, true);
+            whole.After = o.Trim();
+            bool ok = o.IndexOf("Rollback Done", StringComparison.OrdinalIgnoreCase) >= 0;
+            Mark(whole.Port, ok ? "applied" : "failed", ok ? "" : Cisco.FirstError(o) ?? L.T("restoreFailed"));
+
+            Mark(vlans.Port, "running", null);
+            Say(L.T("restoreVlans"));
+            SortedDictionary<int, string> now = ReadVlans(), before = plan.Undo.VlansBefore, after = plan.Undo.VlansAfter ?? now;
+            List<string> lines = new List<string>();
+            foreach (KeyValuePair<int, string> v in now)
+                if (after.ContainsKey(v.Key) && !before.ContainsKey(v.Key)) lines.Add("no vlan " + v.Key.ToString(CultureInfo.InvariantCulture));
+            foreach (KeyValuePair<int, string> v in before)
+            {
+                string changed, live;
+                if (after != now && after.TryGetValue(v.Key, out changed) && changed == v.Value) continue;
+                if (now.TryGetValue(v.Key, out live) && live == v.Value) continue;
+                lines.Add("vlan " + v.Key.ToString(CultureInfo.InvariantCulture));
+                lines.Add("name " + v.Value);
+                lines.Add("exit");
+            }
+            List<string> errors = new List<string>();
+            if (lines.Count > 0)
+            {
+                inConfig = true;
+                s.Run("configure terminal", 10000);
+                foreach (string l in lines)
+                {
+                    string e = Cisco.FirstError(s.Run(l, 15000));
+                    if (e != null) errors.Add(l + ": " + e);
+                }
+                s.Run("end", 10000);
+                inConfig = false;
+            }
+            vlans.After = string.Join("\n", lines.ToArray());
+            Mark(vlans.Port, errors.Count == 0 ? "applied" : "failed", string.Join("\n", errors.ToArray()));
+            if (!ok || errors.Count > 0) { Entry.WroteMemory = false; return; }
+            WriteStartup();
+            s.Run("delete /force " + FlashCopy, 20000, true);
+        }
+
+        private void WriteStartup()
+        {
+            if (!plan.WriteMemory) return;
+            Say(L.T("stepWrite"));
+            string w = s.Run("write memory", 120000, true);
+            Entry.WroteMemory = w.Contains("[OK]");
+            if (!Entry.WroteMemory) Entry.Summary = (Entry.Summary + " " + L.T("writeFailed") + " " + (Cisco.FirstError(w) ?? "")).Trim();
+        }
+
+        private void SafeExit()
         {
             if (!inConfig) return;
             try
@@ -3255,7 +3472,8 @@ namespace Switchsmith
             {
                 string dir = Path.Combine(Path.Combine(Program.DataDir, "backups"), Store.SafeName(plan.Host.Name));
                 Directory.CreateDirectory(dir);
-                string file = Path.Combine(dir, DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture) + ".cfg");
+                foreach (string old in OldBackups(dir)) File.Delete(old);
+                string file = Path.Combine(dir, "before-deploy_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture) + ".cfg");
                 File.WriteAllText(file, cfg.Replace("\n", "\r\n"), new UTF8Encoding(false));
                 return file;
             }
@@ -3264,6 +3482,14 @@ namespace Switchsmith
                 Log.Warn("Backup: " + ex.Message);
                 return "";
             }
+        }
+
+        private static List<string> OldBackups(string dir)
+        {
+            List<string> files = new List<string>(Directory.GetFiles(dir, "before-deploy_*.cfg"));
+            files.Sort(StringComparer.Ordinal);
+            int extra = files.Count - 19;
+            return extra > 0 ? files.GetRange(0, extra) : new List<string>();
         }
 
         public static List<PortStatus> Detect(Session s)
@@ -3330,11 +3556,21 @@ namespace Switchsmith
             p.Kind = "rollback";
             p.TemplateName = L.F("rollbackOf", e.TemplateName);
             p.Mode = "single";
+            p.WriteMemory = e.WroteMemory;
+            if (e.Global)
+            {
+                p.Global = true;
+                p.Undo = e;
+                p.Steps.Add(L.T("restoreConfig"));
+                p.Steps.Add(L.T("restoreVlans"));
+                return p;
+            }
             p.Reset = true;
             p.Verify = true;
             foreach (PortResult r in e.Results)
             {
-                if (r.Status == "skipped") continue;
+                if (r.Status == "skipped" && !r.Touched) continue;
+                if (e.CanGoBack && !r.Kept) continue;
                 List<string> lines = new List<string>();
                 foreach (string l in Cisco.SplitLines(r.Before)) if (l.Trim().Length > 0) lines.Add(l.Trim());
                 p.Ports.Add(r.Port);
@@ -3397,6 +3633,8 @@ namespace Switchsmith
         private readonly Faceplate plate;
         private readonly ScrollPanel plateScroll;
         private readonly EmptyState noPorts;
+        private readonly CodeBox script;
+        private readonly Btn undoBtn;
 
         private readonly Card resultsCard;
         private readonly Bar progress;
@@ -3493,6 +3731,8 @@ namespace Switchsmith
                 if (h != null) SetHost(h);
             });
             portsCard.Controls.Add(noPorts);
+            script = new CodeBox("", true);
+            portsCard.Controls.Add(script);
             backBtn = new Btn(L.T("back"), "chevron_left", BtnKind.Secondary, delegate { GoTo(0); });
             commandsBtn = new Btn(L.T("showCommands"), "code", BtnKind.Ghost, delegate { ShowCommands(); });
             deployBtn = new Btn(L.T("deploy"), "rocket_launch", BtnKind.Primary, delegate { StartDeploy(); });
@@ -3514,7 +3754,16 @@ namespace Switchsmith
             results.Gap = 0;
             results.PaintItem = PaintResult;
             results.EmptyNova = false;
-            results.Activated += delegate(object o) { PortResult r = (PortResult)o; if (r.Message.Length > 0) Dialogs.Info(main, r.Port, r.Message, Ui.StatusIcon(r.Status)); };
+            results.Activated += delegate(object o)
+            {
+                PortResult r = (PortResult)o;
+                string name = r.Label.Length > 0 ? r.Label : r.Port;
+                if (r.Label.Length > 0 && r.After.Length > 0)
+                {
+                    using (CommandsForm f = new CommandsForm(r.After, name)) f.ShowDialog(main);
+                }
+                else if (r.Message.Length > 0) Dialogs.Info(main, name, r.Message, Ui.StatusIcon(r.Status));
+            };
             resultsCard.Controls.Add(results);
             results.Visible = false;
             resultPlate = new Faceplate();
@@ -3540,6 +3789,9 @@ namespace Switchsmith
             okBtn = new Btn(L.T("ok"), "check", BtnKind.Primary, delegate { ClearRun(); GoTo(0); });
             resultsCard.Controls.Add(stopBtn);
             resultsCard.Controls.Add(okBtn);
+            undoBtn = new Btn(L.T("rollback"), "undo", BtnKind.Secondary, delegate { GoBack(); });
+            undoBtn.Visible = false;
+            resultsCard.Controls.Add(undoBtn);
 
             poll = new System.Windows.Forms.Timer();
             poll.Interval = 120;
@@ -3577,6 +3829,8 @@ namespace Switchsmith
             if (host != null) { Host h = Store.FindHost(host.Id); if (h != null) SetHost(h, true); }
             UpdateHostState();
         }
+
+        private bool Whole { get { return template != null && template.ForSwitch; } }
 
         private bool Running { get { return Run != null && !Run.Done; } }
 
@@ -3688,7 +3942,8 @@ namespace Switchsmith
             template = t;
             templatePick.SelectValue(t == null ? null : t.Id);
             templateInfo.Text = t == null ? "" : (t.Description.Length > 0 ? t.Description : L.F("linesCount", t.Lines.Count));
-            plate.Single = t != null && t.OnePort;
+            plate.Single = t != null && t.OnePort && !t.ForSwitch;
+            steps.Rename(1, L.T(Whole ? "stepCommands" : "stepPorts"));
             SelectionToText();
             ApplyMode();
             UpdateContinue();
@@ -3723,7 +3978,7 @@ namespace Switchsmith
         {
             if (host == null || template == null) return null;
             DeployPlan plan = DeployPlan.FromTemplate(host, template, Values(), plate.SelectedSorted(), mode.SelectedIndex == 0 ? "range" : "single");
-            plan.Reset = template.ResetFirst;
+            plan.Backup = !plan.Global || plan.Configures;
             plan.WriteMemory = optWrite.Checked;
             return plan;
         }
@@ -3763,7 +4018,9 @@ namespace Switchsmith
             resultsCard.Visible = step == 2;
             if (step == 1)
             {
-                portsCard.Title = host == null ? L.T("portsTitle") : L.F("portsOf", host.Name);
+                portsCard.Title = host == null ? L.T("portsTitle") : L.F(Whole ? "commandsFor" : "portsOf", host.Name);
+                portsCard.Icon = Whole ? "code" : "settings_ethernet";
+                if (Whole && host != null) script.Text = string.Join("\n", MakePlan().Script().ToArray());
                 SelectionToText();
                 UpdateDeployButton();
             }
@@ -3788,6 +4045,7 @@ namespace Switchsmith
         private void ShowCount()
         {
             int n = plate.Selected.Count;
+            if (Whole) { SetCount(template.Name); return; }
             SetCount(n > 0 ? L.F("selectedCount", n) : plate.Single ? L.T("pickOnePort") : L.T("noneSelected"));
         }
 
@@ -3808,6 +4066,13 @@ namespace Switchsmith
 
         private void UpdateDeployButton()
         {
+            if (Whole)
+            {
+                deployBtn.SetText(L.T("deployOnSwitch"));
+                deployBtn.Enabled = true;
+                LayPorts();
+                return;
+            }
             int n = plate.Selected.Count;
             deployBtn.SetText(n == 0 ? L.T("deploy") : n == 1 ? L.T("deployToOne") : L.F("deployTo", n));
             deployBtn.Enabled = n > 0;
@@ -3854,23 +4119,46 @@ namespace Switchsmith
         private void Start(bool ask)
         {
             DeployPlan plan = MakePlan();
-            if (plan == null || plan.Ports.Count == 0) return;
+            if (plan == null || plan.Empty) return;
             Session existing = Sessions.For(host.Id);
             if (existing != null && existing.Busy) { main.Notify(L.T("busyWait"), "warn"); return; }
-            if (ask && Store.Settings.ConfirmDeploy && !Program.Rendering)
+            string danger = plan.Dangerous;
+            if (ask && (Store.Settings.ConfirmDeploy || danger != null) && !Program.Rendering)
             {
-                string text = L.F("confirmText", template.Name, plan.Ports.Count, host.Name, Ports.Compact(plan.Ports), plan.Script().Count);
+                string text = plan.Global ? L.F("confirmSwitch", template.Name, host.Name, plan.Steps.Count) : L.F("confirmText", template.Name, plan.Ports.Count, host.Name, Ports.Compact(plan.Ports), plan.Script().Count);
                 if (plan.WriteMemory) text += "\n\n" + L.T("confirmWrite");
-                if (!Dialogs.Ask(main, L.T("confirmTitle"), text, L.F("deployTo", plan.Ports.Count), L.T("cancel"), "rocket_launch", false)) return;
+                if (danger != null) text += "\n\n" + L.F("confirmDanger", danger);
+                string yes = plan.Global ? L.T("deployOnSwitch") : plan.Ports.Count == 1 ? L.T("deployToOne") : L.F("deployTo", plan.Ports.Count);
+                if (!Dialogs.Ask(main, L.T("confirmTitle"), text, yes, L.T("cancel"), "rocket_launch", danger != null)) return;
             }
-            Session s = existing;
+            Launch(plan);
+        }
+
+        private void GoBack()
+        {
+            if (Run == null || !Run.Done || !Run.Deployer.Entry.CanGoBack) return;
+            HistoryEntry e = Run.Deployer.Entry;
+            Host h = Store.FindHost(e.HostId);
+            if (h == null) { main.Notify(L.T("rollbackNoHost"), "warn"); return; }
+            Session existing = Sessions.For(h.Id);
+            if (existing != null && existing.Busy) { main.Notify(L.T("busyWait"), "warn"); return; }
+            DeployPlan plan = Deployer.RollbackPlan(e, h);
+            string text = e.Global ? L.F("restoreText", h.Name) : L.F("rollbackText", plan.Ports.Count, h.Name, Ports.Compact(plan.Ports));
+            if (!Program.Rendering && !Dialogs.Ask(main, L.T(e.Global ? "restoreTitle" : "rollbackTitle"), text, L.T("rollback"), L.T("cancel"), "undo", true)) return;
+            Launch(plan);
+        }
+
+        private void Launch(DeployPlan plan)
+        {
+            Host host = plan.Host;
+            Session s = Sessions.For(host.Id);
             if (s == null) s = Sessions.Open(host, 120, 32);
             else if (s.State == SessionState.Closed) Sessions.StartAsync(s);
             DeployRun run = new DeployRun();
             run.Plan = plan;
             run.Session = s;
             run.Deployer = new Deployer(s, plan);
-            foreach (string port in plan.Ports) run.Status[port] = "pending";
+            foreach (PortResult pr in run.Deployer.Entry.Results) run.Status[pr.Port] = "pending";
             run.Deployer.Step += delegate(string st) { lock (run.Gate) { run.Step = st; run.Version++; } };
             run.Deployer.PortChanged += delegate(PortResult r) { lock (run.Gate) { run.Status[r.Port] = r.Status; run.Version++; } };
             Run = run;
@@ -3904,8 +4192,7 @@ namespace Switchsmith
             foreach (string port in Run.Plan.Ports) if (rh.FindPort(port) == null) shown.Add(new PortInfo(port, ""));
             resultPlate.SetPorts(shown);
             resultPlate.SetSelection(new string[0]);
-            plate.SetSelection(Run.Plan.Ports);
-            SelectionToText();
+            if (!Run.Plan.Global) { plate.SetSelection(Run.Plan.Ports); SelectionToText(); }
             stopBtn.Enabled = true;
             stopBtn.SetText(L.T("stop"));
             Poll();
@@ -3962,12 +4249,19 @@ namespace Switchsmith
                 if (e.WroteMemory) summary += "   " + L.T("savedStartup");
                 stepLabel.Text = summary;
                 stepLabel.ForeColor = Ui.StatusColor(overall);
-                if (main.Tab != 1) main.Notify(overall == "ok" ? L.F("deployOk", e.TemplateName, e.Results.Count) : overall == "warn" ? L.T("deployWarn") : L.T("deployFailed"), overall == "ok" ? "ok" : overall == "warn" ? "warn" : "error");
+                if (main.Tab != 1) main.Notify(overall == "ok" ? OkText(e) : overall == "warn" ? L.T("deployWarn") : L.T("deployFailed"), overall == "ok" ? "ok" : overall == "warn" ? "warn" : "error");
                 seenVersion = run.Version;
             }
             stopBtn.Visible = running;
             okBtn.Visible = !running;
+            undoBtn.Visible = !running && run.Deployer.Entry.CanGoBack;
             LayResults();
+        }
+
+        private static string OkText(HistoryEntry e)
+        {
+            if (e.Kind == "rollback") return e.Global ? L.F("restoreOk", e.HostName) : L.T("rollbackOk");
+            return e.Global ? L.F("deployedOn", e.TemplateName, e.HostName) : L.F("deployOk", e.TemplateName, e.Results.Count);
         }
 
         private void PaintResult(Graphics g, Rectangle r, object item, bool sel, bool hover)
@@ -3979,8 +4273,14 @@ namespace Switchsmith
             ItemList.Row(g, r, false, hover);
             Color c = Ui.StatusColor(st);
             Icons.Draw(g, Ui.StatusIcon(st), new RectangleF(r.X + D(14), r.Y, D(22), D(40)), c, 20 * Ui.Sc, st == "ok" || st == "failed" || st == "warn");
-            Ui.Text(g, pr.Port, Fonts.Mono(13.5f * Ui.Sc), new Rectangle(r.X + D(44), r.Y, D(110), D(40)), p.Text, Ui.Left);
-            Ui.Text(g, L.ResultText(st), Fonts.Strong(12.5f * Ui.Sc), new Rectangle(r.X + D(150), r.Y, D(160), D(40)), c, Ui.Left);
+            if (pr.Label.Length > 0)
+            {
+                bool plain = Run != null && Run.Plan.Undo != null;
+                Ui.Text(g, pr.Label, plain ? Fonts.Body(13.5f * Ui.Sc) : Fonts.Mono(13.5f * Ui.Sc), new Rectangle(r.X + D(44), r.Y, r.Width - D(180), D(40)), p.Text, Ui.Left);
+                Ui.Text(g, L.ResultText(st), Fonts.Strong(12.5f * Ui.Sc), new Rectangle(r.Right - D(126), r.Y, D(116), D(40)), c, Ui.Left);
+            }
+            else Ui.Text(g, pr.Port, Fonts.Mono(13.5f * Ui.Sc), new Rectangle(r.X + D(44), r.Y, D(110), D(40)), p.Text, Ui.Left);
+            if (pr.Label.Length == 0) Ui.Text(g, L.ResultText(st), Fonts.Strong(12.5f * Ui.Sc), new Rectangle(r.X + D(150), r.Y, D(160), D(40)), c, Ui.Left);
             if (pr.Message.Length > 0)
                 Ui.Text(g, pr.Message.Replace("\n", "   "), Fonts.Body(12.5f * Ui.Sc), new Rectangle(r.X + D(44), r.Y + D(32), r.Width - D(60), D(20)), p.Muted, Ui.Left);
         }
@@ -4044,13 +4344,17 @@ namespace Switchsmith
             templateInfo.Bounds = new Rectangle(x, y, iw, D(20)); y += D(34);
             advBtn.Location = new Point(x - D(8), y - D(4)); y += advBtn.Height + D(6);
             c = setup.Controls["lblMode"];
-            c.Visible = mode.Visible = modeHint.Visible = optWrite.Visible = advanced;
+            c.Visible = mode.Visible = modeHint.Visible = advanced && !Whole;
+            optWrite.Visible = advanced;
             if (advanced)
             {
-                c.Location = new Point(x, y); y += D(26);
-                mode.Bounds = new Rectangle(x, y, iw, D(38)); y += D(46);
-                int hh = Ui.WrapHeight(modeHint.Text, modeHint.Font, iw) + D(2);
-                modeHint.Bounds = new Rectangle(x, y, iw, hh); y += hh + D(20);
+                if (!Whole)
+                {
+                    c.Location = new Point(x, y); y += D(26);
+                    mode.Bounds = new Rectangle(x, y, iw, D(38)); y += D(46);
+                    int hh = Ui.WrapHeight(modeHint.Text, modeHint.Font, iw) + D(2);
+                    modeHint.Bounds = new Rectangle(x, y, iw, hh); y += hh + D(20);
+                }
                 optWrite.Location = new Point(x, y); y += D(36);
             }
             y += D(8);
@@ -4064,11 +4368,13 @@ namespace Switchsmith
         {
             if (!portsCard.Visible) return;
             int w = portsCard.Width, h = portsCard.Height;
-            bool has = host != null && host.Ports.Count > 0;
+            bool whole = Whole;
+            bool has = host != null && host.Ports.Count > 0 && !whole;
             selText.Visible = noneBtn.Visible = has;
             allBtn.Visible = has && !plate.Single;
             commandsBtn.Visible = has;
-            deployBtn.Visible = has;
+            deployBtn.Visible = has || whole;
+            script.Visible = whole;
             int by = D(19);
             noneBtn.Location = new Point(w - D(16) - noneBtn.Width, by);
             allBtn.Location = new Point(noneBtn.Left - D(6) - allBtn.Width, by);
@@ -4082,8 +4388,9 @@ namespace Switchsmith
             commandsBtn.Location = new Point(deployBtn.Left - D(8) - commandsBtn.Width, fy);
             int top = portsCard.HeaderHeight + D(4);
             Rectangle inner = new Rectangle(D(20), top, w - D(40), h - top - footer - D(6));
-            noPorts.Visible = !has;
+            noPorts.Visible = !has && !whole;
             plateScroll.Visible = has;
+            if (whole) { script.Bounds = inner; return; }
             if (!has) { noPorts.Bounds = inner; return; }
             plateScroll.Bounds = inner;
             int need = plate.Layout2(inner.Width - D(14));
@@ -4102,13 +4409,18 @@ namespace Switchsmith
             int fy = h - D(18) - stopBtn.Height;
             stopBtn.Location = new Point(w - D(18) - stopBtn.Width, fy);
             okBtn.Location = new Point(w - D(18) - okBtn.Width, fy);
-            bool list = resultView.SelectedIndex == 1;
+            bool whole = Run != null && Run.Plan.Global;
+            bool list = whole || resultView.SelectedIndex == 1;
+            resultView.Visible = !whole;
+            undoBtn.Location = new Point(okBtn.Left - D(8) - undoBtn.Width, fy);
+            string legendText = L.T(whole ? "answersLegend" : "resultsLegend");
+            if (legend.Text != legendText) legend.Text = legendText;
             results.Visible = list;
             resultScroll.Visible = !list;
-            legend.Visible = !list;
+            legend.Visible = !list || whole;
             Rectangle body = new Rectangle(D(16), stepLabel.Bottom + D(10), w - D(32), fy - D(14) - stepLabel.Bottom - D(10));
             results.Bounds = body;
-            legend.Bounds = new Rectangle(D(20), fy + (stopBtn.Height - D(20)) / 2, Math.Max(D(40), okBtn.Left - D(36)), D(20));
+            legend.Bounds = new Rectangle(D(20), fy + (stopBtn.Height - D(20)) / 2, Math.Max(D(40), (Run != null && Run.Done && Run.Deployer.Entry.CanGoBack ? undoBtn : okBtn).Left - D(36)), D(20));
             Rectangle pb = new Rectangle(D(20), body.Y + D(4), w - D(40), body.Height - D(4));
             resultScroll.Bounds = pb;
             int need = resultPlate.Layout2(pb.Width - D(14));
@@ -4121,6 +4433,13 @@ namespace Switchsmith
     {
         private readonly string[] names;
         public int Current;
+
+        public void Rename(int index, string text)
+        {
+            if (names[index] == text) return;
+            names[index] = text;
+            Invalidate();
+        }
 
         public StepBar(string[] names)
         {
@@ -7327,6 +7646,32 @@ namespace Switchsmith
             { "importReplaceFolderText", new[] { "Removes the switches, folders and saved passwords inside this folder, then loads the file.", "Supprime les switchs, dossiers et mots de passe enregistrés de ce dossier, puis charge le fichier." } },
             { "sampleGroup", new[] { "Lab", "Labo" } },
             { "sampleWifi", new[] { "Wifi access point, trunk with the Wifi VLAN", "Borne Wifi, trunk avec le VLAN Wifi" } },
+            { "sampleVlan", new[] { "Creates a VLAN on the switch", "Crée un VLAN sur le switch" } },
+            { "stepCommand", new[] { "{0} ({1} of {2})", "{0} ({1} sur {2})" } },
+            { "stepCommands", new[] { "Commands", "Commandes" } },
+            { "stoppedAtError", new[] { "Stopped at the first error, nothing was saved to startup.", "Arrêté à la première erreur, rien n'a été enregistré en startup." } },
+            { "noWayBack", new[] { "The switch refused a copy of its configuration, so rolling back is not possible.", "Le switch a refusé une copie de sa configuration, le retour en arrière n'est pas possible." } },
+            { "restoreConfig", new[] { "Put the configuration back", "Remettre la configuration" } },
+            { "restoreVlans", new[] { "Put the VLANs back", "Remettre les VLAN" } },
+            { "restoreFailed", new[] { "The switch could not put its configuration back.", "Le switch n'a pas pu remettre sa configuration." } },
+            { "restoreTitle", new[] { "Roll back this switch?", "Revenir en arrière sur ce switch ?" } },
+            { "restoreText", new[] { "The whole configuration of {0} goes back to how it was before this deployment. Anything changed since then is lost too.", "Toute la configuration de {0} revient à son état d'avant ce déploiement. Ce qui a été changé depuis est perdu aussi." } },
+            { "restoreOk", new[] { "{0} is back to its earlier configuration", "{0} a retrouvé sa configuration d'avant" } },
+            { "deployOnSwitch", new[] { "Deploy on the switch", "Déployer sur le switch" } },
+            { "deployedOn", new[] { "{0} deployed on {1}", "{0} déployé sur {1}" } },
+            { "commandsFor", new[] { "Commands for {0}", "Commandes pour {0}" } },
+            { "confirmSwitch", new[] { "{0} will be typed on {1}: {2} commands for the whole switch.", "{0} sera tapé sur {1} : {2} commandes pour tout le switch." } },
+            { "confirmDanger", new[] { "Careful: \"{0}\" can restart the switch or erase data. Rolling back will not undo it.", "Attention : \"{0}\" peut redémarrer le switch ou effacer des données. Le retour en arrière ne l'annulera pas." } },
+            { "answersLegend", new[] { "Click a command to see what the switch answered.", "Clique sur une commande pour voir la réponse du switch." } },
+            { "scopePorts", new[] { "Ports", "Ports" } },
+            { "scopeSwitch", new[] { "Switch", "Switch" } },
+            { "scopeTip", new[] { "Ports: the commands go to each port you pick. Switch: they are typed once, for the whole switch.", "Ports : les commandes vont sur chaque port choisi. Switch : elles sont tapées une fois, pour tout le switch." } },
+            { "switchCommandsTitle", new[] { "Switch commands", "Commandes du switch" } },
+            { "switchCommandsHint", new[] { "One command per line, typed at the Switch# prompt. Start with configure terminal to change the configuration. Use {{name}} for a value set on the right.", "Une commande par ligne, tapée à l'invite Switch#. Commence par configure terminal pour changer la configuration. Utilise {{nom}} pour une valeur réglée à droite." } },
+            { "portInSwitch", new[] { "{{port}} only works in a port template", "{{port}} ne marche que dans un modèle de ports" } },
+            { "needConfTitle", new[] { "Add configure terminal?", "Ajouter configure terminal ?" } },
+            { "needConfText", new[] { "\"{0}\" only works in configuration mode. Switchsmith can add configure terminal at the start and end at the end.", "\"{0}\" ne marche qu'en mode configuration. Switchsmith peut ajouter configure terminal au début et end à la fin." } },
+            { "addThem", new[] { "Add them", "Ajouter" } },
             { "samplePrinter", new[] { "Network printer, named after its port", "Imprimante réseau, nommée d'après son port" } },
         };
 
@@ -8325,6 +8670,7 @@ namespace Switchsmith
         public bool ResetFirst;
         public string Method = "both";
         public bool OnePort;
+        public bool ForSwitch;
         public Dictionary<string, string> Defaults = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> Ask = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public DateTime Modified = DateTime.Now;
@@ -8342,6 +8688,7 @@ namespace Switchsmith
             o["ask"] = ask;
             o["method"] = Method;
             o["onePort"] = OnePort;
+            o["scope"] = ForSwitch ? "switch" : "port";
             o["modified"] = Modified.ToString("o", CultureInfo.InvariantCulture);
             return o;
         }
@@ -8357,6 +8704,7 @@ namespace Switchsmith
             string method = o.Str("method", "both");
             t.Method = method == "range" || method == "single" ? method : "both";
             t.OnePort = o.Bool("onePort", false);
+            t.ForSwitch = o.Str("scope") == "switch";
             DateTime m = o.Date("modified");
             if (m != DateTime.MinValue) t.Modified = m;
             return t;
@@ -8414,6 +8762,8 @@ namespace Switchsmith
         public string Message = "";
         public string Before = "";
         public string After = "";
+        public string Label = "";
+        public bool Touched, Kept;
     }
 
     internal sealed class HistoryEntry
@@ -8425,6 +8775,8 @@ namespace Switchsmith
         public bool WroteMemory;
         public bool Stopped;
         public List<string> VlanErrors = new List<string>();
+        public bool Global, CanGoBack;
+        public SortedDictionary<int, string> VlansBefore, VlansAfter;
         public List<PortResult> Results = new List<PortResult>();
 
         public int Count(string status)
@@ -8491,7 +8843,6 @@ namespace Switchsmith
         public bool RightClickPaste = true;
         public bool SessionLogs;
         public bool ConfirmDeploy = true;
-        public bool BackupBeforeDeploy = true;
         public bool CheckBeforeDeploy = true;
         public bool VerifyAfterDeploy = true;
         public bool WriteMemory = true;
@@ -8508,7 +8859,7 @@ namespace Switchsmith
             JObj o = new JObj();
             o["language"] = Language; o["theme"] = Theme; o["termTheme"] = TermTheme; o["termFont"] = (double)TermFontSize;
             o["copyOnSelect"] = CopyOnSelect; o["rightClickPaste"] = RightClickPaste; o["sessionLogs"] = SessionLogs;
-            o["confirmDeploy"] = ConfirmDeploy; o["backupBeforeDeploy"] = BackupBeforeDeploy; o["checkBeforeDeploy"] = CheckBeforeDeploy;
+            o["confirmDeploy"] = ConfirmDeploy; o["checkBeforeDeploy"] = CheckBeforeDeploy;
             o["verifyAfterDeploy"] = VerifyAfterDeploy; o["writeMem"] = WriteMemory; o["labV2"] = LabV2; o["defaultMode"] = DefaultMode;
             o["defaultUser"] = DefaultUser; o["lineDelay"] = LineDelay;
             o["windowW"] = WindowW; o["windowH"] = WindowH; o["maximized"] = Maximized; o["sidebarW"] = SidebarW;
@@ -8529,7 +8880,7 @@ namespace Switchsmith
             if (o.TryGetValue("termFont", out fs) && fs is double) s.TermFontSize = (float)Math.Max(10, Math.Min(24, (double)fs));
             s.CopyOnSelect = o.Bool("copyOnSelect", true); s.RightClickPaste = o.Bool("rightClickPaste", true);
             s.ConfirmDeploy = o.Bool("confirmDeploy", true);
-            s.BackupBeforeDeploy = o.Bool("backupBeforeDeploy", true); s.CheckBeforeDeploy = o.Bool("checkBeforeDeploy", true);
+            s.CheckBeforeDeploy = o.Bool("checkBeforeDeploy", true);
             s.VerifyAfterDeploy = o.Bool("verifyAfterDeploy", true); s.WriteMemory = o.Bool("writeMem", true); s.LabV2 = o.Bool("labV2", false);
             s.DefaultMode = o.Str("defaultMode", "range") == "single" ? "single" : "range";
             s.DefaultUser = o.Str("defaultUser"); s.LineDelay = Math.Max(0, Math.Min(500, o.Int("lineDelay", 0)));
@@ -9164,7 +9515,7 @@ namespace Switchsmith
             pick = new Dropdown();
             pick.Placeholder = L.T("pickTemplate");
             pick.Bounds = new Rectangle(x, Ui.D(44), w, Ui.D(40));
-            List<Template> all = new List<Template>(Store.Templates);
+            List<Template> all = Store.Templates.FindAll(delegate(Template any) { return !any.ForSwitch; });
             all.Sort(delegate(Template a, Template b) { return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase); });
             foreach (Template t in all)
                 pick.Items.Add(new DropItem(t.Name, t.Id) { Dot = Theme.Accents[Math.Max(0, Math.Min(Theme.Accents.Length - 1, t.Color))] });
@@ -9633,7 +9984,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Switchsmith")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 
 namespace Switchsmith
 {
@@ -10006,6 +10357,12 @@ namespace Switchsmith
             Add("Printer", L.T("samplePrinter"), 3, "print",
                 "description Printer {{port}}\nswitchport mode access\nswitchport access vlan {{vlan}}\nspanning-tree portfast\nno shutdown",
                 new[] { "vlan", "30" }, true);
+            Template vlan = Add("New-VLAN", L.T("sampleVlan"), 1, "lan",
+                "configure terminal\nvlan {{vlan}}\nname {{name}}\nend",
+                new[] { "vlan", "20", "name", "Office" }, false);
+            vlan.ForSwitch = true;
+            vlan.Ask.Add("vlan");
+            vlan.Ask.Add("name");
         }
 
         private static Template Add(string name, string desc, int color, string icon, string body, string[] defaults, bool reset)
@@ -10151,7 +10508,8 @@ namespace Switchsmith
                 TestVt();
                 TestDemo();
                 TestJson();
-                TestDeploy();
+                TestSwitchTemplate();
+            TestDeploy();
                 TestTemplates();
                 TestFolders();
                 TestConfig();
@@ -10493,6 +10851,55 @@ namespace Switchsmith
             s.Dispose();
         }
 
+        private static void TestSwitchTemplate()
+        {
+            Template t = new Template();
+            t.Name = "Whole";
+            t.ForSwitch = true;
+            t.Body = "configure terminal\nhostname {{host}}\nvlan {{vlan}}\nname Office\nexit\nno vlan 30\ninterface Gi1/0/5\ndescription Changed\nend\nshow clock";
+            Ok(Template.FromJson(Json.ParseObj(Json.Write(t.ToJson()))).ForSwitch, "switch template saved");
+            Template bare = new Template();
+            bare.Body = "vlan 5";
+            Eq(TemplatesPage.NeedsConfig(bare), "vlan 5", "missing configure terminal noticed");
+            Ok(TemplatesPage.NeedsConfig(t) == null, "configure terminal found");
+            Dictionary<string, string> v = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            v["host"] = "RENAMED";
+            v["vlan"] = "777";
+            Session s = DemoSession("C9300-48P");
+            for (int round = 0; round < 2; round++)
+            {
+                DeployPlan plan = DeployPlan.FromTemplate(s.Host, t, v, new string[0], "range");
+                plan.Backup = plan.WriteMemory = true;
+                Ok(plan.Configures && plan.Dangerous == null && !plan.Empty, "switch plan");
+                Deployer d = new Deployer(s, plan);
+                d.Run();
+                Eq(d.Entry.Overall, "ok", "switch template deploys " + d.Entry.Summary);
+                Ok(d.Entry.CanGoBack && d.Entry.WroteMemory && File.Exists(d.Entry.Backup), "switch backup kept");
+                Ok(d.Entry.Results[d.Entry.Results.Count - 1].After.Contains("CET"), "answer of a command kept");
+                Ok(s.CursorLine.StartsWith("RENAMED#") && s.Run("show vlan brief", 10000).Contains("777"), "switch changed");
+            }
+            s.Run("configure terminal", 5000);
+            s.Run("hostname SW-CORE-01", 5000);
+            s.Run("end", 5000);
+            t.Body = "configure terminal\nhostname BROKEN\nvlan 888\nexit\nno vlan 10\nvlan 20\nname Moved\ninterface Gi1/0/6\nshutdown\nexit\nnonsense\nvlan 889";
+            DeployPlan broken = DeployPlan.FromTemplate(s.Host, t, v, new string[0], "range");
+            broken.Backup = broken.WriteMemory = true;
+            string vlans = s.Run("show vlan brief", 10000), config = s.Run("show running-config", 30000);
+            Deployer b = new Deployer(s, broken);
+            b.Run();
+            Ok(b.Entry.Count("failed") == 1 && b.Entry.Count("skipped") == 1 && !b.Entry.WroteMemory && s.CursorLine.EndsWith("BROKEN#"), "stops at the first error");
+            Ok(s.Run("show vlan brief", 10000) != vlans && s.Run("show running-config", 30000) != config, "the switch was changed");
+            Deployer u = new Deployer(s, Deployer.RollbackPlan(b.Entry, s.Host));
+            u.Run();
+            Eq(u.Entry.Overall, "ok", "switch rollback " + u.Entry.Summary);
+            Ok(!u.Entry.CanGoBack, "no roll back of a roll back");
+            Eq(s.Run("show vlan brief", 10000), vlans, "VLANs are back");
+            Eq(s.Run("show running-config", 30000), config, "configuration is back");
+            t.Body = "configure terminal\nend\nreload";
+            Eq(DeployPlan.FromTemplate(s.Host, t, v, new string[0], "range").Dangerous, "reload", "dangerous command noticed");
+            s.Dispose();
+        }
+
         private static Session DemoSession(string model)
         {
             Host h = new Host();
@@ -10529,7 +10936,9 @@ namespace Switchsmith
             Eq(d.Entry.Overall, "ok", "range deploy overall");
             Eq(d.Entry.Count("ok"), 12, "range deploy count");
             Ok(d.Entry.WroteMemory, "write memory");
-            Ok(File.Exists(d.Entry.Backup), "backup file");
+            Ok(File.Exists(d.Entry.Backup) && d.Entry.CanGoBack, "backup file");
+            ConfigFile keptFile = ConfigFile.Parse(File.ReadAllText(d.Entry.Backup));
+            Ok(keptFile.Ports.Count == 12 && keptFile.Ports["Gi1/0/47"].Contains("shutdown"), "backup holds the chosen ports");
             PortResult r47 = d.Entry.Results.Find(delegate(PortResult r) { return r.Port == "Gi1/0/47"; });
             Ok(r47.Before.Contains("shutdown") && !r47.After.Contains("\nshutdown") && r47.After.Contains("allowed vlan 2"), "before after captured");
             foreach (string line in Cisco.SplitLines(d.Entry.Transcript)) if (line.Contains("interface range")) { Ok(line.Contains(" , "), "range syntax sent"); break; }
@@ -10546,6 +10955,7 @@ namespace Switchsmith
             Ok(d2.Entry.Results[0].After.Contains("description Printer Gi1/0/20"), "port variable rendered");
 
             DeployPlan back = Deployer.RollbackPlan(d.Entry, h);
+            Ok(back.WriteMemory && back.Ports.Count == 12, "rollback saves startup when the deploy did");
             Deployer d3 = new Deployer(s, back);
             d3.Run();
             Eq(d3.Entry.Overall, "ok", "rollback overall");
@@ -10726,6 +11136,11 @@ namespace Switchsmith
                             Pump(300);
                             Shot(f, prefix + "0c-console.png");
                             f.Switches.SetView(true);
+                        }
+                        if (t == 2)
+                        {
+                            Template port = Store.Templates.Find(delegate(Template x) { return !x.ForSwitch; });
+                            if (port != null) { f.Templates.Select(port.Id); Pump(300); Shot(f, prefix + "2b-port-template.png"); }
                         }
                         if (t == 3)
                         {
@@ -10915,6 +11330,44 @@ namespace Switchsmith
             Pump(1200);
             Idle(lab);
             Say(PortFacts.Of(Sessions.ConfigOf(lab.Id, port), null).Description == "Asked value", "the asked value is on the port");
+
+            f.SelectTab(1);
+            Btn undo = Find<Btn>(f.Deploy, delegate(Btn b) { return b.Text == L.T("rollback") && b.Visible; });
+            Say(undo != null, "Roll back is offered after a deployment");
+            if (undo != null) Click(undo, 10, 10);
+            WaitFor(delegate { return DeployPage.Run != null && DeployPage.Run.Done; }, 30000);
+            Pump(700);
+            Shot(f, Path.Combine(dir, "clicks-rollback.png"));
+            f.SelectTab(0);
+            f.Switches.ShowSessionFor(lab.Id);
+            Pump(1200);
+            Idle(lab);
+            Say(PortFacts.Of(Sessions.ConfigOf(lab.Id, port), null).Description == "From console", "Roll back restores the port");
+
+            Template vlan = Store.Templates.Find(delegate(Template x) { return x.ForSwitch; });
+            f.Deploy.Prepare(lab, null, vlan.Id);
+            f.SelectTab(1);
+            Pump(200);
+            Shot(f, Path.Combine(dir, "clicks-switch-1.png"));
+            f.Deploy.ShowPortsStep();
+            Pump(300);
+            Say(Find<Faceplate>(f.Deploy, delegate(Faceplate p) { return p.Selectable && p.Visible; }) == null, "a switch template has no ports to pick");
+            Shot(f, Path.Combine(dir, "clicks-switch-2.png"));
+            Click(Find<Btn>(f.Deploy, delegate(Btn b) { return b.Text == L.T("deployOnSwitch") && b.Visible; }), 10, 10);
+            WaitFor(delegate { return DeployPage.Run != null && DeployPage.Run.Plan.Global && DeployPage.Run.Done; }, 30000);
+            Pump(700);
+            Shot(f, Path.Combine(dir, "clicks-switch-3.png"));
+            Say(DeployPage.Run.Deployer.Entry.Overall == "ok", "the switch template is deployed");
+            undo = Find<Btn>(f.Deploy, delegate(Btn b) { return b.Text == L.T("rollback") && b.Visible; });
+            Click(undo, 10, 10);
+            WaitFor(delegate { return DeployPage.Run.Plan.Undo != null && DeployPage.Run.Done; }, 30000);
+            Pump(700);
+            Shot(f, Path.Combine(dir, "clicks-switch-4.png"));
+            Say(DeployPage.Run.Deployer.Entry.Overall == "ok", "the switch is rolled back");
+            f.SelectTab(2);
+            f.Templates.Select(vlan.Id);
+            Pump(400);
+            Shot(f, Path.Combine(dir, "clicks-switch-template.png"));
 
             wifi.OnePort = true;
             f.Deploy.Prepare(lab, new List<string> { "Gi1/0/1", "Gi1/0/2" }, wifi.Id);
@@ -13578,7 +14031,7 @@ namespace Switchsmith
         private Btn exportBtn, listMenuBtn;
         private CodeBox body, preview;
         private Toggle reset;
-        private Segmented method, portCount;
+        private Segmented method, portCount, scope;
         private int wantedMethod;
         private ScrollPanel varScroll;
         private readonly Dictionary<string, Toggle> askToggles = new Dictionary<string, Toggle>(StringComparer.OrdinalIgnoreCase);
@@ -13703,7 +14156,8 @@ namespace Switchsmith
             Icons.Draw(g, t.Icon, ib, accent, 20 * Ui.Sc, false);
             int tx = (int)ib.Right + D(12);
             string nm = isEditing && dirty ? (name.Text.Trim().Length > 0 ? name.Text.Trim() : t.Name) : t.Name;
-            Ui.Text(g, nm, Fonts.Strong(14f * Ui.Sc), new Rectangle(tx, r.Y + D(10), r.Right - tx - D(30), D(22)), p.Text, Ui.Left);
+            Ui.Text(g, nm, Fonts.Strong(14f * Ui.Sc), new Rectangle(tx, r.Y + D(10), r.Right - tx - D(t.ForSwitch ? 84 : 30), D(22)), p.Text, Ui.Left);
+            if (t.ForSwitch) Ui.Text(g, L.T("scopeSwitch"), Fonts.Body(12f * Ui.Sc), new Rectangle(r.Right - D(80), r.Y + D(10), D(50), D(22)), p.Muted, Ui.Left);
             if (isEditing && dirty)
                 using (SolidBrush br = new SolidBrush(p.Orange)) g.FillEllipse(br, r.Right - D(26), r.Y + D(17), D(8), D(8));
             int lines = t.Lines.Count;
@@ -13734,6 +14188,10 @@ namespace Switchsmith
             Label cmd = Ui.Label(L.T("commandsTitle"), Fonts.Head(14.5f * Ui.Sc), p.Text);
             cmd.Name = "cmdTitle";
             editor.Controls.Add(cmd);
+            scope = new Segmented(new[] { L.T("scopePorts"), L.T("scopeSwitch") }, 0);
+            scope.Changed += delegate { Changed(); ShowScope(); UpdatePreview(); };
+            Tips.Set(scope, L.T("scopeTip"));
+            editor.Controls.Add(scope);
             bodyHint = Ui.Label(L.T("commandsHint"), Fonts.Body(12.5f * Ui.Sc), p.Muted);
             editor.Controls.Add(bodyHint);
             body = new CodeBox("", false);
@@ -13846,12 +14304,13 @@ namespace Switchsmith
             iconPick.Bounds = new Rectangle(x, ry, iconW, D(40));
             colors.Location = new Point(iconPick.Right + D(14), ry - D(4));
             Control ct = editor.Controls["cmdTitle"];
-            ct.Location = new Point(x, Math.Max(description.Bottom, iconPick.Bottom) + D(16));
-            bodyHint.Location = new Point(x, ct.Bottom + D(4));
+            scope.Location = new Point(x + w - scope.Width, iconPick.Bottom + D(12));
+            ct.Location = new Point(x, scope.Top + (scope.Height - ct.Height) / 2);
+            bodyHint.Location = new Point(x, scope.Bottom + D(4));
             bodyHint.MaximumSize = new Size(w, 0);
             int footer = D(70);
             int by = bodyHint.Bottom + D(12);
-            int resetRow = D(128);
+            int resetRow = scope.SelectedIndex == 1 ? D(12) : D(128);
             body.Bounds = new Rectangle(x, by, w, Math.Max(D(90), editor.Height - by - footer - resetRow));
             reset.Location = new Point(x, body.Bottom + D(12));
             Control rl = editor.Controls["resetLabel"];
@@ -13925,6 +14384,8 @@ namespace Switchsmith
             reset.Checked = editing.ResetFirst;
             wantedMethod = editing.Method == "range" ? 1 : editing.Method == "single" ? 2 : 0;
             portCount.SelectedIndex = editing.OnePort ? 1 : 0;
+            scope.SelectedIndex = editing.ForSwitch ? 1 : 0;
+            ShowScope();
             colors.Selected = editing.Color;
             iconPick.SelectValue(editing.Icon);
             if (iconPick.SelectedIndex < 0) iconPick.SelectedIndex = 0;
@@ -13951,6 +14412,16 @@ namespace Switchsmith
             dirtyLabel.Visible = d;
             saveBtn.Enabled = d;
             list.Invalidate();
+        }
+
+        private void ShowScope()
+        {
+            bool whole = scope.SelectedIndex == 1;
+            foreach (Control c in new Control[] { reset, method, portCount, editor.Controls["resetLabel"], editor.Controls["methodLabel"], editor.Controls["portsLabel"] })
+                c.Visible = !whole;
+            editor.Controls["cmdTitle"].Text = L.T(whole ? "switchCommandsTitle" : "commandsTitle");
+            bodyHint.Text = L.T(whole ? "switchCommandsHint" : "commandsHint");
+            Lay();
         }
 
         private void ShowMethod()
@@ -14029,6 +14500,13 @@ namespace Switchsmith
             if (editing == null || preview == null) return;
             Template t = Current();
             List<string> lines = new List<string>();
+            if (t.ForSwitch)
+            {
+                foreach (string l in t.Lines) lines.Add(Cisco.Render(l, Values(), ""));
+                preview.Text = string.Join("\n", lines.ToArray());
+                FitPreview();
+                return;
+            }
             string where = t.ForcedMode == "single" ? "Gi1/0/1" : "range Gi1/0/1-4";
             lines.Add("interface " + where);
             Dictionary<string, string> vals = Values();
@@ -14062,6 +14540,7 @@ namespace Switchsmith
             t.Icon = iconPick.Value as string ?? "settings_ethernet";
             t.Method = wantedMethod == 1 ? "range" : wantedMethod == 2 ? "single" : "both";
             t.OnePort = portCount.SelectedIndex == 1;
+            t.ForSwitch = scope.SelectedIndex == 1;
             t.Ask.Clear();
             foreach (KeyValuePair<string, Toggle> kv in askToggles) if (kv.Value.Checked) t.Ask.Add(kv.Key);
             t.Defaults.Clear();
@@ -14082,7 +14561,17 @@ namespace Switchsmith
                     main.Notify(L.T("nameTaken"), "warn");
                     return false;
                 }
-            string bad = BadLine(t);
+            if (t.ForSwitch)
+            {
+                if (Cisco.UsesPort(t.Body)) { main.Notify(L.T("portInSwitch"), "warn"); body.Box.Focus(); return false; }
+                string lost = NeedsConfig(t);
+                if (lost != null && Dialogs.Ask(main, L.T("needConfTitle"), L.F("needConfText", lost), L.T("addThem"), L.T("saveAnyway"), "terminal", false))
+                {
+                    body.Text = "configure terminal\n" + t.Body + "\nend";
+                    t = Current();
+                }
+            }
+            string bad = t.ForSwitch ? null : BadLine(t);
             if (bad != null && !Dialogs.Ask(main, L.T("checkCommands"), L.F("badLineText", bad), L.T("saveAnyway"), L.T("cancel"), "warning", false)) return false;
             t.Modified = DateTime.Now;
             Store.ReplaceTemplate(t);
@@ -14093,6 +14582,18 @@ namespace Switchsmith
             main.Notify(L.F("templateSaved", t.Name), "ok");
             main.Deploy.TemplatesChanged();
             return true;
+        }
+
+        internal static string NeedsConfig(Template t)
+        {
+            string[] config = { "vlan", "interface", "hostname", "ip", "no", "ntp", "snmp-server", "logging", "banner", "line", "username", "spanning-tree", "aaa", "vtp", "name", "service", "lldp", "cdp" };
+            foreach (string l in t.Lines)
+            {
+                string first = Cisco.Norm(l).Split(' ')[0];
+                if (first.StartsWith("conf")) return null;
+                if (Array.IndexOf(config, first) >= 0) return l;
+            }
+            return null;
         }
 
         private static string BadLine(Template t)

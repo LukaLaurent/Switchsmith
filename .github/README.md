@@ -54,14 +54,21 @@ Values written as `{{vlan}}` have a default in the template. Turn on **Ask** bes
 deployment. `{{port}}` is replaced by each port name.
 A template can reset the port first with `default interface`, be limited to one port per deployment, and be limited to
 one way of sending: as a range or one port at a time.
-A new install comes with two examples, Wifi-Hotspot and Printer.
+
+A template is for **Ports** or for the whole **Switch**. Switch template commands are typed once at the `Switch#` prompt,
+so they start with `configure terminal` when they change the configuration. They stop at the first error.
+A new install comes with three examples: Wifi-Hotspot and Printer for ports, New-VLAN for the switch.
 Templates can be exported one by one or all together, and imported on another PC.
 
 ## Deploy
 
 1. **Setup**: choose the switch and the template.
-2. **Ports**: click the ports on the picture of the switch, or type a range.
+2. **Ports**: click the ports on the picture of the switch, or type a range. A switch template shows its commands instead.
 3. **Results**: Switchsmith connects, types the commands and shows every port in green or red.
+
+Before each deployment, Switchsmith saves the current configuration of the chosen ports in `data\backups`, and
+**Roll back** on the results puts it back. For a switch template it saves the whole configuration, with a copy on the switch
+(`flash:switchsmith-before.cfg`) that Roll back restores with `configure replace`. The 20 latest backups of each switch are kept.
 
 Advanced options: **Range** uses `interface range` (5 ranges per command, as IOS allows), **One by one** opens each
 port in turn so a problem on one port does not stop the others. **Save to startup config** runs `write memory`

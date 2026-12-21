@@ -22,7 +22,7 @@ namespace Switchsmith
         private Btn exportBtn, listMenuBtn;
         private CodeBox body, preview;
         private Toggle reset;
-        private Segmented method, portCount;
+        private Segmented method, portCount, scope;
         private int wantedMethod;
         private ScrollPanel varScroll;
         private readonly Dictionary<string, Toggle> askToggles = new Dictionary<string, Toggle>(StringComparer.OrdinalIgnoreCase);
@@ -147,7 +147,8 @@ namespace Switchsmith
             Icons.Draw(g, t.Icon, ib, accent, 20 * Ui.Sc, false);
             int tx = (int)ib.Right + D(12);
             string nm = isEditing && dirty ? (name.Text.Trim().Length > 0 ? name.Text.Trim() : t.Name) : t.Name;
-            Ui.Text(g, nm, Fonts.Strong(14f * Ui.Sc), new Rectangle(tx, r.Y + D(10), r.Right - tx - D(30), D(22)), p.Text, Ui.Left);
+            Ui.Text(g, nm, Fonts.Strong(14f * Ui.Sc), new Rectangle(tx, r.Y + D(10), r.Right - tx - D(t.ForSwitch ? 84 : 30), D(22)), p.Text, Ui.Left);
+            if (t.ForSwitch) Ui.Text(g, L.T("scopeSwitch"), Fonts.Body(12f * Ui.Sc), new Rectangle(r.Right - D(80), r.Y + D(10), D(50), D(22)), p.Muted, Ui.Left);
             if (isEditing && dirty)
                 using (SolidBrush br = new SolidBrush(p.Orange)) g.FillEllipse(br, r.Right - D(26), r.Y + D(17), D(8), D(8));
             int lines = t.Lines.Count;
@@ -178,6 +179,10 @@ namespace Switchsmith
             Label cmd = Ui.Label(L.T("commandsTitle"), Fonts.Head(14.5f * Ui.Sc), p.Text);
             cmd.Name = "cmdTitle";
             editor.Controls.Add(cmd);
+            scope = new Segmented(new[] { L.T("scopePorts"), L.T("scopeSwitch") }, 0);
+            scope.Changed += delegate { Changed(); ShowScope(); UpdatePreview(); };
+            Tips.Set(scope, L.T("scopeTip"));
+            editor.Controls.Add(scope);
             bodyHint = Ui.Label(L.T("commandsHint"), Fonts.Body(12.5f * Ui.Sc), p.Muted);
             editor.Controls.Add(bodyHint);
             body = new CodeBox("", false);
@@ -290,12 +295,13 @@ namespace Switchsmith
             iconPick.Bounds = new Rectangle(x, ry, iconW, D(40));
             colors.Location = new Point(iconPick.Right + D(14), ry - D(4));
             Control ct = editor.Controls["cmdTitle"];
-            ct.Location = new Point(x, Math.Max(description.Bottom, iconPick.Bottom) + D(16));
-            bodyHint.Location = new Point(x, ct.Bottom + D(4));
+            scope.Location = new Point(x + w - scope.Width, iconPick.Bottom + D(12));
+            ct.Location = new Point(x, scope.Top + (scope.Height - ct.Height) / 2);
+            bodyHint.Location = new Point(x, scope.Bottom + D(4));
             bodyHint.MaximumSize = new Size(w, 0);
             int footer = D(70);
             int by = bodyHint.Bottom + D(12);
-            int resetRow = D(128);
+            int resetRow = scope.SelectedIndex == 1 ? D(12) : D(128);
             body.Bounds = new Rectangle(x, by, w, Math.Max(D(90), editor.Height - by - footer - resetRow));
             reset.Location = new Point(x, body.Bottom + D(12));
             Control rl = editor.Controls["resetLabel"];
@@ -369,6 +375,8 @@ namespace Switchsmith
             reset.Checked = editing.ResetFirst;
             wantedMethod = editing.Method == "range" ? 1 : editing.Method == "single" ? 2 : 0;
             portCount.SelectedIndex = editing.OnePort ? 1 : 0;
+            scope.SelectedIndex = editing.ForSwitch ? 1 : 0;
+            ShowScope();
             colors.Selected = editing.Color;
             iconPick.SelectValue(editing.Icon);
             if (iconPick.SelectedIndex < 0) iconPick.SelectedIndex = 0;
@@ -395,6 +403,16 @@ namespace Switchsmith
             dirtyLabel.Visible = d;
             saveBtn.Enabled = d;
             list.Invalidate();
+        }
+
+        private void ShowScope()
+        {
+            bool whole = scope.SelectedIndex == 1;
+            foreach (Control c in new Control[] { reset, method, portCount, editor.Controls["resetLabel"], editor.Controls["methodLabel"], editor.Controls["portsLabel"] })
+                c.Visible = !whole;
+            editor.Controls["cmdTitle"].Text = L.T(whole ? "switchCommandsTitle" : "commandsTitle");
+            bodyHint.Text = L.T(whole ? "switchCommandsHint" : "commandsHint");
+            Lay();
         }
 
         private void ShowMethod()
@@ -473,6 +491,13 @@ namespace Switchsmith
             if (editing == null || preview == null) return;
             Template t = Current();
             List<string> lines = new List<string>();
+            if (t.ForSwitch)
+            {
+                foreach (string l in t.Lines) lines.Add(Cisco.Render(l, Values(), ""));
+                preview.Text = string.Join("\n", lines.ToArray());
+                FitPreview();
+                return;
+            }
             string where = t.ForcedMode == "single" ? "Gi1/0/1" : "range Gi1/0/1-4";
             lines.Add("interface " + where);
             Dictionary<string, string> vals = Values();
@@ -506,6 +531,7 @@ namespace Switchsmith
             t.Icon = iconPick.Value as string ?? "settings_ethernet";
             t.Method = wantedMethod == 1 ? "range" : wantedMethod == 2 ? "single" : "both";
             t.OnePort = portCount.SelectedIndex == 1;
+            t.ForSwitch = scope.SelectedIndex == 1;
             t.Ask.Clear();
             foreach (KeyValuePair<string, Toggle> kv in askToggles) if (kv.Value.Checked) t.Ask.Add(kv.Key);
             t.Defaults.Clear();
@@ -526,7 +552,17 @@ namespace Switchsmith
                     main.Notify(L.T("nameTaken"), "warn");
                     return false;
                 }
-            string bad = BadLine(t);
+            if (t.ForSwitch)
+            {
+                if (Cisco.UsesPort(t.Body)) { main.Notify(L.T("portInSwitch"), "warn"); body.Box.Focus(); return false; }
+                string lost = NeedsConfig(t);
+                if (lost != null && Dialogs.Ask(main, L.T("needConfTitle"), L.F("needConfText", lost), L.T("addThem"), L.T("saveAnyway"), "terminal", false))
+                {
+                    body.Text = "configure terminal\n" + t.Body + "\nend";
+                    t = Current();
+                }
+            }
+            string bad = t.ForSwitch ? null : BadLine(t);
             if (bad != null && !Dialogs.Ask(main, L.T("checkCommands"), L.F("badLineText", bad), L.T("saveAnyway"), L.T("cancel"), "warning", false)) return false;
             t.Modified = DateTime.Now;
             Store.ReplaceTemplate(t);
@@ -537,6 +573,18 @@ namespace Switchsmith
             main.Notify(L.F("templateSaved", t.Name), "ok");
             main.Deploy.TemplatesChanged();
             return true;
+        }
+
+        internal static string NeedsConfig(Template t)
+        {
+            string[] config = { "vlan", "interface", "hostname", "ip", "no", "ntp", "snmp-server", "logging", "banner", "line", "username", "spanning-tree", "aaa", "vtp", "name", "service", "lldp", "cdp" };
+            foreach (string l in t.Lines)
+            {
+                string first = Cisco.Norm(l).Split(' ')[0];
+                if (first.StartsWith("conf")) return null;
+                if (Array.IndexOf(config, first) >= 0) return l;
+            }
+            return null;
         }
 
         private static string BadLine(Template t)
