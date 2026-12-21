@@ -421,6 +421,12 @@ namespace Switchsmith
 
             { "newFolder", new[] { "New folder", "Nouveau dossier" } },
             { "newSubfolder", new[] { "New subfolder", "Nouveau sous-dossier" } },
+            { "folderEmptyTitle", new[] { "No switches in this folder", "Aucun switch dans ce dossier" } },
+            { "folderEmptyText", new[] { "Add one, or drag switches onto the folder in the list.", "Ajoutes-en un, ou glisse des switchs sur le dossier dans la liste." } },
+            { "oneSwitch", new[] { "1 switch", "1 switch" } },
+            { "manySwitches", new[] { "{0} switches", "{0} switchs" } },
+            { "connectedCount", new[] { "{0} connected", "{0} en ligne" } },
+            { "openSwitch", new[] { "Open", "Ouvrir" } },
             { "folderName", new[] { "Folder name", "Nom du dossier" } },
             { "folderNameIn", new[] { "Folder name, inside {0}", "Nom du dossier, dans {0}" } },
             { "folderExists", new[] { "A folder already has this name here", "Un dossier porte déjà ce nom ici" } },

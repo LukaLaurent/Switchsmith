@@ -56,8 +56,9 @@ namespace Switchsmith
                 FolderRow f = list.SelectedItem as FolderRow;
                 folder = f == null ? null : f.Path;
                 if (h != null) ShowHost(h);
+                else if (f != null && (active == null || !OnArrow(f, list.PressAt))) OpenFolder(f);
             };
-            list.ItemClicked += delegate(object o, Point pt) { FolderRow f = o as FolderRow; if (f != null && OnArrow(f, pt)) ToggleFolder(f); };
+            list.ItemClicked += delegate(object o, Point pt) { FolderRow f = o as FolderRow; if (f == null) return; if (OnArrow(f, pt)) ToggleFolder(f); else if (active != null || shownFolder != f.Path) OpenFolder(f); };
             list.CanDrag = delegate { return true; };
             list.Dropped += DropOn;
             list.BackgroundMenu += delegate(Point pt) { ListMenu(list, pt); };
@@ -156,6 +157,7 @@ namespace Switchsmith
             if (IsDisposed) return;
             list.Invalidate();
             strip.Invalidate();
+            RefreshFolder();
             if (s == active) UpdateToolbar();
             if (s.State == SessionState.Connected && !asked.Contains(s))
             {
@@ -238,6 +240,9 @@ namespace Switchsmith
             termPanel = null;
             term = null;
             visual = null;
+            folderCard = null;
+            folderList = null;
+            shownFolder = null;
             toolbar = busyBar = null;
         }
 
@@ -253,12 +258,15 @@ namespace Switchsmith
             active = null;
             strip.Active = null;
             strip.Invalidate();
+            string before = shownFolder;
+            int offset = folderList == null ? 0 : folderList.Offset;
             ClearArea();
             overview = new ScrollPanel();
             overview.BackColor = Theme.P.Bg;
             area.Controls.Add(overview);
             BuildOverview();
             LayArea();
+            if (folderList != null && shownFolder == before) folderList.Offset = offset;
         }
 
         private void BuildOverview()
@@ -266,6 +274,8 @@ namespace Switchsmith
             Palette p = Theme.P;
             Pane c = overview.Content;
             Host h = selected;
+            if (folder != null && Store.FindFolder(folder) == null) folder = null;
+            if (folder != null) { BuildFolder(c); return; }
             if (h == null)
             {
                 EmptyState es = Store.Hosts.Count == 0
@@ -322,6 +332,14 @@ namespace Switchsmith
                 {
                     empty.Bounds = new Rectangle(0, 0, w, Math.Max(D(360), area.Height - D(4)));
                     overview.SetContentHeight(empty.Height);
+                    return;
+                }
+                if (folderCard != null)
+                {
+                    int full = folderCard.HeaderHeight + D(6) + folderList.Total + D(14);
+                    folderCard.Bounds = new Rectangle(0, 0, w, Math.Min(full, area.Height));
+                    folderList.Bounds = new Rectangle(D(12), folderCard.HeaderHeight + D(6), w - D(24), folderCard.Height - folderCard.HeaderHeight - D(20));
+                    overview.SetContentHeight(folderCard.Height);
                     return;
                 }
                 Card head = c.Controls["head"] as Card;
@@ -392,6 +410,7 @@ namespace Switchsmith
         private void ShowSession(Session s)
         {
             active = s;
+            folder = null;
             strip.Active = s;
             strip.Invalidate();
             selected = Store.FindHost(s.Host.Id) ?? s.Host;

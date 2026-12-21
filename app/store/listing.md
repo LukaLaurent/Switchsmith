@@ -65,7 +65,7 @@ Works with Catalyst switches running IOS or IOS XE. Cisco and Catalyst are trade
 **What's new in this version**
 
 - A visual view of each switch: see every port, change its description, mode or VLAN, turn it on or off, or deploy on it
-- Folders to organize your switches, with export and import
+- Folders to organize your switches: select one to see all its switches, export it or import it
 - Back up the ports and VLANs of a switch to a file and import them again
 - Roll back: the configuration is saved before each deployment, and one click puts it back
 - Switch templates: commands for the whole switch, such as creating a VLAN
@@ -116,7 +116,7 @@ Fonctionne avec les switchs Catalyst sous IOS ou IOS XE. Cisco et Catalyst sont 
 **Nouveautés de cette version**
 
 - Une vue visuelle de chaque switch : vois tous les ports, change leur description, leur mode ou leur VLAN, active-les ou désactive-les, ou déploie dessus
-- Des dossiers pour ranger tes switchs, avec export et import
+- Des dossiers pour ranger tes switchs : sélectionne-en un pour voir tous ses switchs, l'exporter ou l'importer
 - Sauvegarde des ports et VLAN d'un switch dans un fichier, à réimporter quand tu veux
 - Retour en arrière : la configuration est sauvegardée avant chaque déploiement, et un clic la remet
 - Modèles de switch : des commandes pour tout le switch, comme créer un VLAN

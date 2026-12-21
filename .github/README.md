@@ -33,7 +33,7 @@ even on PCs where Smart App Control blocks unsigned `.exe` files. No console win
   to see its description, mode, VLAN, status and configuration, change them with the pen, enable or disable the port,
   or deploy a template on it. Select several ports with Ctrl or by dragging. **Console** is the terminal.
 - **Folders** organize the list: create them with the folder button, drag switches and folders into them, double-click
-  to open. Right-click a folder or a switch to export it to a file, or to import a file. Passwords are never exported.
+  to open. Selecting a folder lists all its switches on the right, ready to connect. Right-click a folder or a switch to export it to a file, or to import a file. Passwords are never exported.
 - **Back up** saves the ports and VLANs of a switch, or its whole configuration, to a file. **Import** compares a file
   with the switch, lists the ports that do not exist on it, and lets you pick the ports to replace.
 - Older switches that only offer old SSH algorithms are handled automatically.

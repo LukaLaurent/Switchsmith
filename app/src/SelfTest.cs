@@ -900,6 +900,39 @@ namespace Switchsmith
             Pump(100);
             Say(moved.Group == "Warehouse", "a switch is dragged into a folder");
 
+            Predicate<ItemList> panel = delegate(ItemList l) { return l != list && l.Parent is Card; };
+            Click(list, Ui.D(120), RowY(list, delegate(object o) { FolderRow r = o as FolderRow; return r != null && r.Path == "Head office"; }));
+            ItemList inside = Find<ItemList>(f.Switches, panel);
+            Say(inside != null && inside.Items.Count == Store.Hosts.FindAll(delegate(Host h) { return h.Group.StartsWith("Head office"); }).Count, "a folder shows its switches, subfolders included");
+            Shot(f, Path.Combine(dir, "clicks-folder.png"));
+            f.Switches.ShowSessionFor(lab.Id);
+            y = RowY(list, ware);
+            Click(list, Ui.D(22), y);
+            Say(f.Switches.ActiveSessionHostId == lab.Id, "the arrow does not leave the open switch");
+            Click(list, Ui.D(22), RowY(list, ware));
+            for (int i = 1; i <= 25; i++) { Host extra = new Host(); extra.Name = "Access " + i.ToString("00"); extra.Kind = "demo"; extra.DemoModel = "C9200L-48P-4X"; extra.Group = "Warehouse"; Store.Hosts.Add(extra); }
+            Store.SaveHosts();
+            Click(list, Ui.D(120), RowY(list, ware));
+            inside = Find<ItemList>(f.Switches, panel);
+            Say(inside != null && inside.Total > inside.Height, "a long folder scrolls");
+            inside.Offset = 100000;
+            Pump(100);
+            Say(inside.Offset == inside.Total - inside.Height, "it scrolls to the last switch");
+            Shot(f, Path.Combine(dir, "clicks-folder-long.png"));
+            Host wanted = (Host)inside.Items[inside.Items.Count - 1];
+            Click(inside, inside.Width - Ui.D(60), inside.Height - Ui.D(24));
+            Say(f.Switches.ActiveSessionHostId == wanted.Id, "Connect in the folder opens the switch");
+            Idle(wanted);
+            Sessions.Close(Sessions.For(wanted.Id));
+            Store.Hosts.RemoveAll(delegate(Host h) { return h.Name.StartsWith("Access "); });
+            Store.Folders.Add("Empty");
+            Store.SaveHosts();
+            Click(list, Ui.D(120), RowY(list, delegate(object o) { FolderRow r = o as FolderRow; return r != null && r.Path == "Empty"; }));
+            Shot(f, Path.Combine(dir, "clicks-folder-empty.png"));
+            Say(Find<EmptyState>(f.Switches, delegate(EmptyState x) { return true; }) != null, "an empty folder says so");
+            Store.DeleteFolder("Empty");
+            Store.SaveHosts();
+
             f.Switches.ShowSessionFor(lab.Id);
             Idle(lab);
             Btn off = Find<Btn>(f.Switches.Visual, delegate(Btn b) { return b.Text == L.T("portOff"); });

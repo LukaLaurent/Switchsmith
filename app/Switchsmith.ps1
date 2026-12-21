@@ -7522,6 +7522,12 @@ namespace Switchsmith
 
             { "newFolder", new[] { "New folder", "Nouveau dossier" } },
             { "newSubfolder", new[] { "New subfolder", "Nouveau sous-dossier" } },
+            { "folderEmptyTitle", new[] { "No switches in this folder", "Aucun switch dans ce dossier" } },
+            { "folderEmptyText", new[] { "Add one, or drag switches onto the folder in the list.", "Ajoutes-en un, ou glisse des switchs sur le dossier dans la liste." } },
+            { "oneSwitch", new[] { "1 switch", "1 switch" } },
+            { "manySwitches", new[] { "{0} switches", "{0} switchs" } },
+            { "connectedCount", new[] { "{0} connected", "{0} en ligne" } },
+            { "openSwitch", new[] { "Open", "Ouvrir" } },
             { "folderName", new[] { "Folder name", "Nom du dossier" } },
             { "folderNameIn", new[] { "Folder name, inside {0}", "Nom du dossier, dans {0}" } },
             { "folderExists", new[] { "A folder already has this name here", "Un dossier porte déjà ce nom ici" } },
@@ -7789,7 +7795,7 @@ namespace Switchsmith
         public object DropTarget;
         private bool overList;
         private object pressed;
-        private Point pressAt;
+        private Point pressAt = new Point(-1, -1);
         private int pressClicks;
         private bool moving;
 
@@ -7829,7 +7835,15 @@ namespace Switchsmith
             Invalidate();
         }
 
-        private int Total
+        public Point PressAt { get { return pressAt; } }
+
+        public int Offset
+        {
+            get { return offset; }
+            set { offset = value; Clamp(); Invalidate(); }
+        }
+
+        public int Total
         {
             get
             {
@@ -8015,6 +8029,7 @@ namespace Switchsmith
             int dir = e.KeyCode == Keys.Up ? -1 : e.KeyCode == Keys.Down ? 1 : 0;
             if (dir != 0)
             {
+                pressAt = new Point(-1, -1);
                 int i = selected;
                 do { i += dir; } while (i >= 0 && i < Items.Count && !Selectable(Items[i]));
                 if (i >= 0 && i < Items.Count)
@@ -9984,7 +9999,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Switchsmith")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.3.1.0")]
 
 namespace Switchsmith
 {
@@ -11283,6 +11298,39 @@ namespace Switchsmith
             Mouse(list, 0x202, Ui.D(120), y, 0);
             Pump(100);
             Say(moved.Group == "Warehouse", "a switch is dragged into a folder");
+
+            Predicate<ItemList> panel = delegate(ItemList l) { return l != list && l.Parent is Card; };
+            Click(list, Ui.D(120), RowY(list, delegate(object o) { FolderRow r = o as FolderRow; return r != null && r.Path == "Head office"; }));
+            ItemList inside = Find<ItemList>(f.Switches, panel);
+            Say(inside != null && inside.Items.Count == Store.Hosts.FindAll(delegate(Host h) { return h.Group.StartsWith("Head office"); }).Count, "a folder shows its switches, subfolders included");
+            Shot(f, Path.Combine(dir, "clicks-folder.png"));
+            f.Switches.ShowSessionFor(lab.Id);
+            y = RowY(list, ware);
+            Click(list, Ui.D(22), y);
+            Say(f.Switches.ActiveSessionHostId == lab.Id, "the arrow does not leave the open switch");
+            Click(list, Ui.D(22), RowY(list, ware));
+            for (int i = 1; i <= 25; i++) { Host extra = new Host(); extra.Name = "Access " + i.ToString("00"); extra.Kind = "demo"; extra.DemoModel = "C9200L-48P-4X"; extra.Group = "Warehouse"; Store.Hosts.Add(extra); }
+            Store.SaveHosts();
+            Click(list, Ui.D(120), RowY(list, ware));
+            inside = Find<ItemList>(f.Switches, panel);
+            Say(inside != null && inside.Total > inside.Height, "a long folder scrolls");
+            inside.Offset = 100000;
+            Pump(100);
+            Say(inside.Offset == inside.Total - inside.Height, "it scrolls to the last switch");
+            Shot(f, Path.Combine(dir, "clicks-folder-long.png"));
+            Host wanted = (Host)inside.Items[inside.Items.Count - 1];
+            Click(inside, inside.Width - Ui.D(60), inside.Height - Ui.D(24));
+            Say(f.Switches.ActiveSessionHostId == wanted.Id, "Connect in the folder opens the switch");
+            Idle(wanted);
+            Sessions.Close(Sessions.For(wanted.Id));
+            Store.Hosts.RemoveAll(delegate(Host h) { return h.Name.StartsWith("Access "); });
+            Store.Folders.Add("Empty");
+            Store.SaveHosts();
+            Click(list, Ui.D(120), RowY(list, delegate(object o) { FolderRow r = o as FolderRow; return r != null && r.Path == "Empty"; }));
+            Shot(f, Path.Combine(dir, "clicks-folder-empty.png"));
+            Say(Find<EmptyState>(f.Switches, delegate(EmptyState x) { return true; }) != null, "an empty folder says so");
+            Store.DeleteFolder("Empty");
+            Store.SaveHosts();
 
             f.Switches.ShowSessionFor(lab.Id);
             Idle(lab);
@@ -12826,8 +12874,9 @@ namespace Switchsmith
                 FolderRow f = list.SelectedItem as FolderRow;
                 folder = f == null ? null : f.Path;
                 if (h != null) ShowHost(h);
+                else if (f != null && (active == null || !OnArrow(f, list.PressAt))) OpenFolder(f);
             };
-            list.ItemClicked += delegate(object o, Point pt) { FolderRow f = o as FolderRow; if (f != null && OnArrow(f, pt)) ToggleFolder(f); };
+            list.ItemClicked += delegate(object o, Point pt) { FolderRow f = o as FolderRow; if (f == null) return; if (OnArrow(f, pt)) ToggleFolder(f); else if (active != null || shownFolder != f.Path) OpenFolder(f); };
             list.CanDrag = delegate { return true; };
             list.Dropped += DropOn;
             list.BackgroundMenu += delegate(Point pt) { ListMenu(list, pt); };
@@ -12926,6 +12975,7 @@ namespace Switchsmith
             if (IsDisposed) return;
             list.Invalidate();
             strip.Invalidate();
+            RefreshFolder();
             if (s == active) UpdateToolbar();
             if (s.State == SessionState.Connected && !asked.Contains(s))
             {
@@ -13008,6 +13058,9 @@ namespace Switchsmith
             termPanel = null;
             term = null;
             visual = null;
+            folderCard = null;
+            folderList = null;
+            shownFolder = null;
             toolbar = busyBar = null;
         }
 
@@ -13023,12 +13076,15 @@ namespace Switchsmith
             active = null;
             strip.Active = null;
             strip.Invalidate();
+            string before = shownFolder;
+            int offset = folderList == null ? 0 : folderList.Offset;
             ClearArea();
             overview = new ScrollPanel();
             overview.BackColor = Theme.P.Bg;
             area.Controls.Add(overview);
             BuildOverview();
             LayArea();
+            if (folderList != null && shownFolder == before) folderList.Offset = offset;
         }
 
         private void BuildOverview()
@@ -13036,6 +13092,8 @@ namespace Switchsmith
             Palette p = Theme.P;
             Pane c = overview.Content;
             Host h = selected;
+            if (folder != null && Store.FindFolder(folder) == null) folder = null;
+            if (folder != null) { BuildFolder(c); return; }
             if (h == null)
             {
                 EmptyState es = Store.Hosts.Count == 0
@@ -13092,6 +13150,14 @@ namespace Switchsmith
                 {
                     empty.Bounds = new Rectangle(0, 0, w, Math.Max(D(360), area.Height - D(4)));
                     overview.SetContentHeight(empty.Height);
+                    return;
+                }
+                if (folderCard != null)
+                {
+                    int full = folderCard.HeaderHeight + D(6) + folderList.Total + D(14);
+                    folderCard.Bounds = new Rectangle(0, 0, w, Math.Min(full, area.Height));
+                    folderList.Bounds = new Rectangle(D(12), folderCard.HeaderHeight + D(6), w - D(24), folderCard.Height - folderCard.HeaderHeight - D(20));
+                    overview.SetContentHeight(folderCard.Height);
                     return;
                 }
                 Card head = c.Controls["head"] as Card;
@@ -13162,6 +13228,7 @@ namespace Switchsmith
         private void ShowSession(Session s)
         {
             active = s;
+            folder = null;
             strip.Active = s;
             strip.Invalidate();
             selected = Store.FindHost(s.Host.Id) ?? s.Host;
@@ -13773,7 +13840,10 @@ namespace Switchsmith
     internal sealed partial class SwitchesPage
     {
         private readonly Dictionary<string, FolderRow> folderRows = new Dictionary<string, FolderRow>(StringComparer.CurrentCultureIgnoreCase);
-        private string folder;
+        private string folder, shownFolder;
+        private Card folderCard;
+        private ItemList folderList;
+        private bool overConnect;
 
         private int AddLevel(List<object> items, List<Host> hosts, string parent, int depth, string q)
         {
@@ -13846,6 +13916,95 @@ namespace Switchsmith
             bool fits = nw + ww + D(12) <= room;
             Ui.Text(g, h.Name, strong, new Rectangle(tx, r.Y, fits ? nw + D(2) : room, r.Height), p.Text, Ui.Left);
             if (fits) Ui.Text(g, where, small, new Rectangle(r.Right - D(16) - ww, r.Y, ww + D(2), r.Height), p.Muted, Ui.Left);
+        }
+
+        private void OpenFolder(FolderRow f)
+        {
+            folder = f.Path;
+            active = null;
+            strip.SetSessions(Sessions.All, null);
+            ShowOverview();
+        }
+
+        private static void Collect(string path, List<object> into)
+        {
+            foreach (string sub in Store.FoldersIn(path)) Collect(sub, into);
+            List<Host> hosts = Store.Hosts.FindAll(delegate(Host h) { return string.Equals(h.Group, path, StringComparison.CurrentCultureIgnoreCase); });
+            hosts.Sort(delegate(Host a, Host b) { return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase); });
+            foreach (Host h in hosts) into.Add(h);
+        }
+
+        private void BuildFolder(Pane c)
+        {
+            shownFolder = folder;
+            List<object> inside = new List<object>();
+            Collect(folder, inside);
+            if (inside.Count == 0)
+            {
+                EmptyState es = new EmptyState(L.T("folderEmptyTitle"), L.T("folderEmptyText"), L.T("addSwitch"), "add", delegate { AddHost(); });
+                es.Name = "empty";
+                c.Controls.Add(es);
+                return;
+            }
+            folderCard = new Card();
+            folderCard.Icon = "folder_open";
+            folderCard.Title = folder.Replace("/", " / ");
+            c.Controls.Add(folderCard);
+            folderList = new ItemList();
+            folderList.HeightOf = delegate { return D(56); };
+            folderList.PaintItem = PaintInside;
+            folderList.EmptyNova = false;
+            folderList.SetItems(inside, null);
+            folderList.Activated += delegate(object o) { Connect((Host)o); };
+            folderList.ItemClicked += delegate(object o, Point pt) { if (pt.X >= ConnectLeft && pt.X < ConnectLeft + D(116)) Connect((Host)o); };
+            folderList.ContextRequested += delegate(object o, Point pt) { HostMenu((Host)o, folderList, pt); };
+            folderList.MouseMove += delegate(object o, MouseEventArgs e)
+            {
+                bool over = e.X >= ConnectLeft && e.X < ConnectLeft + D(116);
+                if (over == overConnect) return;
+                overConnect = over;
+                folderList.Invalidate();
+            };
+            folderCard.Controls.Add(folderList);
+            RefreshFolder();
+        }
+
+        private int ConnectLeft { get { return folderList.Width - D(16) - D(116) - D(6); } }
+
+        private void RefreshFolder()
+        {
+            if (folderList == null) return;
+            int live = 0;
+            foreach (object o in folderList.Items)
+            {
+                Session s = Sessions.For(((Host)o).Id);
+                if (s != null && s.State == SessionState.Connected) live++;
+            }
+            int n = folderList.Items.Count;
+            folderCard.Subtitle = (n == 1 ? L.T("oneSwitch") : L.F("manySwitches", n)) + ", " + L.F("connectedCount", live);
+            folderCard.Invalidate();
+            folderList.Invalidate();
+        }
+
+        private void PaintInside(Graphics g, Rectangle r, object item, bool sel, bool hover)
+        {
+            Palette p = Theme.P;
+            Host h = (Host)item;
+            Session s = Sessions.For(h.Id);
+            bool live = s != null && s.State != SessionState.Closed;
+            ItemList.Row(g, r, false, hover);
+            Color c = s != null && s.State == SessionState.Connected ? p.Success : live ? p.Warning : p.Muted;
+            Icons.Draw(g, KindIcon(h), new RectangleF(r.X + D(16), r.Y, D(24), r.Height), c, 22 * Ui.Sc, false);
+            RectangleF b = new RectangleF(ConnectLeft + 0.5f, r.Y + (r.Height - D(34)) / 2f, D(116) - 1, D(34));
+            Color back = hover && overConnect ? p.Surface2 : p.Surface;
+            Ui.FillRound(g, b, 10 * Ui.Sc, back);
+            Ui.StrokeRound(g, b, 10 * Ui.Sc, hover && overConnect ? p.Track : p.Border, Math.Max(1f, Ui.Sc));
+            Ui.Text(g, L.T(live ? "openSwitch" : "connect"), Fonts.Strong(13f * Ui.Sc), Rectangle.Round(b), p.Text, Ui.Center);
+            int tx = r.X + D(54), room = ConnectLeft - tx - D(12);
+            string sub = h.Kind == "demo" ? h.DemoModel : h.Target;
+            if (h.Group.Length > shownFolder.Length) sub = h.Group.Substring(shownFolder.Length + 1).Replace("/", " / ") + "   " + sub;
+            Ui.Text(g, h.Name, Fonts.Strong(14f * Ui.Sc), new Rectangle(tx, r.Y + D(8), room, D(21)), p.Text, Ui.Left);
+            Ui.Text(g, sub, Fonts.Body(12.5f * Ui.Sc), new Rectangle(tx, r.Y + D(29), room, D(19)), p.Muted, Ui.Left);
         }
 
         private void Reveal(Host h)

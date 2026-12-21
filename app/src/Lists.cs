@@ -31,7 +31,7 @@ namespace Switchsmith
         public object DropTarget;
         private bool overList;
         private object pressed;
-        private Point pressAt;
+        private Point pressAt = new Point(-1, -1);
         private int pressClicks;
         private bool moving;
 
@@ -71,7 +71,15 @@ namespace Switchsmith
             Invalidate();
         }
 
-        private int Total
+        public Point PressAt { get { return pressAt; } }
+
+        public int Offset
+        {
+            get { return offset; }
+            set { offset = value; Clamp(); Invalidate(); }
+        }
+
+        public int Total
         {
             get
             {
@@ -257,6 +265,7 @@ namespace Switchsmith
             int dir = e.KeyCode == Keys.Up ? -1 : e.KeyCode == Keys.Down ? 1 : 0;
             if (dir != 0)
             {
+                pressAt = new Point(-1, -1);
                 int i = selected;
                 do { i += dir; } while (i >= 0 && i < Items.Count && !Selectable(Items[i]));
                 if (i >= 0 && i < Items.Count)
