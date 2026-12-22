@@ -13,8 +13,11 @@ namespace Switchsmith
         private TextField name, address, port, user, pass, ports;
         private Segmented kind;
         private Dropdown com, baud, model, folder;
-        private Pane sshPane, serialPane, demoPane;
-        private Label userLabel, passLabel, passHint, portsHint;
+        private Pane sshPane, serialPane, demoPane, rdpPane;
+        private Dropdown size;
+        private Check startFull, clip;
+        private Btn more;
+        private Label userLabel, passLabel, passHint, portsLabel, portsHint;
         private int passX, userX;
         public Host Result;
 
@@ -26,6 +29,7 @@ namespace Switchsmith
             isNew = source == null;
             host = source == null ? new Host() : source.Clone();
             if (isNew) host.Group = inFolder;
+            more = AddButton(L.T("advanced"), "tune", BtnKind.Ghost, delegate { Advanced(); });
             Build();
             AddButton(L.T("cancel"), null, BtnKind.Secondary, DialogResult.Cancel);
             AddButton(isNew ? L.T("addSwitchShort") : L.T("save"), "check", BtnKind.Primary, delegate { Save(); });
@@ -77,8 +81,8 @@ namespace Switchsmith
             c.Controls.Add(folder);
             y += D(80);
             Caption(c, L.T("fieldKind"), L0, y);
-            int sel = host.Kind == "serial" ? 1 : host.Kind == "demo" ? 2 : 0;
-            kind = new Segmented(new[] { "SSH", L.T("kindSerial"), L.T("kindDemo") }, new[] { "lan", "usb", "science" }, sel);
+            int sel = host.Kind == "serial" ? 1 : host.IsRdp ? 2 : host.Kind == "demo" ? 3 : 0;
+            kind = new Segmented(new[] { "SSH", L.T("kindSerial"), L.T("kindRdp"), L.T("kindDemo") }, new[] { "lan", "usb", "computer", "science" }, sel);
             kind.Location = new Point(L0, y + D(24));
             kind.Changed += delegate { ShowKind(); };
             c.Controls.Add(kind);
@@ -125,7 +129,11 @@ namespace Switchsmith
             user = Field(c, L.T("fieldUser"), host.Username, "admin", "person", false, false, L0, y, half);
             userLabel = (Label)c.Controls[c.Controls.Count - 2];
             string pw = Secret.Reveal(host.Password);
-            if (pw.Length == 0) pw = Secret.Reveal(host.Enable);
+            if (pw.Length == 0 && host.AutoEnable && host.Kind != "ssh")
+            {
+                pw = Secret.Reveal(host.Enable);
+                host.Enable = "";
+            }
             pass = Field(c, L.T("fieldPassword"), pw, null, "key", true, false, L0 + half + D(16), y, half);
             passLabel = (Label)c.Controls[c.Controls.Count - 2];
             passX = L0 + half + D(16);
@@ -137,24 +145,51 @@ namespace Switchsmith
             List<string> names2 = new List<string>();
             foreach (PortInfo p in host.Ports) names2.Add(p.Name);
             ports = Field(c, L.T("fieldPorts"), Ports.Compact(names2), "Gi1/0/1-48, Te1/1/1-4", "settings_ethernet", false, true, L0, y, W);
+            portsLabel = (Label)c.Controls[c.Controls.Count - 2];
+            rdpPane = new Pane { BackColor = Theme.P.Surface, Bounds = new Rectangle(0, y, D(620), D(110)) };
+            Caption(rdpPane, L.T("rdpSize"), L0, 0);
+            size = new Dropdown();
+            size.Bounds = new Rectangle(L0, D(24), half, D(40));
+            size.Items.Add(new DropItem(L.T("rdpFit"), "fit"));
+            foreach (string r in new[] { "1280x720", "1366x768", "1600x900", "1920x1080", "2560x1440", "3840x2160" }) size.Items.Add(new DropItem(r.Replace("x", " x "), r));
+            size.SelectValue(host.RdpSize);
+            if (size.SelectedIndex < 0) size.SelectedIndex = 0;
+            rdpPane.Controls.Add(size);
+            startFull = new Check(L.T("rdpFull"), host.RdpFull);
+            startFull.Location = new Point(L0 + half + D(16), D(16));
+            rdpPane.Controls.Add(startFull);
+            clip = new Check(L.T("rdpClipboard"), host.RdpClipboard);
+            clip.Location = new Point(L0 + half + D(16), D(48));
+            rdpPane.Controls.Add(clip);
+            c.Controls.Add(rdpPane);
             y += D(68);
             portsHint = Hint(c, L.T("portsFieldHint"), L0, y, W);
             ShowKind();
         }
 
-        private string KindValue { get { return kind.SelectedIndex == 1 ? "serial" : kind.SelectedIndex == 2 ? "demo" : "ssh"; } }
+        private string KindValue { get { return kind.SelectedIndex == 1 ? "serial" : kind.SelectedIndex == 2 ? "rdp" : kind.SelectedIndex == 3 ? "demo" : "ssh"; } }
 
         private void ShowKind()
         {
             string k = KindValue;
-            sshPane.Visible = k == "ssh";
+            sshPane.Visible = k == "ssh" || k == "rdp";
+            rdpPane.Visible = k == "rdp";
+            ports.Visible = portsLabel.Visible = portsHint.Visible = k != "rdp";
+            more.Visible = k != "demo";
+            if (k == "rdp" && port.Text.Trim() == "22") port.Text = "3389";
+            else if (k == "ssh" && port.Text.Trim() == "3389") port.Text = "22";
             serialPane.Visible = k == "serial";
             demoPane.Visible = k == "demo";
             user.Visible = userLabel.Visible = k != "demo";
             int px = k == "demo" ? userX : passX;
             pass.Left = px;
             passLabel.Left = px;
-            passHint.Text = k == "demo" ? L.T("demoPasswordHint") : L.T("passwordHint");
+            passHint.Text = L.T(k == "demo" ? "demoPasswordHint" : k == "rdp" ? "rdpPasswordHint" : "passwordHint");
+        }
+
+        private void Advanced()
+        {
+            using (AdvancedForm f = new AdvancedForm(host, KindValue)) f.ShowDialog(this);
         }
 
         private void Save()
@@ -163,13 +198,13 @@ namespace Switchsmith
             if (name.Text.Trim().Length == 0) { name.Error = true; name.Invalidate(); ok = false; }
             string k = KindValue;
             int portNo = 22;
-            if (k == "ssh")
+            if (k == "ssh" || k == "rdp")
             {
                 if (address.Text.Trim().Length == 0 || address.Text.Trim().Contains(" ")) { address.Error = true; address.Invalidate(); ok = false; }
                 if (!int.TryParse(port.Text.Trim(), out portNo) || portNo < 1 || portNo > 65535) { port.Error = true; port.Invalidate(); ok = false; }
             }
             List<string> errors = new List<string>();
-            List<string> list = Ports.Expand(ports.Text, errors);
+            List<string> list = k == "rdp" ? new List<string>() : Ports.Expand(ports.Text, errors);
             if (errors.Count > 0)
             {
                 ports.Error = true;
@@ -190,7 +225,10 @@ namespace Switchsmith
             host.DemoModel = model.Value as string ?? "C9300-48P";
             host.Username = k == "demo" ? "" : user.Text.Trim();
             host.Password = Secret.Protect(pass.Text);
-            host.Enable = "";
+            if (k == "demo" || k == "rdp") host.Enable = "";
+            host.RdpSize = size.Value as string ?? "fit";
+            host.RdpFull = startFull.Checked;
+            host.RdpClipboard = clip.Checked;
             host.Ports.Clear();
             foreach (string n in Ports.Sorted(list)) host.Ports.Add(new PortInfo(n, ""));
             if (host.Ports.Count > 0) host.PortsAsked = true;

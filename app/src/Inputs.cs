@@ -9,6 +9,15 @@ namespace Switchsmith
 {
     internal sealed class PlainBox : TextBox
     {
+        public string Hint = "";
+
+        private void DrawHint(Graphics g)
+        {
+            Color a = Theme.P.Faint, b = Theme.P.Muted;
+            TextRenderer.DrawText(g, Hint, Font, new Rectangle(0, 0, ClientSize.Width, ClientSize.Height), Color.FromArgb((a.R + b.R) / 2, (a.G + b.G) / 2, (a.B + b.B) / 2), BackColor,
+                TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.Top);
+        }
+
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == 0x7C && m.LParam != IntPtr.Zero)
@@ -19,6 +28,15 @@ namespace Switchsmith
                 else if (which == -16) System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, 4, next & ~3);
             }
             base.WndProc(ref m);
+            if ((m.Msg != 0x0F && m.Msg != 0x318) || Hint.Length == 0 || TextLength > 0) return;
+            if (m.Msg == 0x0F) using (Graphics g = Graphics.FromHwnd(Handle)) DrawHint(g);
+            else if (m.Msg == 0x318) using (Graphics g = Graphics.FromHdc(m.WParam)) DrawHint(g);
+        }
+
+        protected override void OnTextChanged(EventArgs e)
+        {
+            base.OnTextChanged(e);
+            if (Hint.Length > 0 && TextLength < 2) Invalidate();
         }
     }
 
@@ -62,8 +80,7 @@ namespace Switchsmith
             Controls.Add(Box);
             Size = new Size(D(260), D(38));
             BackColor = Theme.P.Surface2;
-            if (!string.IsNullOrEmpty(placeholder))
-                Box.HandleCreated += delegate { Native.SendMessage(Box.Handle, 0x1501, new IntPtr(1), System.Runtime.InteropServices.Marshal.StringToHGlobalUni(placeholder)); };
+            ((PlainBox)Box).Hint = placeholder ?? "";
         }
 
         public override string Text
@@ -303,6 +320,7 @@ namespace Switchsmith
                     e.SuppressKeyPress = true;
                     if (!Box.ReadOnly && Clipboard.ContainsText()) Box.SelectedText = Clipboard.GetText().Replace("\r\n", "\n").Replace("\t", " ");
                 }
+                else if (e.KeyCode == Keys.Insert && !e.Control) e.SuppressKeyPress = true;
                 else if (e.Control && !e.Alt && LayoutKey(e.KeyCode)) e.SuppressKeyPress = true;
             };
             Box.GotFocus += delegate { Invalidate(); };
@@ -458,10 +476,10 @@ namespace Switchsmith
         {
             if (!Box.IsHandleCreated || !Highlight) return;
             highlighting = true;
+            int ss = Box.SelectionStart, sl = Box.SelectionLength;
             try
             {
                 Native.SetRedraw(Box.Handle, false);
-                int ss = Box.SelectionStart, sl = Box.SelectionLength;
                 Box.SelectAll();
                 if (Box.SelectionAlignment != HorizontalAlignment.Left) Box.SelectionAlignment = HorizontalAlignment.Left;
                 Box.SelectionColor = Box.ForeColor;
@@ -473,10 +491,10 @@ namespace Switchsmith
                 foreach (Match m in Var.Matches(t)) Color(m.Index, m.Length, p.Orange);
                 foreach (Match m in Comment.Matches(t)) Color(m.Index, m.Length, p.Faint);
                 foreach (Match m in Err.Matches(t)) Color(m.Index, m.Length, p.Danger);
-                Box.Select(ss, sl);
             }
             finally
             {
+                Box.Select(ss, sl);
                 Native.SetRedraw(Box.Handle, true);
                 Box.Invalidate();
                 highlighting = false;

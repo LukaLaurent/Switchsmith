@@ -23,6 +23,7 @@ namespace Switchsmith
         public DeployPage Deploy;
         private Control current;
         private readonly Toast toast;
+        public readonly RdpDeck Deck;
         private bool building;
 
         public MainForm(int startTab)
@@ -41,12 +42,19 @@ namespace Switchsmith
             Rectangle work = Screen.FromPoint(Cursor.Position).WorkingArea;
             int w = s.WindowW > 0 ? Math.Max(Ui.D(MinW), s.WindowW) : Math.Min(work.Width - Ui.D(40), Ui.D(1320));
             int h = s.WindowH > 0 ? Math.Max(Ui.D(MinH), s.WindowH) : Math.Min(work.Height - Ui.D(40), Ui.D(840));
+            if (w >= work.Width - Ui.D(24) && h >= work.Height - Ui.D(24))
+            {
+                w = Math.Min(work.Width - Ui.D(80), Ui.D(1320));
+                h = Math.Min(work.Height - Ui.D(80), Ui.D(840));
+            }
             w = Math.Min(w, work.Width);
             h = Math.Min(h, work.Height);
             Bounds = new Rectangle(work.Left + (work.Width - w) / 2, work.Top + (work.Height - h) / 2, w, h);
             if (s.Maximized) WindowState = FormWindowState.Maximized;
             MinimumSize = new Size(Ui.D(MinW), Ui.D(MinH));
             toast = new Toast();
+            Deck = new RdpDeck();
+            Controls.Add(Deck);
             Theme.Changed += delegate { if (!IsDisposed) BeginInvoke((Action)Rebuild); };
             Build();
         }
@@ -102,7 +110,7 @@ namespace Switchsmith
         {
             if (m.Msg == Native.WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
             {
-                if (WindowState == FormWindowState.Maximized)
+                if (Native.IsZoomed(Handle))
                 {
                     NCCALCSIZE_PARAMS nc = (NCCALCSIZE_PARAMS)Marshal.PtrToStructure(m.LParam, typeof(NCCALCSIZE_PARAMS));
                     IntPtr mon = Native.MonitorFromWindow(Handle, 2);
@@ -127,10 +135,9 @@ namespace Switchsmith
             if (m.Msg == Native.WM_NCHITTEST)
             {
                 base.WndProc(ref m);
-                if (WindowState == FormWindowState.Maximized) return;
-                Point p = PointToClient(new Point(m.LParam.ToInt32() & 0xFFFF | 0, 0));
+                if (Native.IsZoomed(Handle)) return;
                 int x = (short)(m.LParam.ToInt32() & 0xFFFF), y = (short)((m.LParam.ToInt32() >> 16) & 0xFFFF);
-                p = PointToClient(new Point(x, y));
+                Point p = PointToClient(new Point(x, y));
                 int b = Ui.D(ResizeBorder);
                 bool l = p.X < b, r = p.X >= ClientSize.Width - b, t = p.Y < b, bo = p.Y >= ClientSize.Height - b;
                 if (t && l) m.Result = (IntPtr)Native.HTTOPLEFT;
@@ -197,8 +204,7 @@ namespace Switchsmith
             DeployState deployState = Deploy != null ? Deploy.CaptureState() : null;
             List<Control> old = new List<Control>();
             foreach (Control c in Controls) old.Add(c);
-            Controls.Clear();
-            foreach (Control c in old) { if (c != toast) c.Dispose(); }
+            foreach (Control c in old) { if (c == Deck) continue; Controls.Remove(c); if (c != toast) c.Dispose(); }
             pills.Clear();
             current = null;
             if (logo != null) logo.Dispose();
@@ -279,6 +285,14 @@ namespace Switchsmith
             content.Bounds = new Rectangle(0, hh, ClientSize.Width, ClientSize.Height - hh);
             if (current != null) current.Bounds = new Rectangle(0, 0, content.Width, content.Height);
             toast.Reposition(this);
+            PlaceDeck();
+        }
+
+        public void PlaceDeck()
+        {
+            if (Deck == null || building || Switches == null) return;
+            Session s = tab == 0 && current == Switches ? Switches.ActiveRemote : null;
+            Deck.Show(s, s == null ? Rectangle.Empty : Switches.RemoteBounds);
         }
 
         private void ShowPage()
@@ -304,6 +318,7 @@ namespace Switchsmith
             content.Controls.Add(current);
             content.ResumeLayout();
             IPage page = current as IPage;
+            PlaceDeck();
             if (page != null) page.Shown();
         }
 

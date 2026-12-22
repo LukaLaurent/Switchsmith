@@ -31,6 +31,13 @@ namespace Switchsmith
         public string ComPort = "COM1";
         public int Baud = 9600;
         public string DemoModel = "";
+        public bool AutoEnable = true, Compression;
+        public string KeyFile = "", Kex = "", Cipher = "", Mac = "", HostKey = "";
+        public int Timeout = 12, KeepAlive = 30;
+        public int DataBits = 8;
+        public string Parity = "none", StopBits = "1", Flow = "none";
+        public string RdpSize = "fit", RdpSound = "here";
+        public bool RdpFull, RdpClipboard = true, RdpDrives, RdpPrinters, RdpAdmin, RdpNla = true, RdpWarn = true;
         public string Notes = "";
         public List<PortInfo> Ports = new List<PortInfo>();
         public bool PortsAsked;
@@ -42,9 +49,11 @@ namespace Switchsmith
             {
                 if (Kind == "serial") return ComPort + " " + Baud.ToString(CultureInfo.InvariantCulture);
                 if (Kind == "demo") return L.T("demoTarget");
-                return Port == 22 || Port == 0 ? Address : Address + ":" + Port.ToString(CultureInfo.InvariantCulture);
+                return Port == (IsRdp ? 3389 : 22) || Port == 0 ? Address : Address + ":" + Port.ToString(CultureInfo.InvariantCulture);
             }
         }
+
+        public bool IsRdp { get { return Kind == "rdp"; } }
 
         public JObj ToJson()
         {
@@ -53,6 +62,15 @@ namespace Switchsmith
             o["address"] = Address; o["port"] = Port; o["username"] = Username;
             o["password"] = Password; o["enable"] = Enable; o["legacy"] = Legacy;
             o["com"] = ComPort; o["baud"] = Baud; o["demo"] = DemoModel; o["notes"] = Notes;
+            o["autoEnable"] = AutoEnable; o["compression"] = Compression; o["keyFile"] = KeyFile;
+            o["kex"] = Kex; o["cipher"] = Cipher; o["mac"] = Mac; o["hostKey"] = HostKey;
+            o["timeout"] = Timeout; o["keepAlive"] = KeepAlive;
+            o["dataBits"] = DataBits; o["parity"] = Parity; o["stopBits"] = StopBits; o["flow"] = Flow;
+            if (IsRdp)
+            {
+                o["rdpSize"] = RdpSize; o["rdpSound"] = RdpSound; o["rdpFull"] = RdpFull; o["rdpClipboard"] = RdpClipboard;
+                o["rdpDrives"] = RdpDrives; o["rdpPrinters"] = RdpPrinters; o["rdpAdmin"] = RdpAdmin; o["rdpNla"] = RdpNla; o["rdpWarn"] = RdpWarn;
+            }
             o["portsAsked"] = PortsAsked;
             o["lastConnected"] = LastConnected == DateTime.MinValue ? "" : LastConnected.ToString("o", CultureInfo.InvariantCulture);
             List<object> ports = new List<object>();
@@ -70,14 +88,28 @@ namespace Switchsmith
         public static Host FromJson(JObj o)
         {
             Host h = new Host();
+            h.Load(o);
+            return h;
+        }
+
+        public void Load(JObj o)
+        {
+            Host h = this;
             h.Id = o.Str("id", h.Id); h.Name = o.Str("name"); h.Group = o.Str("group"); h.Kind = o.Str("kind", "ssh");
             h.Address = o.Str("address"); h.Port = o.Int("port", 22); h.Username = o.Str("username");
             h.Password = o.Str("password"); h.Enable = o.Str("enable"); h.Legacy = o.Bool("legacy", false);
             h.ComPort = o.Str("com", "COM1"); h.Baud = o.Int("baud", 9600); h.DemoModel = o.Str("demo"); h.Notes = o.Str("notes");
+            h.AutoEnable = o.Bool("autoEnable", true); h.Compression = o.Bool("compression", false); h.KeyFile = o.Str("keyFile");
+            h.Kex = o.Str("kex"); h.Cipher = o.Str("cipher"); h.Mac = o.Str("mac"); h.HostKey = o.Str("hostKey");
+            h.Timeout = Math.Max(3, Math.Min(120, o.Int("timeout", 12))); h.KeepAlive = Math.Max(0, Math.Min(3600, o.Int("keepAlive", 30)));
+            h.DataBits = o.Int("dataBits", 8) == 7 ? 7 : 8; h.Parity = o.Str("parity", "none"); h.StopBits = o.Str("stopBits", "1"); h.Flow = o.Str("flow", "none");
+            h.RdpSize = o.Str("rdpSize", "fit"); h.RdpSound = o.Str("rdpSound", "here"); h.RdpFull = o.Bool("rdpFull", false); h.RdpClipboard = o.Bool("rdpClipboard", true);
+            h.RdpDrives = o.Bool("rdpDrives", false); h.RdpPrinters = o.Bool("rdpPrinters", false); h.RdpAdmin = o.Bool("rdpAdmin", false);
+            h.RdpNla = o.Bool("rdpNla", true); h.RdpWarn = o.Bool("rdpWarn", true);
             h.PortsAsked = o.Bool("portsAsked", false);
             h.LastConnected = o.Date("lastConnected");
+            h.Ports = new List<PortInfo>();
             foreach (JObj p in o.Objs("ports")) h.Ports.Add(new PortInfo(p.Str("name"), p.Str("description")));
-            return h;
         }
 
         public Host Clone()
@@ -121,7 +153,7 @@ namespace Switchsmith
             foreach (string a in Ask) ask.Add(a);
             o["ask"] = ask;
             JObj kinds = new JObj();
-            foreach (KeyValuePair<string, VarSpec> kv in Specs) if (kv.Value.Kind != "text") kinds[kv.Key] = kv.Value.ToJson();
+            foreach (KeyValuePair<string, VarSpec> kv in Specs) if (!kv.Value.Plain) kinds[kv.Key] = kv.Value.ToJson();
             o["kinds"] = kinds;
             o["method"] = Method;
             o["onePort"] = OnePort;
@@ -222,11 +254,15 @@ namespace Switchsmith
         public List<string> Choices = new List<string>();
         public int? Min, Max;
         public int Digits;
+        public string Hint = "";
+
+        public bool Plain { get { return Kind == "text" && Hint.Length == 0; } }
 
         public JObj ToJson()
         {
             JObj o = new JObj();
             o["kind"] = Kind;
+            if (Hint.Length > 0) o["hint"] = Hint;
             if (Kind == "list") o["choices"] = new List<object>(Choices.ToArray());
             if (Kind == "number")
             {
@@ -242,6 +278,7 @@ namespace Switchsmith
             VarSpec s = new VarSpec();
             string k = o.Str("kind", "text");
             s.Kind = k == "list" || k == "number" ? k : "text";
+            s.Hint = o.Str("hint").Trim();
             foreach (string c in o.Strs("choices")) if (c.Trim().Length > 0) s.Choices.Add(c.Trim());
             if (o.ContainsKey("min")) s.Min = o.Int("min", 0);
             if (o.ContainsKey("max")) s.Max = o.Int("max", 0);

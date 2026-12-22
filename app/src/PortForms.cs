@@ -42,12 +42,13 @@ namespace Switchsmith
                         Dropdown d = new Dropdown();
                         foreach (string n in spec.Names) d.Items.Add(new DropItem(n, n));
                         d.SelectValue(spec.Format(text));
-                        if (d.SelectedIndex < 0 && d.Items.Count > 0) d.SelectedIndex = 0;
+                        d.Placeholder = spec.Hint;
+                        if (d.SelectedIndex < 0 && d.Items.Count > 0 && spec.Hint.Length == 0) d.SelectedIndex = 0;
                         c = d;
                     }
                     else
                     {
-                        TextField f = new TextField(text, null, spec.Kind == "number" ? "numbers" : null, false, true);
+                        TextField f = new TextField(text, spec.Hint.Length > 0 ? spec.Hint : null, spec.Kind == "number" ? "numbers" : null, false, true);
                         f.Submit += delegate { EventHandler h = Submit; if (h != null) h(this, EventArgs.Empty); };
                         c = f;
                     }
@@ -122,7 +123,7 @@ namespace Switchsmith
     {
         private readonly Segmented kind, digits;
         private readonly CodeBox choices;
-        private readonly TextField min, max;
+        private readonly TextField min, max, hint;
         private readonly Label choicesHint, minLabel, maxLabel, digitsLabel, digitsHint, problem;
         public VarSpec Spec;
 
@@ -134,7 +135,11 @@ namespace Switchsmith
             kind.Location = new Point(x, Ui.D(44));
             kind.Changed += delegate { ShowKind(); };
             Body.Controls.Add(kind);
-            int y = Ui.D(100);
+            AddLabel(Body, L.T("varHint"), x, Ui.D(96), w, true);
+            hint = new TextField(s.Hint, L.T("phVarHint"), null, false, false);
+            hint.Bounds = new Rectangle(x, Ui.D(122), w, Ui.D(40));
+            Body.Controls.Add(hint);
+            int y = Ui.D(182);
             choicesHint = AddLabel(Body, L.F("varChoices", name), x, y, w, false);
             choices = new CodeBox(string.Join("\n", s.Choices.ToArray()), false);
             choices.Highlight = false;
@@ -167,6 +172,7 @@ namespace Switchsmith
             choicesHint.Visible = choices.Visible = list;
             foreach (Control c in new Control[] { minLabel, min, maxLabel, max, digitsLabel, digits, digitsHint }) c.Visible = number;
             problem.Text = "";
+            Height = HeaderH + FooterH + (list || number ? problem.Bottom + Ui.D(14) : hint.Bottom + Ui.D(24));
         }
 
         private bool Whole(TextField f, out int? value)
@@ -183,6 +189,7 @@ namespace Switchsmith
         private void Accept()
         {
             VarSpec s = new VarSpec();
+            s.Hint = hint.Text.Trim();
             s.Kind = kind.SelectedIndex == 1 ? "list" : kind.SelectedIndex == 2 ? "number" : "text";
             if (s.Kind == "list")
             {
@@ -246,14 +253,16 @@ namespace Switchsmith
         private readonly Dropdown pick;
         private readonly Label info;
         private readonly ValuesPane pane;
-        private readonly Btn go;
+        private readonly Btn go, cmds;
+        private readonly Host host;
         public Template Template;
         public readonly Dictionary<string, string> Values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        public QuickDeployForm(List<string> ports)
+        public QuickDeployForm(Host host, List<string> ports)
             : base(ports.Count == 1 ? L.F("deployOn", ports[0]) : L.F("deployTo", ports.Count), "rocket_launch", 520, 520)
         {
             this.ports = ports;
+            this.host = host;
             int x = Ui.D(24), w = Ui.D(472);
             Label l = Ui.Label(L.T("fieldTemplate"), Fonts.Strong(13f * Ui.Sc), Theme.P.Text);
             l.Location = new Point(x, Ui.D(20));
@@ -275,11 +284,20 @@ namespace Switchsmith
             pane.Bounds = new Rectangle(x, Ui.D(140), w, Ui.D(520) - HeaderH - FooterH - Ui.D(150));
             pane.Submit += delegate { Accept(); };
             Body.Controls.Add(pane);
+            cmds = AddButton(L.T("showCommands"), "code", BtnKind.Ghost, delegate { ShowCommands(); });
             AddButton(L.T("cancel"), null, BtnKind.Secondary, DialogResult.Cancel);
             go = AddButton(L.T("deploy"), "rocket_launch", BtnKind.Primary, delegate { Accept(); });
             Template first = all.Find(delegate(Template t) { return Fits(t); }) ?? (all.Count > 0 ? all[0] : null);
             pick.SelectValue(first == null ? null : first.Id);
             Choose(first);
+        }
+
+        private bool Ready() { return go.Enabled && Template != null && pane.Read(Values); }
+
+        private void ShowCommands()
+        {
+            if (!Ready()) return;
+            using (CommandsForm f = new CommandsForm(string.Join("\n", MainForm.Instance.Deploy.Preview(host, ports, Template, Values).Script().ToArray()))) f.ShowDialog(this);
         }
 
         private bool Fits(Template t) { return !t.OnePort || ports.Count == 1; }
@@ -300,7 +318,7 @@ namespace Switchsmith
             }
             info.Text = text;
             info.ForeColor = ok || t == null ? Theme.P.Muted : Theme.P.Danger;
-            go.Enabled = ok;
+            go.Enabled = cmds.Enabled = ok;
             int rows = t == null ? 0 : t.AskedVariables.Count;
             pane.Height = Math.Min(4 * Ui.D(74), ValuesPane.Needed(rows));
             pane.Visible = rows > 0;
@@ -309,7 +327,7 @@ namespace Switchsmith
 
         private void Accept()
         {
-            if (!go.Enabled || Template == null || !pane.Read(Values)) return;
+            if (!Ready()) return;
             DialogResult = DialogResult.OK;
             Close();
         }

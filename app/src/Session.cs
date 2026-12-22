@@ -19,6 +19,7 @@ namespace Switchsmith
         private static readonly Regex Ansi = new Regex(@"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78DEMc]", RegexOptions.Compiled);
         private static readonly Regex HostKeyRx = new Regex(@"continue connecting \(yes/no(/\[fingerprint\])?\)\?\s*$", RegexOptions.Compiled);
         private static readonly Regex PasswordRx = new Regex(@"(?i)(password|passcode)\s*:\s*$", RegexOptions.Compiled);
+        private static readonly Regex PassphraseRx = new Regex(@"(?i)^enter passphrase for key .*:\s*$", RegexOptions.Compiled);
         private static readonly Regex UserRx = new Regex(@"(?i)(username|login)\s*:\s*$", RegexOptions.Compiled);
 
         public readonly Host Host;
@@ -69,6 +70,14 @@ namespace Switchsmith
                 return e.Length > 0 ? e : Secret.Reveal(Host.Password);
             }
         }
+        public void SetState(SessionState state, string reason)
+        {
+            State = state;
+            CloseReason = reason;
+            if (state == SessionState.Connecting) Started = DateTime.Now;
+            Raise();
+        }
+
         public bool IsOpen { get { return transport != null && transport.IsOpen; } }
         public bool HostKeyChanged { get { return keyChanged; } }
 
@@ -92,7 +101,7 @@ namespace Switchsmith
             Banner(L.F("connectingTo", Host.Name, Host.Target));
             try
             {
-                if (Host.Kind == "serial") transport = new SerialTransport(Host.ComPort, Host.Baud);
+                if (Host.Kind == "serial") transport = new SerialTransport(Host);
                 else if (Host.Kind == "demo") transport = new DemoTransport(new DemoSwitch(Host.Id, Host.DemoModel, EnableSecret));
                 else
                 {
@@ -215,13 +224,19 @@ namespace Switchsmith
                 return;
             }
             if (fresh && UserRx.IsMatch(lastLine) && lastLine.Length < 40 && Host.Kind != "ssh") NeedsInput = true;
+            if (fresh && Host.Kind == "ssh" && PassphraseRx.IsMatch(lastLine))
+            {
+                answeredAbs = curAbs;
+                NeedsInput = true;
+                return;
+            }
             if (fresh && PasswordRx.IsMatch(lastLine) && lastLine.Length < 80)
             {
                 answeredAbs = curAbs;
-                bool enablePrompt = enableTried && State == SessionState.Connected;
+                bool enablePrompt = (enableTried || !Host.AutoEnable) && State == SessionState.Connected;
                 if (enablePrompt)
                 {
-                    if (enableSent == 0 && !enabling)
+                    if (enableSent == 0 && !enabling && Host.AutoEnable)
                     {
                         enableSent++;
                         RawSend(EnableSecret + "\r");
@@ -254,7 +269,7 @@ namespace Switchsmith
                 }
                 NeedsInput = false;
                 Hostname = Cisco.Hostname(trimmed);
-                if (trimmed.EndsWith(">") && !enableTried && EnableSecret.Length > 0 && !busy)
+                if (trimmed.EndsWith(">") && !enableTried && Host.AutoEnable && EnableSecret.Length > 0 && !busy)
                 {
                     enableTried = true;
                     RawSend("enable\r");
@@ -415,7 +430,7 @@ namespace Switchsmith
                 Check();
                 if (State == SessionState.Connected && AtPrompt && (DateTime.Now - lastData).TotalMilliseconds > 250)
                 {
-                    if (!CursorLine.EndsWith(">") || EnableSecret.Length == 0 || enableSent > 0 || (DateTime.Now - lastData).TotalMilliseconds > 2500)
+                    if (!CursorLine.EndsWith(">") || !Host.AutoEnable || EnableSecret.Length == 0 || enableSent > 0 || (DateTime.Now - lastData).TotalMilliseconds > 2500)
                         return;
                 }
                 if (!nudged && State == SessionState.Connected && (DateTime.Now - lastData).TotalMilliseconds > 1500 && !AtPrompt)

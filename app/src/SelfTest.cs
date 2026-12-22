@@ -89,6 +89,17 @@ namespace Switchsmith
                 s2.WaitReady(60000);
                 Ok(prompts2 == 0, "ssh known host remembered");
                 s2.Dispose();
+                Host own = h.Clone();
+                own.AutoEnable = false; own.Compression = true; own.KeepAlive = 0; own.Timeout = 30;
+                own.Kex = "ecdh-sha2-nistp256"; own.Cipher = "aes256-ctr"; own.Mac = "hmac-sha2-256";
+                string keyPath = Environment.GetEnvironmentVariable("SWITCHSMITH_TESTKEY") ?? "";
+                if (keyPath.Length > 0) { own.KeyFile = keyPath; own.Password = ""; }
+                Session s4 = new Session(own, 120, 30);
+                s4.Start();
+                s4.WaitReady(40000);
+                Thread.Sleep(1500);
+                Ok(s4.CursorLine.EndsWith(">"), "ssh chosen algorithms, " + (keyPath.Length > 0 ? "key file, " : "") + "no enable mode [" + s4.CursorLine + "]");
+                s4.Dispose();
                 Host bad = h.Clone();
                 bad.Password = Secret.Protect("wrong");
                 Session s3 = new Session(bad, 120, 30);
@@ -131,6 +142,7 @@ namespace Switchsmith
                 TestConfig();
                 TestPortActions();
                 TestSwitchFile();
+                TestConnections();
                 TestFacts();
                 TestStack();
                 TestInstall();
@@ -436,6 +448,60 @@ namespace Switchsmith
             s2.Dispose();
         }
 
+        private static void TestConnections()
+        {
+            Host h = new Host();
+            h.Kind = "ssh"; h.Name = "S"; h.Address = "10.0.0.1"; h.Username = "admin";
+            string auto = Ssh.Arguments(h);
+            Ok(auto.Contains("KexAlgorithms=+") && auto.Contains("ConnectTimeout=12") && auto.EndsWith("-- 10.0.0.1"), "ssh automatic arguments");
+            h.Kex = "ecdh-sha2-nistp256"; h.Mac = "hmac-sha2-256"; h.Cipher = "aes256-ctr"; h.HostKey = "rsa-sha2-256";
+            h.KeyFile = "C:\\my keys\\id\""; h.Compression = true; h.Timeout = 60; h.KeepAlive = 0; h.AutoEnable = false;
+            h.Parity = "even"; h.DataBits = 7; h.StopBits = "2"; h.Flow = "rts";
+            h = Host.FromJson(Json.ParseObj(Json.Write(h.ToJson())));
+            string a = Ssh.Arguments(h);
+            Ok(a.Contains("KexAlgorithms=ecdh-sha2-nistp256 ") && a.Contains("MACs=hmac-sha2-256 ") && a.Contains("Ciphers=aes256-ctr ") && a.Contains("HostKeyAlgorithms=rsa-sha2-256 "), "ssh chosen algorithms");
+            Ok(a.Contains("-i \"C:\\my keys\\id\" ") && a.Contains(" -C ") && a.Contains("ConnectTimeout=60") && a.Contains("ServerAliveInterval=0"), "ssh key, compression, times");
+            Ok(!h.AutoEnable && h.Parity == "even" && h.DataBits == 7 && h.StopBits == "2" && h.Flow == "rts", "advanced options saved");
+            h.Kex = "x -o ProxyCommand=calc"; h.Address = "-oProxyCommand=\"calc\" x";
+            a = Ssh.Arguments(h);
+            Ok(!a.Contains("-o ProxyCommand") && a.EndsWith("-- -oProxyCommand=calcx"), "no option slips in through a file");
+            Ok(Ssh.Choices("kex").Contains("diffie-hellman-group14-sha1") && Ssh.Choices("key").Contains("rsa-sha2-512"), "algorithm choices");
+
+            Host r = new Host();
+            r.Kind = "rdp"; r.Name = "PC"; r.Address = "pc1"; r.Port = 3389; r.RdpSize = "1920x1080"; r.RdpFull = true; r.RdpClipboard = false; r.RdpNla = false; r.RdpSound = "off";
+            r = Host.FromJson(Json.ParseObj(Json.Write(r.ToJson())));
+            Size z;
+            Ok(r.IsRdp && r.RdpFull && !r.RdpClipboard && !r.RdpNla && r.RdpWarn && r.RdpSound == "off" && RdpView.Fixed(r, out z) && z.Width == 1920 && z.Height == 1080, "remote desktop options saved");
+            Eq(r.Target, "pc1", "default remote desktop port hidden");
+            r.Port = 3390;
+            Eq(r.Target, "pc1:3390", "other remote desktop port shown");
+            r.RdpSize = "fit";
+            Ok(!RdpView.Fixed(r, out z), "fit the window");
+
+            h.Password = Secret.Protect("Pa\"ss é1"); h.Enable = Secret.Protect("en2"); r.Password = Secret.Protect("rdp3");
+            List<Host> both = new List<Host> { h, r };
+            List<string> none = new List<string>();
+            string bare = Json.Write(SwitchFile.Write(both, none, ""));
+            Ok(!bare.Contains("password") && !bare.Contains("rdp3"), "export without passwords");
+            SwitchFile open = SwitchFile.Read(Json.ParseObj(Json.Write(SwitchFile.Write(both, none, "", true, ""))));
+            Ok(!open.Sealed && Secret.Reveal(open.Hosts[0].Password) == "Pa\"ss é1" && Secret.Reveal(open.Hosts[0].Enable) == "en2" && Secret.Reveal(open.Hosts[1].Password) == "rdp3" && open.Hosts[0].Password.StartsWith("aes:"), "export with readable passwords");
+            string shut = Json.Write(SwitchFile.Write(both, none, "", true, "file pw"));
+            Ok(!shut.Contains("rdp3") && !shut.Contains("en2\""), "encrypted export shows no password");
+            SwitchFile locked = SwitchFile.Read(Json.ParseObj(shut));
+            Ok(locked.Sealed && !locked.Unlock("wrong") && locked.Hosts[0].Password == "" && locked.Unlock("file pw") && !locked.Sealed, "encrypted export opens with its password only");
+            Ok(Secret.Reveal(locked.Hosts[0].Password) == "Pa\"ss é1" && Secret.Reveal(locked.Hosts[1].Password) == "rdp3", "encrypted passwords come back");
+            Ok(Vault.Open("AAAA", "x") == null && Vault.Open("not base64!", "x") == null, "damaged export refused");
+
+            Template t = new Template();
+            t.Body = "description {{lapi_id}}";
+            VarSpec v = new VarSpec();
+            v.Hint = "Enter the number";
+            t.Specs["lapi_id"] = v;
+            t.Specs["plain"] = new VarSpec();
+            t = Template.FromJson(Json.ParseObj(Json.Write(t.ToJson())));
+            Ok(t.Spec("lapi_id").Hint == "Enter the number" && !t.Specs.ContainsKey("plain"), "grey text saved");
+        }
+
         private static void TestSwitchFile()
         {
             Host a = new Host(); a.Name = "A"; a.Group = "Site/Floor 1"; a.Password = Secret.Protect("x"); a.Enable = Secret.Protect("y"); a.Address = "10.0.0.1";
@@ -651,6 +717,9 @@ namespace Switchsmith
                 for (int i = 0; i < Store.Hosts.Count; i++) Store.Hosts[i].Group = Store.EnsureFolder(places[i % places.Length]);
                 Store.SaveHosts();
             }
+            if (args.Contains("--window")) { WindowCheck(); return; }
+            int ri = args.IndexOf("--rdp");
+            if (ri >= 0) { RdpCheck(dir, int.Parse(args[ri + 1])); return; }
             MainForm f = new MainForm(0);
             f.StartPosition = FormStartPosition.Manual;
             f.Location = new Point(-32000 + 10, 10);
@@ -818,9 +887,17 @@ namespace Switchsmith
                     if (at != null)
                     {
                         DialogShot(f, new ValuesForm(at, at.Defaults), Path.Combine(dir, theme + "-dlg-values.png"));
-                        DialogShot(f, new QuickDeployForm(new List<string>(new[] { "Gi1/0/5" })), Path.Combine(dir, theme + "-dlg-quick.png"));
+                        DialogShot(f, new QuickDeployForm(lab, new List<string>(new[] { "Gi1/0/5" })), Path.Combine(dir, theme + "-dlg-quick.png"));
                     }
                     DialogShot(f, new ChoiceForm(L.F("importSwitchesTitle", 6), L.T("importSwitchesText"), false), Path.Combine(dir, theme + "-dlg-import-switches.png"));
+                    ExportForm ef = new ExportForm(6);
+                    ef.Choose(true);
+                    DialogShot(f, ef, Path.Combine(dir, theme + "-dlg-export.png"));
+                    DialogShot(f, new UnlockForm(new SwitchFile()), Path.Combine(dir, theme + "-dlg-unlock.png"));
+                    foreach (string k in new[] { "ssh", "serial", "rdp" }) DialogShot(f, new AdvancedForm(new Host(), k), Path.Combine(dir, theme + "-dlg-adv-" + k + ".png"));
+                    Host pc = new Host();
+                    pc.Kind = "rdp"; pc.Name = "Server"; pc.Address = "10.0.0.8"; pc.Port = 3389; pc.Username = "OFFICE\\admin";
+                    DialogShot(f, new HostDialog(pc), Path.Combine(dir, theme + "-dlg-host-rdp.png"));
                     DialogShot(f, new BackupForm(lab ?? new Host()), Path.Combine(dir, theme + "-dlg-backup.png"));
                     ConfigFile saved = new ConfigFile(), current = new ConfigFile();
                     saved.Host = "SW-FLOOR1";
@@ -1005,6 +1082,33 @@ namespace Switchsmith
                 Say(cb.Text == "Camera = C\nHaut-parleur = HP\nVisiophone = V", "the list dialog shows the choices");
             }
             DialogShot(f, new VarForm("equipment", eq), Path.Combine(dir, "clicks-var-list.png"));
+            VarSpec grey = new VarSpec();
+            grey.Hint = "Enter the number";
+            DialogShot(f, new VarForm("lapi_id", grey), Path.Combine(dir, "clicks-var-text.png"));
+            Template lapi = new Template();
+            lapi.Name = "LAPI";
+            lapi.Body = "description LAPI {{lapi_id}}";
+            lapi.Specs["lapi_id"] = grey;
+            lapi.Ask.Add("lapi_id");
+            DialogShot(f, new ValuesForm(lapi, lapi.Defaults), Path.Combine(dir, "clicks-values-grey.png"));
+            string sent = string.Join("|", f.Deploy.Preview(lab, new List<string> { "Gi1/0/20" }, video, got).Script().ToArray());
+            Say(sent.StartsWith("configure terminal|interface") && sent.Contains("description Camera - C07"), "the commands can be seen before deploying on a port");
+            Form typing = new Form();
+            typing.StartPosition = FormStartPosition.Manual;
+            typing.Location = new Point(-31000, 10);
+            typing.ShowInTaskbar = false;
+            CodeBox code = new CodeBox("vlan 10", false);
+            code.Dock = DockStyle.Fill;
+            typing.Controls.Add(code);
+            typing.Show(f);
+            Pump(400);
+            code.Box.Select(0, 0);
+            Native.SendMessage(code.Box.Handle, 0x100, new IntPtr(0x2D), new IntPtr(0x01520001));
+            Native.SendMessage(code.Box.Handle, 0x101, new IntPtr(0x2D), IntPtr.Zero);
+            foreach (char ch in "no ") Native.SendMessage(code.Box.Handle, 0x102, new IntPtr(ch), IntPtr.Zero);
+            Pump(400);
+            Say(code.Text == "no vlan 10", "the Insert key does not make typing erase text (" + code.Text + ")");
+            typing.Dispose();
             f.SelectTab(2);
             f.Templates.Select(video.Id);
             Pump(400);
@@ -1152,6 +1256,150 @@ namespace Switchsmith
             Message m = Message.Create(tv.Handle, 0x100, (IntPtr)vk, IntPtr.Zero);
             if (!tv.PreProcessMessage(ref m)) SendMessage(tv.Handle, 0x100, (IntPtr)vk, IntPtr.Zero);
             Pump(30);
+        }
+
+        private static bool Sound(MainForm f, bool max)
+        {
+            RECT w;
+            Native.GetWindowRect(f.Handle, out w);
+            Size outer = new Size(w.Right - w.Left, w.Bottom - w.Top);
+            Rectangle work = Screen.FromHandle(f.Handle).WorkingArea;
+            Control close = f.Controls[f.Controls.Count - 1];
+            foreach (Control c in AllControls(f)) if (c.Name == "close") close = c;
+            Rectangle inner = f.RectangleToScreen(f.ClientRectangle);
+            Rectangle x = close.RectangleToScreen(close.ClientRectangle);
+            bool ok = max ? inner == work : inner.Size == outer && inner.Width < work.Width && inner.Height < work.Height;
+            ok &= Native.IsZoomed(f.Handle) == max && (f.WindowState == FormWindowState.Maximized) == max;
+            ok &= inner.Contains(x);
+            if (!ok) Console.WriteLine("      outer " + outer + " inner " + inner + " work " + work + " close " + x + " zoomed " + Native.IsZoomed(f.Handle) + " state " + f.WindowState);
+            return ok;
+        }
+
+        private static void RdpCheck(string dir, int port)
+        {
+            Store.Settings.WindowW = 1320;
+            Store.Settings.WindowH = 840;
+            MainForm f = new MainForm(0);
+            f.StartPosition = FormStartPosition.Manual;
+            f.Location = new Point(-32000 + 10, 10);
+            f.ShowInTaskbar = false;
+            f.Show();
+            Pump(300);
+            Host h = new Host();
+            h.Kind = "rdp"; h.Name = "Test PC"; h.Address = "127.0.0.1"; h.Port = port; h.Username = "test"; h.Password = Secret.Protect("test"); h.RdpWarn = false;
+            Host lab = new Host();
+            lab.Kind = "demo"; lab.Name = "Lab"; lab.DemoModel = "C9300-48P";
+            Host dead = h.Clone();
+            dead.Id = "dead"; dead.Name = "Nobody"; dead.Port = 9;
+            Store.Hosts.Add(h); Store.Hosts.Add(lab); Store.Hosts.Add(dead);
+            Store.SaveHosts();
+            if (port == 9) { DeadCheck(f, dir, dead); return; }
+            f.Switches.Connect(h);
+            Session s = Sessions.For(h.Id);
+            WaitFor(delegate { return s.State != SessionState.Connecting; }, 25000);
+            Pump(2500);
+            Say(s.State == SessionState.Connected, "remote desktop connects (" + s.CloseReason + ")");
+            Say(f.Deck.Visible && f.Deck.Bounds == f.Switches.RemoteBounds, "it fills the tab");
+            Shot(f, Path.Combine(dir, "rdp-connected.png"));
+            f.SelectTab(2);
+            Pump(300);
+            Say(!f.Deck.Visible && s.State == SessionState.Connected, "hidden on another page, still connected");
+            f.SelectTab(0);
+            f.Switches.Connect(lab);
+            Pump(1500);
+            Say(!f.Deck.Visible && s.State == SessionState.Connected, "a switch opens beside it");
+            f.Switches.ShowSessionFor(h.Id);
+            Theme.Apply(Theme.P.Dark ? "light" : "dark", "dark");
+            f.Rebuild();
+            Pump(1200);
+            Say(f.Deck.Visible && s.State == SessionState.Connected, "still connected after a theme change");
+            f.Size = new Size(1200, 760);
+            Pump(900);
+            Say(f.Deck.Bounds == f.Switches.RemoteBounds && s.State == SessionState.Connected, "follows the window size");
+            f.Location = new Point(40, 40);
+            f.Deck.For(s).GoFull();
+            Pump(2000);
+            Say(f.Deck.For(s).IsFull, "goes full screen");
+            f.Deck.For(s).LeaveFull();
+            Pump(1200);
+            Say(!f.Deck.For(s).IsFull && s.State == SessionState.Connected && f.Deck.Bounds == f.Switches.RemoteBounds, "comes back from full screen");
+            Shot(f, Path.Combine(dir, "rdp-after-full.png"));
+            f.Deck.For(s).Stop();
+            Pump(600);
+            Say(s.State == SessionState.Closed && !f.Deck.Visible, "disconnects");
+            Shot(f, Path.Combine(dir, "rdp-closed.png"));
+            Sessions.StartAsync(s);
+            WaitFor(delegate { return s.State == SessionState.Connected; }, 20000);
+            Pump(800);
+            Say(s.State == SessionState.Connected && f.Deck.Visible, "connects again");
+            Sessions.Close(s);
+            Pump(300);
+            Say(Sessions.For(h.Id) == null, "the tab closes");
+            Sessions.CloseAll();
+            f.Close();
+        }
+
+        private static void DeadCheck(MainForm f, string dir, Host dead)
+        {
+            f.Switches.Connect(dead);
+            Session d = Sessions.For("dead");
+            WaitFor(delegate { return d.State == SessionState.Closed; }, 40000);
+            Pump(500);
+            Say(d.State == SessionState.Closed && !string.IsNullOrEmpty(d.CloseReason), "a computer that does not answer: " + d.CloseReason);
+            Shot(f, Path.Combine(dir, "rdp-failed.png"));
+            Sessions.CloseAll();
+            f.Close();
+        }
+
+        private static void WindowCheck()
+        {
+            const int SC_MAXIMIZE = 0xF030, SC_RESTORE = 0xF120, SC_MINIMIZE = 0xF020;
+            foreach (int start in new[] { 0, 1, 2 })
+            {
+                Rectangle work = Screen.PrimaryScreen.WorkingArea;
+                Store.Settings.Maximized = start > 0;
+                Store.Settings.WindowW = start == 2 ? work.Width : 1100;
+                Store.Settings.WindowH = start == 2 ? work.Height : 720;
+                MainForm f = new MainForm(0);
+                f.Opacity = 0;
+                f.ShowInTaskbar = false;
+                f.Show();
+                Pump(300);
+                string name = start == 0 ? "normal" : start == 1 ? "maximized" : "saved too big";
+                Say(Sound(f, start > 0), name + ": opens right");
+                bool all = true;
+                for (int i = 0; i < 6; i++)
+                {
+                    bool max = f.WindowState != FormWindowState.Maximized;
+                    if (i % 2 == 0) f.WindowState = max ? FormWindowState.Maximized : FormWindowState.Normal;
+                    else Native.SendMessage(f.Handle, Native.WM_SYSCOMMAND, new IntPtr(max ? SC_MAXIMIZE : SC_RESTORE), IntPtr.Zero);
+                    Pump(120);
+                    all &= Sound(f, max);
+                }
+                Say(all, name + ": maximize and restore");
+                all = true;
+                foreach (bool max in new[] { true, false })
+                {
+                    f.WindowState = max ? FormWindowState.Maximized : FormWindowState.Normal;
+                    Pump(120);
+                    Native.SendMessage(f.Handle, Native.WM_SYSCOMMAND, new IntPtr(SC_MINIMIZE), IntPtr.Zero);
+                    Pump(120);
+                    Native.SendMessage(f.Handle, Native.WM_SYSCOMMAND, new IntPtr(SC_RESTORE), IntPtr.Zero);
+                    Pump(200);
+                    all &= Sound(f, max);
+                }
+                Say(all, name + ": minimize and back");
+                f.WindowState = FormWindowState.Maximized;
+                Pump(100);
+                f.Rebuild();
+                Pump(200);
+                bool kept = Sound(f, true);
+                f.WindowState = FormWindowState.Normal;
+                Pump(120);
+                Say(kept && Sound(f, false), name + ": theme change while maximized");
+                f.Close();
+                f.Dispose();
+            }
         }
 
         private static void DialogShot(Form owner, Form d, string path)

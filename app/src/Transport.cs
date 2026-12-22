@@ -231,32 +231,57 @@ namespace Switchsmith
             return ok.Count == 0 ? null : "+" + string.Join(",", ok.ToArray());
         }
 
+        private static void Load()
+        {
+            if (kex != null) return;
+            ciphers = Query("cipher"); keys = Query("HostKeyAlgorithms"); macs = Query("mac"); kex = Query("kex");
+        }
+
+        public static List<string> Choices(string what)
+        {
+            Load();
+            List<string> l = new List<string>(what == "kex" ? kex : what == "cipher" ? ciphers : what == "mac" ? macs : keys);
+            l.RemoveAll(delegate(string s) { return s.Contains("-cert-") || s.StartsWith("sk-") || s.Contains("webauthn") || s == "ssh-dss" || s.Contains("md5"); });
+            return l;
+        }
+
+        private static string Pick(string chosen, string what, string automatic)
+        {
+            return chosen.Length > 0 && Choices(what).Contains(chosen) ? chosen : automatic;
+        }
+
         public static string Arguments(Host h)
         {
             StringBuilder sb = new StringBuilder();
             Directory.CreateDirectory(Program.DataDir);
             sb.Append("-o \"UserKnownHostsFile=" + KnownHosts + "\" ");
-            sb.Append("-o StrictHostKeyChecking=ask -o ConnectTimeout=12 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 ");
-            sb.Append("-o NumberOfPasswordPrompts=3 -o PreferredAuthentications=keyboard-interactive,password,publickey ");
+            sb.Append("-o StrictHostKeyChecking=ask -o ConnectTimeout=" + h.Timeout + " -o ServerAliveInterval=" + h.KeepAlive + " -o ServerAliveCountMax=3 ");
+            sb.Append("-o NumberOfPasswordPrompts=3 -o PreferredAuthentications=" + (h.KeyFile.Length > 0 ? "publickey,keyboard-interactive,password " : "keyboard-interactive,password,publickey "));
+            string keyFile = h.KeyFile.Replace("\"", "").Trim().TrimEnd('\\');
+            if (keyFile.Length > 0) sb.Append("-i \"" + keyFile + "\" -o IdentitiesOnly=yes ");
+            if (h.Compression) sb.Append("-C ");
             sb.Append("-o HashKnownHosts=no -o LogLevel=ERROR ");
             if (h.Kind == "ssh")
             {
-                if (kex == null)
-                {
-                    kex = Query("kex"); ciphers = Query("cipher"); keys = Query("key"); macs = Query("mac");
-                }
+                Load();
                 string k = Plus(kex, "diffie-hellman-group14-sha1", "diffie-hellman-group-exchange-sha1", "diffie-hellman-group1-sha1");
                 string c = Plus(ciphers, "aes128-cbc", "aes256-cbc", "3des-cbc");
                 string hk = Plus(keys, "ssh-rsa");
                 string m = Plus(macs, "hmac-sha1", "hmac-sha1-96");
+                string user = hk;
+                k = Pick(h.Kex, "kex", k);
+                c = Pick(h.Cipher, "cipher", c);
+                m = Pick(h.Mac, "mac", m);
+                hk = Pick(h.HostKey, "key", hk);
                 if (k != null) sb.Append("-o KexAlgorithms=" + k + " ");
                 if (c != null) sb.Append("-o Ciphers=" + c + " ");
-                if (hk != null) sb.Append("-o HostKeyAlgorithms=" + hk + " -o PubkeyAcceptedAlgorithms=" + hk + " ");
+                if (hk != null) sb.Append("-o HostKeyAlgorithms=" + hk + " ");
+                if (user != null) sb.Append("-o PubkeyAcceptedAlgorithms=" + user + " ");
                 if (m != null) sb.Append("-o MACs=" + m + " ");
             }
             if (h.Port > 0 && h.Port != 22) sb.Append("-p " + h.Port + " ");
             if (h.Username.Length > 0) sb.Append("-l \"" + h.Username.Replace("\"", "") + "\" ");
-            sb.Append(h.Address.Trim());
+            sb.Append("-- " + System.Text.RegularExpressions.Regex.Replace(h.Address, "[\\s\"]", ""));
             return sb.ToString();
         }
 
@@ -279,29 +304,26 @@ namespace Switchsmith
 
     internal sealed class SerialTransport : ITransport
     {
-        private readonly string portName;
-        private readonly int baud;
+        private readonly Host host;
         private SerialPort port;
         private volatile bool open;
         private int closedFlag;
         public event Action<byte[], int> Data;
         public event Action<string> Closed;
 
-        public SerialTransport(string portName, int baud)
-        {
-            this.portName = portName;
-            this.baud = baud;
-        }
+        public SerialTransport(Host host) { this.host = host; }
 
         public bool IsOpen { get { return open; } }
         public bool LocalEcho { get { return false; } }
 
         public void Start(int cols, int rows)
         {
-            port = new SerialPort(portName, baud, Parity.None, 8, StopBits.One);
-            port.Handshake = Handshake.None;
+            port = new SerialPort(host.ComPort, host.Baud,
+                host.Parity == "even" ? Parity.Even : host.Parity == "odd" ? Parity.Odd : Parity.None,
+                host.DataBits, host.StopBits == "2" ? StopBits.Two : StopBits.One);
+            port.Handshake = host.Flow == "xon" ? Handshake.XOnXOff : host.Flow == "rts" ? Handshake.RequestToSend : Handshake.None;
             port.DtrEnable = true;
-            port.RtsEnable = true;
+            if (host.Flow != "rts") port.RtsEnable = true;
             port.ReadTimeout = 500;
             port.WriteTimeout = 2000;
             port.Encoding = Encoding.GetEncoding(28591);

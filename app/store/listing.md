@@ -56,6 +56,8 @@ Connect over SSH or with a console cable. Each switch opens in its own tab with 
 
 Organize your switches in folders, back up the ports and VLANs of a switch to a file, and import them again later. Switchsmith tells you when a port of the file does not exist on the switch.
 
+Remote computers fit in the same list: Remote Desktop connections open in a tab beside your switches.
+
 No switch at hand? Add a lab switch: a simulated Catalyst to learn and try everything safely.
 
 Free, no account, no ads. Your switches and passwords stay on your PC, encrypted.
@@ -64,19 +66,19 @@ Works with Catalyst switches running IOS or IOS XE. Cisco and Catalyst are trade
 
 **What's new in this version**
 
-- A visual view of each switch: see every port, change its description, mode or VLAN, turn it on or off, or deploy on it
-- Folders to organize your switches: select one to see all its switches, export it or import it
-- Back up the ports and VLANs of a switch to a file and import them again
-- Roll back: the configuration is saved before each deployment, and one click puts it back
-- Switch templates: commands for the whole switch, such as creating a VLAN
-- Templates can ask for a value at each deployment, and be limited to one port or one method
-- Values can be a list of choices or a number with limits and leading zeros, like Camera - C05
+- Remote Desktop connections in the same list, opened in a tab or full screen, with resolution, sound, copy and paste, drives and printers
+- Advanced options for SSH and serial: no enable mode, key file, algorithms, timeout, parity and more
+- Export your list with its passwords, encrypted by a password you choose
+- See the commands before deploying on a port from the visual view
+- Add a hint in grey to the values your templates ask for
+- The Insert key no longer makes typing erase your text in templates
+- The window goes back to its size correctly after being maximized
+- Template values can be a list of choices or a number, like Camera - C05
 - The Store version tells you when an update is ready
-- Text fields no longer drift to the right
 
 **Product features**
 
-- SSH and serial console connections, each in its own tab
+- SSH, serial console and Remote Desktop connections, each in its own tab
 - A visual view of the ports with their state, settings and configuration
 - Folders to organize switches, with export and import
 - Back up and import the configuration of ports and VLANs
@@ -95,7 +97,7 @@ Works with Catalyst switches running IOS or IOS XE. Cisco and Catalyst are trade
 
 **Short description**: Connect to your Cisco switches and push saved port templates in a few clicks.
 
-**Search terms**: cisco, switch, ssh, serial console, network, vlan, catalyst
+**Search terms**: cisco, switch, ssh, serial console, remote desktop, vlan, catalyst
 
 **Copyright**: © 2026 NovaFox
 
@@ -109,6 +111,8 @@ Connecte-toi en SSH ou avec un câble console. Chaque switch s'ouvre dans son pr
 
 Range tes switchs dans des dossiers, sauvegarde les ports et les VLAN d'un switch dans un fichier, et réimporte-les plus tard. Switchsmith te prévient quand un port du fichier n'existe pas sur le switch.
 
+Tes ordinateurs distants vont dans la même liste : les connexions Bureau à distance s'ouvrent dans un onglet à côté de tes switchs.
+
 Pas de switch sous la main ? Ajoute un switch de test : un Catalyst simulé pour apprendre et tout essayer sans risque.
 
 Gratuit, sans compte, sans publicité. Tes switchs et tes mots de passe restent sur ton PC, chiffrés.
@@ -117,19 +121,19 @@ Fonctionne avec les switchs Catalyst sous IOS ou IOS XE. Cisco et Catalyst sont 
 
 **Nouveautés de cette version**
 
-- Une vue visuelle de chaque switch : vois tous les ports, change leur description, leur mode ou leur VLAN, active-les ou désactive-les, ou déploie dessus
-- Des dossiers pour ranger tes switchs : sélectionne-en un pour voir tous ses switchs, l'exporter ou l'importer
-- Sauvegarde des ports et VLAN d'un switch dans un fichier, à réimporter quand tu veux
-- Retour en arrière : la configuration est sauvegardée avant chaque déploiement, et un clic la remet
-- Modèles de switch : des commandes pour tout le switch, comme créer un VLAN
-- Les modèles peuvent demander une valeur à chaque déploiement, et être limités à un port ou à une méthode
-- Les valeurs peuvent être une liste de choix ou un nombre avec limites et zéros devant, comme Camera - C05
+- Des connexions Bureau à distance dans la même liste, ouvertes dans un onglet ou en plein écran, avec résolution, son, copier-coller, disques et imprimantes
+- Des options avancées pour SSH et série : sans mode enable, fichier de clé, algorithmes, délai, parité et plus
+- Export de ta liste avec ses mots de passe, chiffrés par un mot de passe de ton choix
+- Vois les commandes avant de déployer sur un port depuis la vue visuelle
+- Ajoute une indication en gris aux valeurs demandées par tes modèles
+- La touche Inser n'efface plus ton texte quand tu écris dans un modèle
+- La fenêtre reprend bien sa taille après avoir été agrandie
+- Les valeurs des modèles peuvent être une liste de choix ou un nombre, comme Camera - C05
 - La version du Store te prévient quand une mise à jour est prête
-- Le texte des champs ne glisse plus vers la droite
 
 **Fonctionnalités**
 
-- Connexions SSH et console série, chacune dans son onglet
+- Connexions SSH, console série et Bureau à distance, chacune dans son onglet
 - Vue visuelle des ports avec leur état, leurs réglages et leur configuration
 - Dossiers pour ranger les switchs, avec export et import
 - Sauvegarde et import de la configuration des ports et des VLAN
@@ -146,12 +150,12 @@ Fonctionne avec les switchs Catalyst sous IOS ou IOS XE. Cisco et Catalyst sont 
 
 **Description courte** : Connecte-toi à tes switchs Cisco et déploie tes modèles de port en quelques clics.
 
-**Mots clés** : cisco, switch, ssh, console série, réseau, vlan, catalyst
+**Mots clés** : cisco, switch, ssh, console série, bureau à distance, vlan, catalyst
 
 ## 7. Submission options, Notes for certification
 
 Paste this in "Notes for certification":
 
-Switchsmith is a desktop (Win32) app packaged as MSIX for network administrators who manage Cisco switches. No hardware is needed to test it. Start Switchsmith and click "Add a switch". Choose the connection type "Lab switch", pick any model, type a name such as Test and save. Click "Connect": the ports of a simulated switch appear. Click a port to see its settings, or click "Console" at the top and try "show version". Open the "Deploy" tab, choose the template "Wifi-Hotspot", click Continue, accept the proposed description, click a few ports, then "Deploy on N ports": every port turns green. "Roll back" returns the ports to their earlier configuration. Settings has English and French and the light and dark themes. Real switches use SSH through the OpenSSH client built into Windows, or a USB serial console cable; the app makes no other network requests.
+Switchsmith is a desktop (Win32) app packaged as MSIX for network administrators who manage Cisco switches. No hardware is needed to test it. Start Switchsmith and click "Add a connection". Choose the connection type "Lab switch", pick any model, type a name such as Test and save. Click "Connect": the ports of a simulated switch appear. Click a port to see its settings, or click "Console" at the top and try "show version". Open the "Deploy" tab, choose the template "Wifi-Hotspot", click Continue, accept the proposed description, click a few ports, then "Deploy on N ports": every port turns green. "Roll back" returns the ports to their earlier configuration. Settings has English and French and the light and dark themes. Real switches use SSH through the OpenSSH client built into Windows, or a USB serial console cable. The connection type "Remote desktop" uses the Remote Desktop control of Windows (mstscax.dll) to open a computer the user chose. Apart from these connections, the app only asks the Store whether an update is available.
 
-**Restricted capability justification (runFullTrust)**: Switchsmith is a Win32 desktop app. It needs full trust to run the OpenSSH client built into Windows (ssh.exe) through a pseudo console and to open serial COM ports for console cables, which only work from a desktop process.
+**Restricted capability justification (runFullTrust)**: Switchsmith is a Win32 desktop app. It needs full trust to run the OpenSSH client built into Windows (ssh.exe) through a pseudo console to open serial COM ports for console cables, and to host the Remote Desktop control of Windows, which only work from a desktop process.

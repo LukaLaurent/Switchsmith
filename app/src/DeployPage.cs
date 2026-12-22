@@ -216,7 +216,7 @@ namespace Switchsmith
 
             FillHosts();
             FillTemplates();
-            if (Store.Hosts.Count > 0) SetHost(SortedHosts()[0]);
+            if (SortedHosts().Count > 0) SetHost(SortedHosts()[0]);
             if (Store.Templates.Count > 0) SetTemplate(SortedTemplates()[0]);
             ApplyMode();
             if (Run != null) { AttachRun(); step = 2; }
@@ -242,7 +242,7 @@ namespace Switchsmith
         {
             FillHosts();
             FillTemplates();
-            if (host != null) { Host h = Store.FindHost(host.Id); if (h != null) SetHost(h, true); }
+            if (host != null) { Host h = Store.FindHost(host.Id); if (h != null) SetHost(h.IsRdp ? SortedHosts().Count > 0 ? SortedHosts()[0] : null : h, true); }
             UpdateHostState();
         }
 
@@ -252,7 +252,7 @@ namespace Switchsmith
 
         private List<Host> SortedHosts()
         {
-            List<Host> l = new List<Host>(Store.Hosts);
+            List<Host> l = Store.Hosts.FindAll(delegate(Host h) { return !h.IsRdp; });
             l.Sort(delegate(Host a, Host b) { return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase); });
             return l;
         }
@@ -327,6 +327,7 @@ namespace Switchsmith
         private void SetHost(Host h, bool keepSelection)
         {
             bool changed = host == null || h == null || host.Id != h.Id;
+            if (h != null && h.IsRdp) h = null;
             host = h;
             hostPick.SelectValue(h == null ? null : h.Id);
             List<string> keep = keepSelection || !changed ? new List<string>(plate.Selected) : new List<string>();
@@ -502,6 +503,13 @@ namespace Switchsmith
             if (plan == null || plan.Ports.Count == 0) return;
             using (CommandsForm f = new CommandsForm(string.Join("\n", plan.Script().ToArray())))
                 f.ShowDialog(main);
+        }
+
+        public DeployPlan Preview(Host h, List<string> ports, Template t, Dictionary<string, string> values)
+        {
+            DeployPlan plan = DeployPlan.FromTemplate(h, t, values, ports, t.ForcedMode ?? (wantedMode == 0 ? "range" : "single"));
+            plan.WriteMemory = optWrite.Checked;
+            return plan;
         }
 
         public void ShowPortsStep() { GoTo(1); }

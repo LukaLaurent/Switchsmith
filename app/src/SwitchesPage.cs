@@ -130,6 +130,10 @@ namespace Switchsmith
             if (active != null && term != null && !active.Visual) term.Focus();
         }
 
+        public Session ActiveRemote { get { return active != null && active.Host.IsRdp ? active : null; } }
+
+        public Rectangle RemoteBounds { get { return main.RectangleToClient(area.RectangleToScreen(new Rectangle(0, D(66), area.Width, Math.Max(0, area.Height - D(66))))); } }
+
         private Host FirstHost()
         {
             foreach (object o in list.Items) if (o is Host) return (Host)o;
@@ -158,6 +162,13 @@ namespace Switchsmith
             list.Invalidate();
             strip.Invalidate();
             RefreshFolder();
+            if (s.Host.IsRdp)
+            {
+                if (s != active) return;
+                if (remote == null || s.State != remoteState) ShowRemote(s);
+                if (s.State == SessionState.Connected) main.Deck.For(s).TakeFocus();
+                return;
+            }
             if (s == active) UpdateToolbar();
             if (s.State == SessionState.Connected && !asked.Contains(s))
             {
@@ -212,12 +223,12 @@ namespace Switchsmith
 
         public static string KindName(Host h)
         {
-            return h.Kind == "serial" ? L.T("kindSerial") : h.Kind == "demo" ? L.T("kindDemo") : "SSH";
+            return h.IsRdp ? L.T("kindRdp") : h.Kind == "serial" ? L.T("kindSerial") : h.Kind == "demo" ? L.T("kindDemo") : "SSH";
         }
 
         public static string KindIcon(Host h)
         {
-            return h.Kind == "serial" ? "usb" : h.Kind == "demo" ? "science" : "router";
+            return h.IsRdp ? "computer" : h.Kind == "serial" ? "usb" : h.Kind == "demo" ? "science" : "router";
         }
 
         private void ShowHost(Host h)
@@ -244,6 +255,7 @@ namespace Switchsmith
             folderList = null;
             shownFolder = null;
             toolbar = busyBar = null;
+            remote = null;
         }
 
         private static IEnumerable<Control> ToList(Control.ControlCollection cc)
@@ -267,6 +279,7 @@ namespace Switchsmith
             BuildOverview();
             LayArea();
             if (folderList != null && shownFolder == before) folderList.Offset = offset;
+            main.PlaceDeck();
         }
 
         private void BuildOverview()
@@ -306,7 +319,7 @@ namespace Switchsmith
             head.Controls.Add(sub);
             Session s = Sessions.For(h.Id);
             bool live = s != null && s.State != SessionState.Closed;
-            Btn connect = new Btn(live ? L.T("openTerminal") : L.T("connect"), live ? "terminal" : "play_arrow", BtnKind.Primary, delegate { Connect(h); });
+            Btn connect = new Btn(live ? L.T(h.IsRdp ? "openSwitch" : "openTerminal") : L.T("connect"), live ? (h.IsRdp ? "computer" : "terminal") : "play_arrow", BtnKind.Primary, delegate { Connect(h); });
             connect.Name = "connect";
             Btn edit = new Btn(L.T("edit"), "edit", BtnKind.Secondary, delegate { EditHost(h); });
             edit.Name = "edit";
@@ -375,6 +388,12 @@ namespace Switchsmith
                 term.Bounds = new Rectangle(D(2), D(2), frame.Width - D(4), frame.Height - D(4));
                 visual.Bounds = frame.Bounds;
             }
+            if (remote != null)
+            {
+                remote.Bounds = new Rectangle(0, 0, area.Width, area.Height);
+                LayRemote();
+            }
+            main.PlaceDeck();
         }
 
         private string[] promptOptions = new string[0];
@@ -415,6 +434,7 @@ namespace Switchsmith
             strip.Invalidate();
             selected = Store.FindHost(s.Host.Id) ?? s.Host;
             list.SelectItem(selected);
+            if (s.Host.IsRdp) { ShowRemote(s); main.Deck.For(s).TakeFocus(); return; }
             ClearArea();
             Palette p = Theme.P;
             termPanel = new Pane();
@@ -708,11 +728,14 @@ namespace Switchsmith
         {
             ContextMenuStrip m = ThemedMenu.Make();
             Session s = Sessions.For(h.Id);
-            ThemedMenu.Item(m, s != null && s.State != SessionState.Closed ? L.T("openTerminal") : L.T("connect"), "play_arrow", delegate { Connect(h); });
-            ThemedMenu.Item(m, L.T("deployHere"), "rocket_launch", delegate { main.Deploy.Prepare(h, null, null); main.SelectTab(1); });
-            m.Items.Add(new ToolStripSeparator());
-            ThemedMenu.Item(m, L.T("backupConfig"), "backup", delegate { Backup(h); });
-            ThemedMenu.Item(m, L.T("importConfig"), "download", delegate { ImportConfig(h); });
+            ThemedMenu.Item(m, s != null && s.State != SessionState.Closed ? L.T(h.IsRdp ? "openSwitch" : "openTerminal") : L.T("connect"), "play_arrow", delegate { Connect(h); });
+            if (!h.IsRdp)
+            {
+                ThemedMenu.Item(m, L.T("deployHere"), "rocket_launch", delegate { main.Deploy.Prepare(h, null, null); main.SelectTab(1); });
+                m.Items.Add(new ToolStripSeparator());
+                ThemedMenu.Item(m, L.T("backupConfig"), "backup", delegate { Backup(h); });
+                ThemedMenu.Item(m, L.T("importConfig"), "download", delegate { ImportConfig(h); });
+            }
             m.Items.Add(new ToolStripSeparator());
             ThemedMenu.Item(m, L.T("exportSwitch"), "upload", delegate { Transfer.ExportSwitches(main, new List<Host> { h }, new List<string>(), h.Group, h.Name); });
             m.Items.Add(new ToolStripSeparator());
@@ -744,18 +767,17 @@ namespace Switchsmith
                 if (d.ShowDialog(main) != DialogResult.OK || d.Result == null) return;
                 Store.ReplaceHost(d.Result);
                 selected = d.Result;
-                foreach (Session s in Sessions.All) if (s.Host.Id == h.Id) CopyInto(d.Result, s.Host);
+                Session open = Sessions.For(h.Id);
+                if (open != null && open.Host.Kind != d.Result.Kind)
+                {
+                    bool shown = open == active;
+                    Sessions.Close(open);
+                    if (shown) active = null;
+                }
+                else if (open != null) open.Host.Load(d.Result.ToJson());
                 if (active == null) ShowOverview();
                 main.Notify(L.T("saved"), "ok");
             }
-        }
-
-        private static void CopyInto(Host from, Host to)
-        {
-            to.Name = from.Name; to.Group = from.Group; to.Kind = from.Kind; to.Address = from.Address; to.Port = from.Port;
-            to.Username = from.Username; to.Password = from.Password; to.Enable = from.Enable; to.Legacy = from.Legacy;
-            to.ComPort = from.ComPort; to.Baud = from.Baud; to.DemoModel = from.DemoModel;
-            to.Ports = new List<PortInfo>(from.Ports);
         }
 
         private void Duplicate(Host h)
@@ -778,7 +800,7 @@ namespace Switchsmith
 
         private void DeleteHost(Host h)
         {
-            if (!Dialogs.Ask(main, L.T("deleteSwitch"), L.F("deleteSwitchText", h.Name), L.T("delete"), L.T("cancel"), "delete", true)) return;
+            if (!Dialogs.Ask(main, L.T(h.IsRdp ? "deleteRdp" : "deleteSwitch"), L.F(h.IsRdp ? "deleteRdpText" : "deleteSwitchText", h.Name), L.T("delete"), L.T("cancel"), "delete", true)) return;
             Forget(h);
             Store.SaveHosts();
             selected = FirstHost();

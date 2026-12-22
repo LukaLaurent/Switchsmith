@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Switchsmith")]
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
 
 namespace Switchsmith
 {
@@ -21,7 +21,7 @@ namespace Switchsmith
         internal static string Root;
         internal static bool IsExe;
         internal static string PackageFamily;
-        internal static Action<MainForm> Ready;
+        internal static Action<MainForm> Ready = null;
 
         internal static bool Packaged { get { return PackageFamily != null; } }
 

@@ -156,7 +156,8 @@ namespace Switchsmith
                 if (s != null && s.State == SessionState.Connected) live++;
             }
             int n = folderList.Items.Count;
-            folderCard.Subtitle = (n == 1 ? L.T("oneSwitch") : L.F("manySwitches", n)) + ", " + L.F("connectedCount", live);
+            bool mixed = folderList.Items.Exists(delegate(object o) { return ((Host)o).IsRdp; });
+            folderCard.Subtitle = (n == 1 ? L.T(mixed ? "oneConnection" : "oneSwitch") : L.F(mixed ? "manyConnections" : "manySwitches", n)) + ", " + L.F("connectedCount", live);
             folderCard.Invalidate();
             folderList.Invalidate();
         }

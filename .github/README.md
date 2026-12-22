@@ -5,6 +5,7 @@ Made by **NovaFox**.
 Connect to your Cisco switches and push saved port templates in a few clicks.
 Save a port configuration once, for example **Wifi-Hotspot** (trunk mode with VLAN 2), then deploy it on a range of
 ports or one port at a time. Switchsmith types the commands for you.
+Remote computers fit in the same list: open them with Remote Desktop, in a tab beside your switches.
 
 Made for Windows 11 and Cisco Catalyst switches running IOS or IOS XE.
 
@@ -23,20 +24,33 @@ even on PCs where Smart App Control blocks unsigned `.exe` files. No console win
 ## Switches
 
 - Add a switch with a name, a connection type, its IP or hostname and port, a username and a password.
-  The password is also used as the enable secret.
+  The password is also used as the enable secret, unless you set another one in Advanced.
 - Connection types: **SSH** (the OpenSSH client built into Windows), **serial console** (USB or RJ45 console cable)
   and **lab switch**, a simulated Catalyst to try Switchsmith without real hardware. The list starts empty:
   pick Lab switch when adding one to practice.
+- **Advanced** holds the rest. SSH: stay out of enable mode, another enable password, a key file, the key exchange,
+  encryption, integrity and key type to use, timeout, keep alive and compression. Serial: data bits, parity, stop bits
+  and flow control. SSH is always version 2, because the Windows client no longer has version 1.
 - Each connection opens in its own tab with a terminal: copy on select, right-click paste, Tab completion,
   `?` help and Ctrl+Shift+6, like PuTTY.
 - Two views, with a switch at the top of the tab. **Visual** shows the ports of the switch and their state. Click a port
   to see its description, mode, VLAN, status and configuration, change them with the pen, enable or disable the port,
   or deploy a template on it. Select several ports with Ctrl or by dragging. **Console** is the terminal.
 - **Folders** organize the list: create them with the folder button, drag switches and folders into them, double-click
-  to open. Selecting a folder lists all its switches on the right, ready to connect. Right-click a folder or a switch to export it to a file, or to import a file. Passwords are never exported.
+  to open. Selecting a folder lists all its switches on the right, ready to connect. Right-click a folder or a switch to export it to a file, or to import a file.
+- An exported list leaves the passwords out unless you include them. Give the file a password to encrypt them
+  (AES-256): it is asked when importing. Without one, anyone who opens the file can read them.
 - **Back up** saves the ports and VLANs of a switch, or its whole configuration, to a file. **Import** compares a file
   with the switch, lists the ports that do not exist on it, and lets you pick the ports to replace.
 - Older switches that only offer old SSH algorithms are handled automatically.
+
+## Remote desktop
+
+- Add a connection of type **Remote desktop** with an address, a port, a username (`DOMAIN\user` for a domain) and a
+  password. It opens in a tab, using the Remote Desktop part of Windows.
+- Choose the resolution (fit the window, or a fixed size), full screen and shared copy and paste. **Advanced** adds sound,
+  drives, printers, the administration session, Network Level Authentication and the identity warning.
+- The remote computer must allow Remote Desktop.
 
 ## Templates
 
@@ -55,6 +69,7 @@ deployment. `{{port}}` is replaced by each port name.
 The settings button beside a value makes it a list (pick one of your choices) or a number (with a minimum, a maximum
 and a number of digits, so 5 can become 05). A list choice written `Camera = C` also gives `{{name.code}}`, here C, so
 `description {{equipment}} - {{equipment.code}}{{number}}` becomes `Camera - C05`.
+The same button sets the text shown in grey in the empty field when the value is asked.
 A template can reset the port first with `default interface`, be limited to one port per deployment, and be limited to
 one way of sending: as a range or one port at a time.
 
@@ -75,7 +90,7 @@ Before each deployment, Switchsmith saves the current configuration of the chose
 
 Advanced options: **Range** uses `interface range` (5 ranges per command, as IOS allows), **One by one** opens each
 port in turn so a problem on one port does not stop the others. **Save to startup config** runs `write memory`
-at the end. **Commands** shows exactly what will be sent before you deploy.
+at the end. **Commands** shows exactly what will be sent before you deploy, here and when deploying from the visual view.
 
 ## Settings
 
@@ -84,7 +99,7 @@ Start menu shortcuts, and **Uninstall**. Switchsmith also appears in Windows Set
 
 ## Files
 
-- Switches, templates and settings: `data\`
+- Connections, templates and settings: `data\`
 - Logs: `logs\`, one file per day, kept 14 days
 
 Saved passwords are encrypted with a key stored in `data\key.bin`, so the `data` folder works from any PC,

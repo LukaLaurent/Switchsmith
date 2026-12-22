@@ -58,7 +58,7 @@ namespace Switchsmith
                 });
                 ConfigFile config = null;
                 string running;
-                if (found != null)
+                if (found != null && (s.Host.AutoEnable || !s.CursorLine.EndsWith(">")))
                 {
                     try { config = Deployer.Read(s, out running); }
                     catch (StopException) { }
@@ -210,7 +210,7 @@ namespace Switchsmith
             if (s.Busy) { main.Notify(L.T("busyWait"), "warn"); return; }
             Host h = Store.FindHost(s.Host.Id);
             if (h == null || ports.Count == 0) return;
-            using (QuickDeployForm f = new QuickDeployForm(ports))
+            using (QuickDeployForm f = new QuickDeployForm(h, ports))
             {
                 if (f.ShowDialog(main) != DialogResult.OK) return;
                 main.SelectTab(1);

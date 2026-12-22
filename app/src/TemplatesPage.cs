@@ -574,7 +574,7 @@ namespace Switchsmith
             foreach (string v in Cisco.Variables(t.Body))
             {
                 VarSpec s;
-                if (specs.TryGetValue(v, out s) && s.Kind != "text") t.Specs[v] = s.Clone();
+                if (specs.TryGetValue(v, out s) && !s.Plain) t.Specs[v] = s.Clone();
             }
             return t;
         }

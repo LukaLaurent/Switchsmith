@@ -59,6 +59,12 @@ namespace Switchsmith
 
         public static void StartAsync(Session s)
         {
+            if (s.Host.IsRdp)
+            {
+                s.State = SessionState.Connecting;
+                Post(delegate { if (All.Contains(s)) MainForm.Instance.Deck.For(s).Start(); });
+                return;
+            }
             if (s.State == SessionState.Closed)
             {
                 s.State = SessionState.Connecting;
@@ -78,6 +84,7 @@ namespace Switchsmith
 
         public static void Close(Session s)
         {
+            if (s.Host.IsRdp) MainForm.Instance.Deck.Close(s);
             s.Disconnect();
             s.Dispose();
             All.Remove(s);

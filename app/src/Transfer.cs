@@ -85,6 +85,17 @@ namespace Switchsmith
 
         public static void ExportSwitches(MainForm main, List<Host> hosts, List<string> folders, string root, string fileName)
         {
+            bool secrets = false;
+            string filePassword = "";
+            if (hosts.Exists(delegate(Host h) { return Secret.Reveal(h.Password).Length > 0 || Secret.Reveal(h.Enable).Length > 0; }))
+            {
+                using (ExportForm f = new ExportForm(hosts.Count))
+                {
+                    if (f.ShowDialog(main) != DialogResult.OK) return;
+                    secrets = f.WithPasswords;
+                    filePassword = f.FilePassword;
+                }
+            }
             using (SaveFileDialog d = new SaveFileDialog())
             {
                 d.Filter = L.T("switchFiles") + " (*.json)|*.json";
@@ -92,9 +103,9 @@ namespace Switchsmith
                 if (d.ShowDialog(main) != DialogResult.OK) return;
                 try
                 {
-                    File.WriteAllText(d.FileName, Json.Write(SwitchFile.Write(hosts, folders, root)), new UTF8Encoding(false));
-                    Log.Info("Exported " + hosts.Count + " switches");
-                    main.Notify(L.F("exportedSwitches", hosts.Count), "ok");
+                    File.WriteAllText(d.FileName, Json.Write(SwitchFile.Write(hosts, folders, root, secrets, filePassword)), new UTF8Encoding(false));
+                    Log.Info("Exported " + hosts.Count + " connections" + (!secrets ? "" : filePassword.Length > 0 ? ", passwords encrypted" : ", passwords readable"));
+                    main.Notify(L.F(secrets ? "exportedWithPasswords" : "exportedSwitches", hosts.Count), "ok");
                 }
                 catch (Exception ex)
                 {
@@ -114,6 +125,9 @@ namespace Switchsmith
                 {
                     SwitchFile f = SwitchFile.Read(Json.ParseObj(File.ReadAllText(d.FileName, Encoding.UTF8)));
                     if (f == null) throw new FormatException(L.F("notSwitchFile", Path.GetFileName(d.FileName)));
+                    if (f.Sealed)
+                        using (UnlockForm u = new UnlockForm(f))
+                            if (u.ShowDialog(main) != DialogResult.OK) return null;
                     return f;
                 }
                 catch (Exception ex)
@@ -137,7 +151,14 @@ namespace Switchsmith
             return path.Length > root.Length ? path.Substring(root.Length + 1) : "";
         }
 
-        public static JObj Write(List<Host> hosts, List<string> folders, string root)
+        private readonly List<Host> all = new List<Host>();
+        private string sealedText = "";
+
+        public bool Sealed { get { return sealedText.Length > 0; } }
+
+        public static JObj Write(List<Host> hosts, List<string> folders, string root) { return Write(hosts, folders, root, false, ""); }
+
+        public static JObj Write(List<Host> hosts, List<string> folders, string root, bool secrets, string filePassword)
         {
             JObj o = new JObj();
             o["app"] = "Switchsmith";
@@ -153,6 +174,21 @@ namespace Switchsmith
                 list.Add(j);
             }
             o["hosts"] = list;
+            if (!secrets) return o;
+            List<object> kept = new List<object>();
+            for (int i = 0; i < hosts.Count; i++)
+            {
+                JObj j = filePassword.Length > 0 ? new JObj() : (JObj)list[i];
+                j["password"] = Secret.Reveal(hosts[i].Password);
+                j["enable"] = Secret.Reveal(hosts[i].Enable);
+                kept.Add(j);
+            }
+            if (filePassword.Length > 0)
+            {
+                JObj s = new JObj();
+                s["secrets"] = kept;
+                o["sealed"] = Vault.Seal(Json.Write(s), filePassword);
+            }
             return o;
         }
 
@@ -164,11 +200,30 @@ namespace Switchsmith
             {
                 Host h = Host.FromJson(j);
                 h.Id = Guid.NewGuid().ToString("N");
-                h.Password = h.Enable = "";
+                h.Password = Secret.Protect(h.Password);
+                h.Enable = Secret.Protect(h.Enable);
+                f.all.Add(h);
                 if (h.Name.Trim().Length > 0) f.Hosts.Add(h);
             }
             f.Folders.AddRange(o.Strs("folders"));
+            f.sealedText = o.Str("sealed");
             return f;
+        }
+
+        public bool Unlock(string filePassword)
+        {
+            string text = Vault.Open(sealedText, filePassword);
+            if (text == null) return false;
+            int i = 0;
+            foreach (JObj j in Json.ParseObj(text).Objs("secrets"))
+            {
+                if (i >= all.Count) break;
+                all[i].Password = Secret.Protect(j.Str("password"));
+                all[i].Enable = Secret.Protect(j.Str("enable"));
+                i++;
+            }
+            sealedText = "";
+            return true;
         }
 
         public void AddTo(string into)
