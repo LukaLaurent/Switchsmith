@@ -34,6 +34,13 @@ namespace Switchsmith
         private Point pressAt = new Point(-1, -1);
         private int pressClicks;
         private bool moving;
+        public bool Multi, StartFromSelected;
+        public Func<object, bool> Markable;
+        public readonly List<object> Marked = new List<object>();
+        public event Action MarksChanged;
+        private object anchor;
+        private bool keepMarks;
+        internal static Keys Held;
 
         public ItemList()
         {
@@ -53,11 +60,62 @@ namespace Switchsmith
             }
         }
 
+        private void RaiseMarks()
+        {
+            Invalidate();
+            Action h = MarksChanged;
+            if (h != null) h();
+        }
+
+        public void ClearMarks()
+        {
+            anchor = null;
+            if (Marked.Count == 0) return;
+            Marked.Clear();
+            RaiseMarks();
+        }
+
+        private bool CanMark(object o) { return Selectable(o) && (Markable == null || Markable(o)); }
+
+        private bool Mark(int h, Keys keys)
+        {
+            object item = Items[h];
+            if (!Multi || (keys & (Keys.Control | Keys.Shift)) == 0 || !CanMark(item)) return false;
+            if (Marked.Count == 0)
+            {
+                object now = StartFromSelected ? SelectedItem : null;
+                if (now != null && now != item && CanMark(now)) { Marked.Add(now); anchor = now; }
+            }
+            int from = anchor == null ? -1 : Items.IndexOf(anchor);
+            if ((keys & Keys.Shift) != 0 && from >= 0)
+            {
+                if ((keys & Keys.Control) == 0) Marked.Clear();
+                for (int i = Math.Min(from, h); i <= Math.Max(from, h); i++)
+                    if (CanMark(Items[i]) && !Marked.Contains(Items[i])) Marked.Add(Items[i]);
+            }
+            else
+            {
+                if (!Marked.Remove(item)) Marked.Add(item);
+                anchor = item;
+            }
+            RaiseMarks();
+            return true;
+        }
+
+        public void MarkAll()
+        {
+            Marked.Clear();
+            foreach (object o in Items) if (CanMark(o)) Marked.Add(o);
+            RaiseMarks();
+        }
+
         public object SelectedItem { get { return selected >= 0 && selected < Items.Count ? Items[selected] : null; } }
 
         public void SelectItem(object item)
         {
             selected = item == null ? -1 : Items.IndexOf(item);
+            Marked.Clear();
+            anchor = null;
             EnsureVisible(selected);
             Invalidate();
         }
@@ -66,6 +124,11 @@ namespace Switchsmith
         {
             Items.Clear();
             Items.AddRange(items);
+            if (Marked.Count > 0)
+            {
+                HashSet<object> here = new HashSet<object>(Items);
+                Marked.RemoveAll(delegate(object o) { return !here.Contains(o); });
+            }
             selected = keepSelected == null ? -1 : Items.IndexOf(keepSelected);
             Clamp();
             Invalidate();
@@ -206,6 +269,16 @@ namespace Switchsmith
                 return;
             }
             object item = Items[h];
+            if (e.Button == MouseButtons.Left && Mark(h, ModifierKeys | Held)) return;
+            bool among = Marked.Count > 1 && Marked.Contains(item);
+            if (among && e.Button == MouseButtons.Right)
+            {
+                Action<object, Point> many = ContextRequested;
+                if (many != null) many(item, e.Location);
+                return;
+            }
+            if (!among && Marked.Count > 0) { ClearMarks(); selected = -1; }
+            keepMarks = among;
             if (e.Button == MouseButtons.Left)
             {
                 pressed = item;
@@ -213,7 +286,7 @@ namespace Switchsmith
                 pressClicks = e.Clicks;
                 Capture = true;
             }
-            if (Selectable(item))
+            if (Selectable(item) && !among)
             {
                 if (h != selected)
                 {
@@ -242,7 +315,16 @@ namespace Switchsmith
             moving = overList = false;
             Cursor = Cursors.Default;
             base.OnMouseUp(e);
+            bool alone = keepMarks && click;
+            keepMarks = false;
             if (dropped && Dropped != null) Dropped(item, target);
+            else if (alone)
+            {
+                ClearMarks();
+                selected = Items.IndexOf(item);
+                EventHandler ev = SelectionChanged;
+                if (ev != null) ev(this, EventArgs.Empty);
+            }
             else if (click && ItemClicked != null) ItemClicked(item, e.Location);
         }
 
@@ -250,7 +332,7 @@ namespace Switchsmith
         {
             base.OnMouseDoubleClick(e);
             int h = HitTest(e.Location);
-            if (h < 0 || e.Button != MouseButtons.Left) return;
+            if (h < 0 || e.Button != MouseButtons.Left || Marked.Count > 0 || (ModifierKeys & (Keys.Control | Keys.Shift)) != 0) return;
             Action<object> a = Activated;
             if (a != null && Selectable(Items[h])) a(Items[h]);
         }
@@ -262,6 +344,7 @@ namespace Switchsmith
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
+            if (Multi && e.KeyData == (Keys.Control | Keys.A)) { MarkAll(); e.Handled = true; return; }
             int dir = e.KeyCode == Keys.Up ? -1 : e.KeyCode == Keys.Down ? 1 : 0;
             if (dir != 0)
             {
@@ -270,6 +353,7 @@ namespace Switchsmith
                 do { i += dir; } while (i >= 0 && i < Items.Count && !Selectable(Items[i]));
                 if (i >= 0 && i < Items.Count)
                 {
+                    ClearMarks();
                     selected = i;
                     EnsureVisible(i);
                     Invalidate();
@@ -278,7 +362,7 @@ namespace Switchsmith
                 }
                 e.Handled = true;
             }
-            else if (e.KeyCode == Keys.Enter && SelectedItem != null)
+            else if (e.KeyCode == Keys.Enter && SelectedItem != null && Marked.Count < 2)
             {
                 Action<object> a = Activated;
                 if (a != null) a(SelectedItem);
@@ -310,7 +394,7 @@ namespace Switchsmith
                 if (y + h >= 0 && y <= Height)
                 {
                     Rectangle r = new Rectangle(0, y, w, h);
-                    PaintItem(g, r, Items[i], i == selected, i == hover);
+                    PaintItem(g, r, Items[i], Marked.Count > 1 ? Marked.Contains(Items[i]) : i == selected, i == hover);
                     if (moving && Items[i] == DropTarget) Ui.StrokeRound(g, new RectangleF(r.X + D(6) + 0.5f, r.Y + 0.5f, r.Width - D(12) - 1, r.Height - 1), 8 * Sc, p.Orange, 1.6f * Sc);
                 }
                 y += h + D(Gap);

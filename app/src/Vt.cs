@@ -210,9 +210,26 @@ namespace Switchsmith
         {
             lock (gate)
             {
-                foreach (char ch in s) Put(ch);
+                foreach (char ch in s)
+                {
+                    try { Put(ch); }
+                    catch (ArgumentException) { Recover(); }
+                    catch (IndexOutOfRangeException) { Recover(); }
+                }
                 version++;
             }
+        }
+
+        private void Recover()
+        {
+            state = 0;
+            seq.Length = osc.Length = 0;
+            while (lines.Count < rows) lines.Add(new TermLine(cols));
+            top = 0;
+            bottom = rows - 1;
+            row = Math.Max(0, Math.Min(rows - 1, row));
+            col = Math.Max(0, Math.Min(cols - 1, col));
+            wrapPending = false;
         }
 
         private void Put(char ch)
@@ -451,7 +468,7 @@ namespace Switchsmith
         {
             if (i >= a.Length || a[i].Length == 0) return def;
             int v;
-            return int.TryParse(a[i], NumberStyles.None, CultureInfo.InvariantCulture, out v) ? v : def;
+            return int.TryParse(a[i], NumberStyles.None, CultureInfo.InvariantCulture, out v) ? Math.Min(v, 9999) : def;
         }
 
         private void Csi(string p, char final)

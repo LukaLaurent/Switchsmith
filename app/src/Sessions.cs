@@ -70,16 +70,26 @@ namespace Switchsmith
                 s.State = SessionState.Connecting;
                 s.Started = DateTime.Now;
             }
+            int ticket = s.NewTicket();
             Thread t = new Thread(delegate()
             {
-                try
+                try { s.Start(ticket); }
+                catch (Exception ex)
                 {
-                    s.Start();
+                    Log.Error("Session start: " + ex);
+                    s.Disconnect();
+                    s.SetState(SessionState.Closed, ex.Message);
                 }
-                catch (Exception ex) { Log.Error("Session start: " + ex); }
             });
             t.IsBackground = true;
             t.Start();
+        }
+
+        public static void Restart(Session s)
+        {
+            if (s.Host.IsRdp) MainForm.Instance.Deck.For(s).Stop();
+            else s.Disconnect();
+            StartAsync(s);
         }
 
         public static void Close(Session s)
@@ -93,10 +103,12 @@ namespace Switchsmith
 
         public static void CloseAll()
         {
-            foreach (Session s in All.ToArray())
+            Session[] open = All.ToArray();
+            foreach (Session s in open)
             {
                 try { s.Dispose(); } catch { }
             }
+            foreach (Session s in open) s.WaitClosed(4000);
             All.Clear();
         }
 

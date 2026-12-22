@@ -18,7 +18,9 @@ namespace Switchsmith
         private string folder, shownFolder;
         private Card folderCard;
         private ItemList folderList;
-        private bool overConnect;
+        private Btn moveMany, deleteMany;
+        private bool picked;
+        private int overZone;
 
         private int AddLevel(List<object> items, List<Host> hosts, string parent, int depth, string q)
         {
@@ -109,6 +111,32 @@ namespace Switchsmith
             foreach (Host h in hosts) into.Add(h);
         }
 
+        private List<Host> Picks
+        {
+            get
+            {
+                List<Host> r = new List<Host>();
+                List<object> from = list.Marked.Count > 1 ? list.Marked : folderList == null ? new List<object>() : folderList.Marked;
+                foreach (object o in from) if (o is Host) r.Add((Host)o);
+                return r;
+            }
+        }
+
+        private void OnTreeMarks()
+        {
+            if (list.Marked.Count == 0) return;
+            if (list.Marked.Count == 1) { ShowHost((Host)list.Marked[0]); return; }
+            folder = null;
+            strip.SetSessions(Sessions.All, null);
+            ShowOverview();
+        }
+
+        private void BuildPicked(Pane c)
+        {
+            picked = true;
+            BuildList(c, new List<object>(list.Marked), "checklist", "");
+        }
+
         private void BuildFolder(Pane c)
         {
             shownFolder = folder;
@@ -121,30 +149,61 @@ namespace Switchsmith
                 c.Controls.Add(es);
                 return;
             }
+            BuildList(c, inside, "folder_open", folder.Replace("/", " / "));
+        }
+
+        private void BuildList(Pane c, List<object> inside, string icon, string title)
+        {
             folderCard = new Card();
-            folderCard.Icon = "folder_open";
-            folderCard.Title = folder.Replace("/", " / ");
+            folderCard.Icon = icon;
+            folderCard.Title = title;
             c.Controls.Add(folderCard);
+            deleteMany = new Btn(L.T("delete"), "delete", BtnKind.Danger, delegate { DeleteHosts(Picks); }).Small();
+            moveMany = new Btn(L.T("moveTo"), "folder_open", BtnKind.Secondary, delegate { MoveHosts(Picks); }).Small();
+            folderCard.Controls.Add(moveMany);
+            folderCard.Controls.Add(deleteMany);
             folderList = new ItemList();
             folderList.HeightOf = delegate { return D(56); };
             folderList.PaintItem = PaintInside;
             folderList.EmptyNova = false;
             folderList.SetItems(inside, null);
             folderList.Activated += delegate(object o) { Connect((Host)o); };
-            folderList.ItemClicked += delegate(object o, Point pt) { if (pt.X >= ConnectLeft && pt.X < ConnectLeft + D(116)) Connect((Host)o); };
-            folderList.ContextRequested += delegate(object o, Point pt) { HostMenu((Host)o, folderList, pt); };
-            folderList.MouseMove += delegate(object o, MouseEventArgs e)
+            folderList.Multi = !picked;
+            overZone = 0;
+            folderList.MarksChanged += delegate { RefreshFolder(); LayArea(); };
+            folderList.ItemClicked += delegate(object o, Point pt)
             {
-                bool over = e.X >= ConnectLeft && e.X < ConnectLeft + D(116);
-                if (over == overConnect) return;
-                overConnect = over;
-                folderList.Invalidate();
+                int z = ZoneAt(pt.X);
+                Host h = (Host)o;
+                if (z == 1) Connect(h);
+                else if (z == 2) EditHost(h);
+                else if (z == 3) DeleteHost(h);
             };
+            folderList.ContextRequested += delegate(object o, Point pt) { if (Picks.Count > 1) ManyMenu(folderList, pt); else HostMenu((Host)o, folderList, pt); };
+            folderList.MouseMove += delegate(object o, MouseEventArgs e) { SetZone(ZoneAt(e.X)); };
+            folderList.MouseLeave += delegate { SetZone(0); };
             folderCard.Controls.Add(folderList);
             RefreshFolder();
         }
 
-        private int ConnectLeft { get { return folderList.Width - D(16) - D(116) - D(6); } }
+        private int ConnectLeft { get { return DeleteLeft - D(38) - D(8) - D(116); } }
+        private int DeleteLeft { get { return folderList.Width - D(16) - D(34); } }
+
+        private int ZoneAt(int x)
+        {
+            if (Picks.Count > 1) return 0;
+            if (x >= ConnectLeft && x < ConnectLeft + D(116)) return 1;
+            if (x >= DeleteLeft - D(38) && x < DeleteLeft - D(4)) return 2;
+            return x >= DeleteLeft && x < DeleteLeft + D(34) ? 3 : 0;
+        }
+
+        private void SetZone(int z)
+        {
+            if (z == overZone || folderList == null) return;
+            overZone = z;
+            Tips.Set(folderList, z == 2 ? L.T("edit") : z == 3 ? L.T("delete") : null);
+            folderList.Invalidate();
+        }
 
         private void RefreshFolder()
         {
@@ -157,7 +216,12 @@ namespace Switchsmith
             }
             int n = folderList.Items.Count;
             bool mixed = folderList.Items.Exists(delegate(object o) { return ((Host)o).IsRdp; });
-            folderCard.Subtitle = (n == 1 ? L.T(mixed ? "oneConnection" : "oneSwitch") : L.F(mixed ? "manyConnections" : "manySwitches", n)) + ", " + L.F("connectedCount", live);
+            int marked = Picks.Count;
+            moveMany.Visible = deleteMany.Visible = marked > 0;
+            if (picked) folderCard.Title = L.F(mixed ? "pickedConnections" : "pickedSwitches", n);
+            if (picked) folderCard.Subtitle = L.F("connectedCount", live);
+            else if (marked > 0) folderCard.Subtitle = L.F("markedCount", marked);
+            else folderCard.Subtitle = (n == 1 ? L.T(mixed ? "oneConnection" : "oneSwitch") : L.F(mixed ? "manyConnections" : "manySwitches", n)) + ", " + L.F("connectedCount", live);
             folderCard.Invalidate();
             folderList.Invalidate();
         }
@@ -168,19 +232,98 @@ namespace Switchsmith
             Host h = (Host)item;
             Session s = Sessions.For(h.Id);
             bool live = s != null && s.State != SessionState.Closed;
-            ItemList.Row(g, r, false, hover);
+            int marked = Picks.Count;
+            ItemList.Row(g, r, !picked && folderList.Marked.Contains(item), hover);
             Color c = s != null && s.State == SessionState.Connected ? p.Success : live ? p.Warning : p.Muted;
             Icons.Draw(g, KindIcon(h), new RectangleF(r.X + D(16), r.Y, D(24), r.Height), c, 22 * Ui.Sc, false);
-            RectangleF b = new RectangleF(ConnectLeft + 0.5f, r.Y + (r.Height - D(34)) / 2f, D(116) - 1, D(34));
-            Color back = hover && overConnect ? p.Surface2 : p.Surface;
-            Ui.FillRound(g, b, 10 * Ui.Sc, back);
-            Ui.StrokeRound(g, b, 10 * Ui.Sc, hover && overConnect ? p.Track : p.Border, Math.Max(1f, Ui.Sc));
-            Ui.Text(g, L.T(live ? "openSwitch" : "connect"), Fonts.Strong(13f * Ui.Sc), Rectangle.Round(b), p.Text, Ui.Center);
-            int tx = r.X + D(54), room = ConnectLeft - tx - D(12);
+            int right = r.Right - D(24);
+            if (marked < 2)
+            {
+                right = ConnectLeft;
+                RowButton(g, r, DeleteLeft - D(38), "edit", hover && overZone == 2);
+                RowButton(g, r, DeleteLeft, "delete", hover && overZone == 3);
+                bool over = hover && overZone == 1;
+                RectangleF b = new RectangleF(ConnectLeft + 0.5f, r.Y + (r.Height - D(34)) / 2f, D(116) - 1, D(34));
+                Color back = over ? p.Surface2 : p.Surface;
+                Ui.FillRound(g, b, 10 * Ui.Sc, back);
+                Ui.StrokeRound(g, b, 10 * Ui.Sc, over ? p.Track : p.Border, Math.Max(1f, Ui.Sc));
+                Ui.Text(g, L.T(live ? "openSwitch" : "connect"), Fonts.Strong(13f * Ui.Sc), Rectangle.Round(b), p.Text, Ui.Center);
+            }
+            int tx = r.X + D(54), room = right - tx - D(12);
             string sub = h.Kind == "demo" ? h.DemoModel : h.Target;
-            if (h.Group.Length > shownFolder.Length) sub = h.Group.Substring(shownFolder.Length + 1).Replace("/", " / ") + "   " + sub;
+            int skip = string.IsNullOrEmpty(shownFolder) ? 0 : shownFolder.Length + 1;
+            if (h.Group.Length > skip) sub = h.Group.Substring(skip).Replace("/", " / ") + "   " + sub;
             Ui.Text(g, h.Name, Fonts.Strong(14f * Ui.Sc), new Rectangle(tx, r.Y + D(8), room, D(21)), p.Text, Ui.Left);
             Ui.Text(g, sub, Fonts.Body(12.5f * Ui.Sc), new Rectangle(tx, r.Y + D(29), room, D(19)), p.Muted, Ui.Left);
+        }
+
+        private void RowButton(Graphics g, Rectangle r, int x, string icon, bool over)
+        {
+            Palette p = Theme.P;
+            RectangleF b = new RectangleF(x + 0.5f, r.Y + (r.Height - D(34)) / 2f, D(34) - 1, D(34));
+            if (over) Ui.FillRound(g, b, 10 * Ui.Sc, icon == "delete" ? p.DangerSoft : p.Surface2);
+            Icons.Draw(g, icon, b, !over ? p.Muted : icon == "delete" ? p.Danger : p.Text, 19 * Ui.Sc, false);
+        }
+
+        private void ManyMenu(Control at, Point pt)
+        {
+            List<Host> hosts = Picks;
+            ContextMenuStrip m = ThemedMenu.Make();
+            ThemedMenu.Item(m, L.T("moveTo"), "folder_open", delegate { MoveHosts(hosts); });
+            ThemedMenu.Item(m, L.T("exportPicked"), "upload", delegate { Transfer.ExportSwitches(main, hosts, new List<string>(), "", "Switchsmith-switches"); });
+            m.Items.Add(new ToolStripSeparator());
+            ThemedMenu.Item(m, L.T("delete"), "delete", delegate { DeleteHosts(hosts); }).Tag = "danger";
+            m.Closed += delegate { BeginInvoke((Action)m.Dispose); };
+            m.Show(at, pt);
+        }
+
+        private void MoveHosts(List<Host> hosts)
+        {
+            if (hosts.Count == 0) return;
+            string path;
+            if (Store.Folders.Count == 0)
+            {
+                string name = Dialogs.Input(main, L.T("newFolder"), L.T("folderName"), "", "folder");
+                path = name == null ? "" : Store.CleanFolder(name);
+                if (path.Length == 0) return;
+            }
+            else
+                using (MoveForm f = new MoveForm(hosts))
+                {
+                    if (f.ShowDialog(main) != DialogResult.OK) return;
+                    path = f.Folder;
+                }
+            MoveTo(hosts, path);
+        }
+
+        private void MoveTo(List<Host> hosts, string path)
+        {
+            string to = Store.EnsureFolder(path);
+            foreach (Host h in hosts) h.Group = to;
+            Store.Collapsed.Remove(to);
+            Store.SaveHosts();
+            string where = to.Length == 0 ? L.T("noFolder") : to.Replace("/", " / ");
+            main.Notify(hosts.Count == 1 ? L.F("movedOne", hosts[0].Name, where) : L.F("movedMany", hosts.Count, where), "ok");
+        }
+
+        private void DeleteHosts(List<Host> hosts)
+        {
+            if (hosts.Count == 0) return;
+            if (hosts.Count == 1) { DeleteHost(hosts[0]); return; }
+            if (AnyBusy(hosts)) return;
+            if (!Program.Rendering && !Dialogs.Ask(main, L.F("deleteManyTitle", hosts.Count), L.T("deleteManyText"), L.T("delete"), L.T("cancel"), "delete", true)) return;
+            if (AnyBusy(hosts)) return;
+            foreach (Host h in hosts) Forget(h);
+            Store.SaveHosts();
+            if (selected == null) { selected = FirstHost(); if (active == null) ShowOverview(); }
+            main.Notify(L.F("deletedMany", hosts.Count), "ok");
+        }
+
+        private bool AnyBusy(List<Host> hosts)
+        {
+            bool busy = hosts.Exists(delegate(Host h) { Session s = Sessions.For(h.Id); return s != null && s.Writing; });
+            if (busy) main.Notify(L.T("busyWait"), "warn");
+            return busy;
         }
 
         private void Reveal(Host h)
@@ -269,6 +412,8 @@ namespace Switchsmith
             Host th = target as Host;
             string path = tf != null ? tf.Path : th != null ? th.Group : "";
             Host h = item as Host;
+            List<Host> many = Picks;
+            if (h != null && many.Count > 1 && many.Contains(h)) { MoveTo(many, path); return; }
             if (h != null) { MoveHost(h, path); return; }
             FolderRow f = item as FolderRow;
             if (f == null || string.Equals(Store.ParentOf(f.Path), path, StringComparison.CurrentCultureIgnoreCase) || string.Equals(f.Path, path, StringComparison.CurrentCultureIgnoreCase)) return;

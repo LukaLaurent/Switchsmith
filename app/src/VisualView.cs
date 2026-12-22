@@ -130,7 +130,7 @@ namespace Switchsmith
         {
             if (IsDisposed) return;
             bool ready = session.State == SessionState.Connected;
-            if (ready && (!Fresh || Sessions.Stale.Contains(session.Host.Id)) && !loading && error == null && !session.Busy && Visible && !session.NeedsInput) Reload();
+            if (ready && (!Fresh || Sessions.Stale.Contains(session.Host.Id)) && !loading && error == null && !session.Busy && Visible && session.Visual && !session.NoVisual && !session.NeedsInput) Reload();
             string state = session.State == SessionState.Closed ? "closed" : session.State == SessionState.Connecting ? "wait" : Fresh ? "ready" : error != null ? "error" : "load";
             string key = state + "|" + session.Busy + "|" + error + "|" + (Fresh ? Sessions.StatusTime[session.Host.Id].Ticks.ToString() : "") + "|" + session.CloseReason + "|" + loading + "|" + Changes;
             if (key == shown) return;
@@ -172,15 +172,24 @@ namespace Switchsmith
             }
         }
 
+        public void Forget()
+        {
+            error = null;
+            shown = "";
+        }
+
         public void Reload()
         {
             if (loading) return;
             error = null;
             loading = true;
+            DateTime begun = session.Started;
             bool started = page.LoadStatus(session, delegate(string problemText)
             {
                 loading = false;
+                if (session.Started != begun) { Forget(); return; }
                 error = Fresh ? null : problemText;
+                if (error != null && error != L.T("stopped") && session.State == SessionState.Connected) page.FallBack(session, error);
                 if (Fresh && problemText != null) MainForm.Instance.Notify(problemText, "warn");
                 if (!IsDisposed) Sync();
             });

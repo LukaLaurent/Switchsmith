@@ -176,7 +176,7 @@ namespace Switchsmith
                 TextField enable = new TextField(Secret.Reveal(h.Enable), L.T("phSame"), "key", true, false);
                 Place(0, "fieldEnable", enable);
                 save.Add(delegate { h.Enable = Secret.Protect(enable.Text); });
-                if (kind == "ssh") Ssh2(h); else Serial(h);
+                if (kind == "ssh") Ssh2(h); else if (kind == "telnet") Telnet(h); else Serial(h);
             }
             Height = HeaderH + FooterH + y + Ui.D(8);
             AddButton(L.T("cancel"), null, BtnKind.Secondary, DialogResult.Cancel);
@@ -274,10 +274,24 @@ namespace Switchsmith
             Next();
             Label note = AddLabel(Body, L.T("sshNote"), Ui.D(24), y - Ui.D(6), Ui.D(572), false);
             y = note.Bottom + Ui.D(14);
+            Times(h);
+            Flag("compression", h.Compression, delegate(bool v) { h.Compression = v; });
+        }
+
+        private void Times(Host h)
+        {
             Pick(0, "fieldTimeout", h.Timeout.ToString(), delegate(string v) { h.Timeout = int.Parse(v); }, Seconds(false, h.Timeout, 5, 12, 30, 60));
             Pick(1, "fieldAlive", h.KeepAlive.ToString(), delegate(string v) { h.KeepAlive = int.Parse(v); }, Seconds(true, h.KeepAlive, 10, 30, 60, 300));
             Next();
-            Flag("compression", h.Compression, delegate(bool v) { h.Compression = v; });
+        }
+
+        private void Telnet(Host h)
+        {
+            Next();
+            Times(h);
+            Flag("rawTcp", h.Raw, delegate(bool v) { h.Raw = v; });
+            Label note = AddLabel(Body, L.T("rawNote"), Ui.D(24), y - Ui.D(6), Ui.D(572), false);
+            y = note.Bottom + Ui.D(14);
         }
 
         private void Serial(Host h)

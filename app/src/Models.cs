@@ -32,6 +32,7 @@ namespace Switchsmith
         public int Baud = 9600;
         public string DemoModel = "";
         public bool AutoEnable = true, Compression;
+        public bool Raw;
         public string KeyFile = "", Kex = "", Cipher = "", Mac = "", HostKey = "";
         public int Timeout = 12, KeepAlive = 30;
         public int DataBits = 8;
@@ -49,9 +50,11 @@ namespace Switchsmith
             {
                 if (Kind == "serial") return ComPort + " " + Baud.ToString(CultureInfo.InvariantCulture);
                 if (Kind == "demo") return L.T("demoTarget");
-                return Port == (IsRdp ? 3389 : 22) || Port == 0 ? Address : Address + ":" + Port.ToString(CultureInfo.InvariantCulture);
+                return Port == DefaultPort(Kind) && !Raw || Port == 0 ? Address : Address + ":" + Port.ToString(CultureInfo.InvariantCulture);
             }
         }
+
+        public static int DefaultPort(string kind) { return kind == "rdp" ? 3389 : kind == "telnet" ? 23 : 22; }
 
         public bool IsRdp { get { return Kind == "rdp"; } }
 
@@ -66,6 +69,7 @@ namespace Switchsmith
             o["kex"] = Kex; o["cipher"] = Cipher; o["mac"] = Mac; o["hostKey"] = HostKey;
             o["timeout"] = Timeout; o["keepAlive"] = KeepAlive;
             o["dataBits"] = DataBits; o["parity"] = Parity; o["stopBits"] = StopBits; o["flow"] = Flow;
+            if (Kind == "telnet") o["raw"] = Raw;
             if (IsRdp)
             {
                 o["rdpSize"] = RdpSize; o["rdpSound"] = RdpSound; o["rdpFull"] = RdpFull; o["rdpClipboard"] = RdpClipboard;
@@ -96,7 +100,7 @@ namespace Switchsmith
         {
             Host h = this;
             h.Id = o.Str("id", h.Id); h.Name = o.Str("name"); h.Group = o.Str("group"); h.Kind = o.Str("kind", "ssh");
-            h.Address = o.Str("address"); h.Port = o.Int("port", 22); h.Username = o.Str("username");
+            h.Address = o.Str("address"); h.Port = o.Int("port", DefaultPort(h.Kind)); h.Raw = h.Kind == "telnet" && o.Bool("raw", false); h.Username = o.Str("username");
             h.Password = o.Str("password"); h.Enable = o.Str("enable"); h.Legacy = o.Bool("legacy", false);
             h.ComPort = o.Str("com", "COM1"); h.Baud = o.Int("baud", 9600); h.DemoModel = o.Str("demo"); h.Notes = o.Str("notes");
             h.AutoEnable = o.Bool("autoEnable", true); h.Compression = o.Bool("compression", false); h.KeyFile = o.Str("keyFile");
@@ -629,18 +633,48 @@ namespace Switchsmith
             if (firstTemplates) { Samples.AddTemplates(); SaveTemplates(); }
         }
 
+        public static bool Restored;
+        private static DateTime warnedAt;
+
+        private static JObj Parse(string path)
+        {
+            for (int i = 0; ; i++)
+            {
+                try
+                {
+                    JObj o = Json.ParseObj(File.ReadAllText(path, Encoding.UTF8));
+                    if (o.Count == 0) throw new FormatException("Empty file");
+                    return o;
+                }
+                catch (IOException) { if (i >= 4) throw; }
+                System.Threading.Thread.Sleep(80);
+            }
+        }
+
         private static JObj Read(string name)
         {
-            string path = FileOf(name);
+            string path = FileOf(name), copy = path + ".bak";
             try
             {
-                if (!File.Exists(path)) return new JObj();
-                return Json.ParseObj(File.ReadAllText(path, Encoding.UTF8));
+                if (File.Exists(path)) return Parse(path);
+                if (!File.Exists(copy)) return new JObj();
             }
             catch (Exception ex)
             {
                 Log.Error("Could not read " + name + ": " + ex.Message);
                 try { File.Copy(path, path + ".broken-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"), true); } catch { }
+            }
+            try
+            {
+                if (!File.Exists(copy)) return new JObj();
+                JObj o = Parse(copy);
+                Restored = true;
+                Log.Warn("Previous copy of " + name + " used");
+                return o;
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Could not read the previous copy of " + name + ": " + ex.Message);
                 return new JObj();
             }
         }
@@ -652,11 +686,30 @@ namespace Switchsmith
             {
                 Directory.CreateDirectory(Program.DataDir);
                 string tmp = path + ".tmp";
-                File.WriteAllText(tmp, Json.Write(data), new UTF8Encoding(false));
-                if (File.Exists(path)) File.Replace(tmp, path, null);
-                else File.Move(tmp, path);
+                string text = Json.Write(data);
+                for (int i = 0; ; i++)
+                {
+                    try
+                    {
+                        File.WriteAllText(tmp, text, new UTF8Encoding(false));
+                        if (File.Exists(path)) File.Replace(tmp, path, path + ".bak", true);
+                        else File.Move(tmp, path);
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        if (i >= 4 || !(ex is IOException || ex is UnauthorizedAccessException)) throw;
+                    }
+                    System.Threading.Thread.Sleep(60);
+                }
             }
-            catch (Exception ex) { Log.Error("Could not save " + name + ": " + ex.Message); }
+            catch (Exception ex)
+            {
+                Log.Error("Could not save " + name + ": " + ex.Message);
+                if ((DateTime.Now - warnedAt).TotalSeconds < 10) return;
+                warnedAt = DateTime.Now;
+                Sessions.Post(delegate { MainForm.Instance.Notify(L.T("saveFailed"), "error"); });
+            }
         }
 
         public static void SaveSettings() { Write("settings.json", Settings.ToJson()); }
@@ -692,7 +745,7 @@ namespace Switchsmith
         public static void AddHistory(HistoryEntry e)
         {
             History.Insert(0, e);
-            while (History.Count > 500) History.RemoveAt(History.Count - 1);
+            while (History.Count > 50) History.RemoveAt(History.Count - 1);
             SaveHistory();
         }
 

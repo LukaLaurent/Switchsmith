@@ -223,6 +223,7 @@ namespace Switchsmith
         public void Run()
         {
             s.BeginBusy(L.T("deploying"));
+            s.Writing = true;
             s.BeginTranscript();
             inConfig = false;
             try
@@ -350,6 +351,7 @@ namespace Switchsmith
                 if (plan.Backup && !plan.Global) Entry.CanGoBack = Entry.Results.Exists(delegate(PortResult r) { return r.Touched && r.Kept; });
                 Entry.Transcript = s.EndTranscript();
                 Entry.Time = DateTime.Now;
+                s.Writing = false;
                 s.EndBusy();
                 Log.Info("Deploy " + Entry.TemplateName + " on " + Entry.HostName + ": " + Entry.Overall + " (" + plan.Ports.Count + " ports)");
             }
@@ -475,7 +477,7 @@ namespace Switchsmith
 
         private void SafeExit()
         {
-            if (!inConfig) return;
+            if (!inConfig || s.Dropped) return;
             try
             {
                 s.RawSend("\x1a");

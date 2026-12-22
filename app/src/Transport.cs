@@ -30,6 +30,7 @@ namespace Switchsmith
         private PROCESS_INFORMATION pi;
         private FileStream input, output;
         private Thread reader, waiter;
+        private readonly ManualResetEvent drained = new ManualResetEvent(false);
         private volatile bool open;
         private int closedFlag;
         private readonly object writeGate = new object();
@@ -80,11 +81,11 @@ namespace Switchsmith
             reader = new Thread(ReadLoop);
             reader.IsBackground = true;
             reader.Name = "pty-read";
-            reader.Start();
             waiter = new Thread(WaitLoop);
             waiter.IsBackground = true;
             waiter.Name = "pty-wait";
             waiter.Start();
+            reader.Start();
         }
 
         private void ReadLoop()
@@ -101,6 +102,8 @@ namespace Switchsmith
                 }
             }
             catch (Exception ex) { if (open) Log.Info("pty read ended: " + ex.Message); }
+            drained.Set();
+            waiter.Join(2500);
             Finish(null);
         }
 
@@ -113,6 +116,7 @@ namespace Switchsmith
                 Native.GetExitCodeProcess(pi.hProcess, out code);
                 Thread.Sleep(150);
                 ClosePc();
+                drained.WaitOne(1500);
                 Finish(code == 0 ? null : "exit " + code);
             }
             catch { }
@@ -260,7 +264,7 @@ namespace Switchsmith
             string keyFile = h.KeyFile.Replace("\"", "").Trim().TrimEnd('\\');
             if (keyFile.Length > 0) sb.Append("-i \"" + keyFile + "\" -o IdentitiesOnly=yes ");
             if (h.Compression) sb.Append("-C ");
-            sb.Append("-o HashKnownHosts=no -o LogLevel=ERROR ");
+            sb.Append("-o HashKnownHosts=no -o LogLevel=INFO ");
             if (h.Kind == "ssh")
             {
                 Load();

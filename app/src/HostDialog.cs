@@ -19,6 +19,7 @@ namespace Switchsmith
         private Btn more;
         private Label userLabel, passLabel, passHint, portsLabel, portsHint;
         private int passX, userX;
+        private string lastKind;
         public Host Result;
 
         public HostDialog(Host source) : this(source, "") { }
@@ -81,8 +82,8 @@ namespace Switchsmith
             c.Controls.Add(folder);
             y += D(80);
             Caption(c, L.T("fieldKind"), L0, y);
-            int sel = host.Kind == "serial" ? 1 : host.IsRdp ? 2 : host.Kind == "demo" ? 3 : 0;
-            kind = new Segmented(new[] { "SSH", L.T("kindSerial"), L.T("kindRdp"), L.T("kindDemo") }, new[] { "lan", "usb", "computer", "science" }, sel);
+            int sel = Math.Max(0, Array.IndexOf(Kinds, host.Kind));
+            kind = new Segmented(new[] { "SSH", "Telnet", L.T("kindSerial"), L.T("kindRdp"), L.T("kindDemo") }, sel);
             kind.Location = new Point(L0, y + D(24));
             kind.Changed += delegate { ShowKind(); };
             c.Controls.Add(kind);
@@ -129,7 +130,7 @@ namespace Switchsmith
             user = Field(c, L.T("fieldUser"), host.Username, "admin", "person", false, false, L0, y, half);
             userLabel = (Label)c.Controls[c.Controls.Count - 2];
             string pw = Secret.Reveal(host.Password);
-            if (pw.Length == 0 && host.AutoEnable && host.Kind != "ssh")
+            if (pw.Length == 0 && host.AutoEnable && (host.Kind == "serial" || host.Kind == "demo"))
             {
                 pw = Secret.Reveal(host.Enable);
                 host.Enable = "";
@@ -164,27 +165,33 @@ namespace Switchsmith
             c.Controls.Add(rdpPane);
             y += D(68);
             portsHint = Hint(c, L.T("portsFieldHint"), L0, y, W);
+            lastKind = KindValue;
             ShowKind();
         }
 
-        private string KindValue { get { return kind.SelectedIndex == 1 ? "serial" : kind.SelectedIndex == 2 ? "rdp" : kind.SelectedIndex == 3 ? "demo" : "ssh"; } }
+        private static readonly string[] Kinds = { "ssh", "telnet", "serial", "rdp", "demo" };
+
+        private string KindValue { get { return Kinds[kind.SelectedIndex]; } }
+
+        private static bool Networked(string k) { return k == "ssh" || k == "telnet" || k == "rdp"; }
 
         private void ShowKind()
         {
             string k = KindValue;
-            sshPane.Visible = k == "ssh" || k == "rdp";
+            sshPane.Visible = Networked(k);
             rdpPane.Visible = k == "rdp";
             ports.Visible = portsLabel.Visible = portsHint.Visible = k != "rdp";
             more.Visible = k != "demo";
-            if (k == "rdp" && port.Text.Trim() == "22") port.Text = "3389";
-            else if (k == "ssh" && port.Text.Trim() == "3389") port.Text = "22";
+            string at = port.Text.Trim();
+            if (Networked(k) && (at == "22" || at == "23" || at == "3389") && k != lastKind) port.Text = Host.DefaultPort(k).ToString();
+            if (Networked(k)) lastKind = k;
             serialPane.Visible = k == "serial";
             demoPane.Visible = k == "demo";
             user.Visible = userLabel.Visible = k != "demo";
             int px = k == "demo" ? userX : passX;
             pass.Left = px;
             passLabel.Left = px;
-            passHint.Text = L.T(k == "demo" ? "demoPasswordHint" : k == "rdp" ? "rdpPasswordHint" : "passwordHint");
+            passHint.Text = L.T(k == "demo" ? "demoPasswordHint" : k == "rdp" ? "rdpPasswordHint" : k == "telnet" ? "telnetPasswordHint" : "passwordHint");
         }
 
         private void Advanced()
@@ -198,7 +205,7 @@ namespace Switchsmith
             if (name.Text.Trim().Length == 0) { name.Error = true; name.Invalidate(); ok = false; }
             string k = KindValue;
             int portNo = 22;
-            if (k == "ssh" || k == "rdp")
+            if (Networked(k))
             {
                 if (address.Text.Trim().Length == 0 || address.Text.Trim().Contains(" ")) { address.Error = true; address.Invalidate(); ok = false; }
                 if (!int.TryParse(port.Text.Trim(), out portNo) || portNo < 1 || portNo > 65535) { port.Error = true; port.Invalidate(); ok = false; }
@@ -219,6 +226,7 @@ namespace Switchsmith
             host.Kind = k;
             host.Address = address.Text.Trim();
             host.Port = portNo;
+            if (k != "telnet") host.Raw = false;
             host.Legacy = true;
             host.ComPort = com.Value as string ?? "COM1";
             host.Baud = baud.Value is int ? (int)baud.Value : 9600;

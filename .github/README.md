@@ -25,23 +25,27 @@ even on PCs where Smart App Control blocks unsigned `.exe` files. No console win
 
 - Add a switch with a name, a connection type, its IP or hostname and port, a username and a password.
   The password is also used as the enable secret, unless you set another one in Advanced.
-- Connection types: **SSH** (the OpenSSH client built into Windows), **serial console** (USB or RJ45 console cable)
+- Connection types: **SSH** (the OpenSSH client built into Windows), **Telnet**, **serial console** (USB or RJ45 console cable)
   and **lab switch**, a simulated Catalyst to try Switchsmith without real hardware. The list starts empty:
   pick Lab switch when adding one to practice.
 - **Advanced** holds the rest. SSH: stay out of enable mode, another enable password, a key file, the key exchange,
   encryption, integrity and key type to use, timeout, keep alive and compression. Serial: data bits, parity, stop bits
-  and flow control. SSH is always version 2, because the Windows client no longer has version 1.
+  and flow control. Telnet: timeout, keep alive and **Raw TCP**, for serial to network adapters. SSH is always version 2, because the Windows client no longer has version 1.
 - Each connection opens in its own tab with a terminal: copy on select, right-click paste, Tab completion,
-  `?` help and Ctrl+Shift+6, like PuTTY.
+  `?` help and Ctrl+Shift+6, like PuTTY. Right-click a tab to reconnect, disconnect or close it. **Close all** is on the
+  right of the tabs.
 - Two views, with a switch at the top of the tab. **Visual** shows the ports of the switch and their state. Click a port
   to see its description, mode, VLAN, status and configuration, change them with the pen, enable or disable the port,
   or deploy a template on it. Select several ports with Ctrl or by dragging. **Console** is the terminal.
+  It opens by itself on a device whose ports cannot be read.
 - **Folders** organize the list: create them with the folder button, drag switches and folders into them, double-click
-  to open. Selecting a folder lists all its switches on the right, ready to connect. Right-click a folder or a switch to export it to a file, or to import a file.
+  to open. Selecting a folder lists all its switches on the right, ready to connect, edit or delete. Hold Ctrl or Shift to
+  select several switches, in the list or in a folder, then move or delete them together. Right-click a folder or a switch to export it to a file, or to import a file.
 - An exported list leaves the passwords out unless you include them. Give the file a password to encrypt them
   (AES-256): it is asked when importing. Without one, anyone who opens the file can read them.
 - **Back up** saves the ports and VLANs of a switch, or its whole configuration, to a file. **Import** compares a file
   with the switch, lists the ports that do not exist on it, and lets you pick the ports to replace.
+- Telnet does not encrypt anything, passwords included. Use SSH when the switch supports it.
 - Older switches that only offer old SSH algorithms are handled automatically.
 
 ## Remote desktop

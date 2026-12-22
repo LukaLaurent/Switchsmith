@@ -52,7 +52,7 @@ namespace Switchsmith
                 s.HostKeyPrompt += delegate(string fp) { prompts++; Console.WriteLine("host key prompt: " + fp); s.AnswerHostKey(true); };
                 s.Notice += delegate(string n) { Console.WriteLine("notice: " + n); };
                 DateTime t0 = DateTime.Now;
-                s.Start();
+                s.Start(s.NewTicket());
                 try { s.WaitReady(60000); }
                 catch
                 {
@@ -85,7 +85,7 @@ namespace Switchsmith
                 Session s2 = new Session(h, 120, 30);
                 int prompts2 = 0;
                 s2.HostKeyPrompt += delegate(string fp) { prompts2++; s2.AnswerHostKey(true); };
-                s2.Start();
+                s2.Start(s2.NewTicket());
                 s2.WaitReady(60000);
                 Ok(prompts2 == 0, "ssh known host remembered");
                 s2.Dispose();
@@ -95,7 +95,7 @@ namespace Switchsmith
                 string keyPath = Environment.GetEnvironmentVariable("SWITCHSMITH_TESTKEY") ?? "";
                 if (keyPath.Length > 0) { own.KeyFile = keyPath; own.Password = ""; }
                 Session s4 = new Session(own, 120, 30);
-                s4.Start();
+                s4.Start(s4.NewTicket());
                 s4.WaitReady(40000);
                 Thread.Sleep(1500);
                 Ok(s4.CursorLine.EndsWith(">"), "ssh chosen algorithms, " + (keyPath.Length > 0 ? "key file, " : "") + "no enable mode [" + s4.CursorLine + "]");
@@ -105,7 +105,7 @@ namespace Switchsmith
                 Session s3 = new Session(bad, 120, 30);
                 bool rejected = false;
                 s3.Notice += delegate(string n) { if (n == "password-rejected") rejected = true; };
-                s3.Start();
+                s3.Start(s3.NewTicket());
                 DateTime end = DateTime.Now.AddSeconds(25);
                 while (!rejected && DateTime.Now < end) Thread.Sleep(100);
                 Ok(rejected, "ssh wrong password noticed");
@@ -136,7 +136,10 @@ namespace Switchsmith
                 TestDemo();
                 TestJson();
                 TestSwitchTemplate();
-            TestDeploy();
+                TestDeploy();
+                TestReconnect();
+                TestTelnet();
+                TestFiles();
                 TestTemplates();
                 TestFolders();
                 TestConfig();
@@ -231,6 +234,16 @@ namespace Switchsmith
             Eq(vt.CursorLineText(), "line29", "vt backspace");
             vt.Resize(40, 8);
             Eq(vt.CursorLineText(), "line29", "vt resize keeps cursor line");
+            Random rnd = new Random(7);
+            string finals = "ABCDEFGHJKLMPSTXdfhlmnrsu@";
+            DateTime start = DateTime.Now;
+            for (int i = 0; i < 20000; i++)
+            {
+                vt.Feed("\x1b[" + (rnd.Next(4) == 0 ? "?" : "") + rnd.Next(int.MaxValue) + ";" + rnd.Next(60) + finals[rnd.Next(finals.Length)] + (char)rnd.Next(1, 300));
+                if (i % 97 == 0) vt.Resize(rnd.Next(5, 200), rnd.Next(2, 60));
+            }
+            vt.CursorLineText();
+            Ok((DateTime.Now - start).TotalSeconds < 20, "vt survives line noise, " + (int)(DateTime.Now - start).TotalMilliseconds + " ms");
         }
 
         private static void TestStack()
@@ -619,9 +632,166 @@ namespace Switchsmith
             h.DemoModel = model;
             h.Enable = Secret.Protect("cisco");
             Session s = new Session(h, 100, 30);
-            s.Start();
+            s.Start(s.NewTicket());
             s.WaitReady(15000);
             return s;
+        }
+
+        private static void TestReconnect()
+        {
+            Session s = DemoSession("C9200L-48P-4X");
+            string caught = null, after = null;
+            Thread job = new Thread(delegate()
+            {
+                s.BeginBusy("test");
+                try { for (int i = 0; i < 400; i++) { s.Run("show clock", 5000); } }
+                catch (Exception ex) { caught = ex.Message; }
+                after = s.State.ToString();
+                s.EndBusy();
+            });
+            job.IsBackground = true;
+            job.Start();
+            Thread.Sleep(600);
+            s.Disconnect();
+            s.Start(s.NewTicket());
+            job.Join(5000);
+            Ok(caught != null, "a job stops when its connection is replaced");
+            s.WaitReady(15000);
+            Ok(s.State == SessionState.Connected && s.Hostname.Length > 0, "the switch is ready again after a reconnect");
+            int late = s.NewTicket();
+            s.Disconnect();
+            s.Start(late);
+            Thread.Sleep(700);
+            Ok(s.State == SessionState.Closed && !s.IsOpen, "closing wins over a connection still starting");
+            for (int i = 0; i < 12; i++)
+            {
+                int t = s.NewTicket();
+                ThreadPool.QueueUserWorkItem(delegate { s.Start(t); });
+                Thread.Sleep(i * 7 % 40);
+                if (i % 2 == 0) s.Disconnect();
+            }
+            s.WaitReady(15000);
+            Ok(s.State == SessionState.Connected && s.IsOpen, "many quick reconnects end connected");
+            s.Dispose();
+            Host com = new Host();
+            com.Name = "No cable";
+            com.Kind = "serial";
+            com.ComPort = "COM199";
+            Session c = new Session(com, 80, 24);
+            c.Start(c.NewTicket());
+            Ok(c.State == SessionState.Closed && c.CloseReason == L.F("comMissing", "COM199"), "a missing console cable is explained");
+            Eq(Session.Explain("exit 255", "ssh: connect to host 10.0.0.9 port 22: Connection timed out\r\n", false), L.T("failTimeout"), "no answer is explained");
+            Eq(Session.Explain("exit 255", "Unable to negotiate with 10.0.0.9 port 22: no matching key exchange method found. Their offer: x\r\n", false), L.T("failAlgorithms"), "no shared encryption is explained");
+            Eq(Session.Explain("exit 1", "connection timed out\na\nb\nc\nSwitch#exit", true), null, "a normal logout has no reason");
+        }
+
+        private static bool Ready(Session s)
+        {
+            try { s.WaitReady(15000); return true; }
+            catch (Exception ex) { Console.WriteLine("  " + ex.Message); return false; }
+        }
+
+        private static void TestTelnet()
+        {
+            using (TelnetBox box = new TelnetBox("cisco"))
+            {
+                Session s = new Session(box.Host("Old"), 255, 24);
+                s.Start(s.NewTicket());
+                Ok(Ready(s), "telnet logs in");
+                Ok(s.Run("show version", 8000).Contains("Cisco IOS"), "telnet runs commands");
+                Ok(s.Hostname.Length > 0 && s.AtPrompt, "telnet reads the prompt");
+                Ok(box.Saw(255, 253, 1) && box.Saw(255, 253, 3) && box.Saw(255, 251, 24) && box.Saw(255, 251, 31), "telnet accepts the usual options");
+                Ok(box.Saw(255, 252, 39) && box.Saw(255, 254, 200), "telnet refuses the others");
+                Ok(box.Saw(255, 250, 31, 0, 255, 255, 0, 24, 255, 240), "telnet gives the window size");
+                Ok(box.Saw(255, 250, 24, 0, 88, 84, 69, 82, 77), "telnet gives the terminal type");
+                Ok(box.Saw(110, 13, 0), "telnet ends lines the right way");
+                s.Resize(100, 30);
+                s.SendBreak();
+                Thread.Sleep(200);
+                Ok(box.Saw(255, 250, 31, 0, 100, 0, 30, 255, 240) && box.Saw(255, 243), "telnet follows a resize and sends a break");
+                box.Last.Client.Close(0);
+                for (int i = 0; i < 40 && s.State != SessionState.Closed; i++) Thread.Sleep(50);
+                Ok(s.State == SessionState.Closed && s.CloseReason == L.T("failLost"), "a cut telnet connection is explained");
+                s.Start(s.NewTicket());
+                Ok(Ready(s), "telnet reconnects");
+                s.Dispose();
+            }
+            using (TelnetBox box = new TelnetBox("console"))
+            {
+                Session s = new Session(box.Host("Adapter"), 80, 24);
+                s.Start(s.NewTicket());
+                Ok(Ready(s), "raw tcp wakes a quiet console");
+                Ok(s.Run("show version", 8000).Contains("Cisco IOS"), "raw tcp runs commands");
+                Ok(!box.Saw(255) && !box.Saw(0), "raw tcp adds nothing to what is typed");
+                s.Dispose();
+            }
+            using (TelnetBox box = new TelnetBox("nopass"))
+            {
+                Session s = new Session(box.Host("No password"), 80, 24);
+                s.Start(s.NewTicket());
+                for (int i = 0; i < 60 && s.State != SessionState.Closed; i++) Thread.Sleep(50);
+                Ok(s.State == SessionState.Closed && s.CloseReason == L.T("failOther"), "a switch that refuses telnet logins is explained");
+                Host h = s.Host;
+                h.Port = 1;
+                s.Start(s.NewTicket());
+                Ok(s.CloseReason == L.T("failRefusedPort"), "a refused telnet port is explained");
+                h.Address = "10.255.255.1";
+                h.Timeout = 1;
+                System.Diagnostics.Stopwatch w = System.Diagnostics.Stopwatch.StartNew();
+                s.Start(s.NewTicket());
+                Ok((s.CloseReason == L.T("failTimeout") || s.CloseReason == L.T("failRoute")) && w.ElapsedMilliseconds < 4000, "telnet gives up in time");
+                h.Timeout = 20;
+                w.Restart();
+                int mine = s.NewTicket();
+                Thread t = new Thread(delegate() { s.Start(mine); });
+                t.Start();
+                Thread.Sleep(400);
+                s.Disconnect();
+                Ok(t.Join(3000), "a telnet connection can be cancelled");
+                s.Dispose();
+            }
+            Eq(Session.ExplainTelnet("exit closed", "Username: x\r\nPassword: \r\n% Login invalid\r\n", false), L.T("failLogin"), "a refused telnet login is explained");
+            Eq(Session.ExplainTelnet("exit closed", "Switch#exit", true), null, "a normal telnet logout has no reason");
+            Host o = new Host();
+            o.Kind = "telnet"; o.Address = "10.0.0.1"; o.Port = 23;
+            Eq(o.Clone().Target, "10.0.0.1", "telnet port 23 is not shown");
+            o.Raw = true; o.Port = 4001;
+            Ok(o.Clone().Raw && o.Clone().Target == "10.0.0.1:4001", "raw tcp is saved");
+        }
+
+        private static void TestFiles()
+        {
+            Store.Hosts.Clear();
+            Host a = new Host();
+            a.Name = "First";
+            Store.Hosts.Add(a);
+            Store.Settings.LabV2 = true;
+            Store.SaveSettings();
+            Store.SaveHosts();
+            a.Name = "Second";
+            Store.SaveHosts();
+            string path = Path.Combine(Program.DataDir, "hosts.json");
+            foreach (string bad in new[] { "", "{ \"hosts\": [ { \"name\"", "\0\0\0\0" })
+            {
+                a = Store.Hosts[0];
+                a.Name = "First";
+                Store.SaveHosts();
+                a.Name = "Second";
+                Store.SaveHosts();
+                File.WriteAllText(path, bad);
+                Store.Restored = false;
+                Store.Load();
+                Ok(Store.Hosts.Count == 1 && Store.Restored, "a damaged list comes back from its previous copy");
+            }
+            Store.Hosts[0].Name = "Third";
+            FileStream held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            Thread free = new Thread(delegate() { Thread.Sleep(120); held.Dispose(); });
+            free.Start();
+            Store.SaveHosts();
+            free.Join();
+            Ok(File.ReadAllText(path).Contains("Third"), "saving waits for a file in use");
+            Store.Hosts.Clear();
+            Store.Restored = false;
         }
 
         private static void TestDeploy()
@@ -718,6 +888,10 @@ namespace Switchsmith
                 Store.SaveHosts();
             }
             if (args.Contains("--window")) { WindowCheck(); return; }
+            int fi = args.IndexOf("--fallback");
+            if (fi >= 0) { FallbackCheck(dir, int.Parse(args[fi + 1])); return; }
+            if (args.Contains("--telnet")) { int ti = args.IndexOf("--telnet"), tp; TelnetCheck(dir, ti + 1 < args.Count && int.TryParse(args[ti + 1], out tp) ? tp : 0); return; }
+            if (args.Contains("--many")) { ManyCheck(dir, args.Contains("--fr")); return; }
             int ri = args.IndexOf("--rdp");
             if (ri >= 0) { RdpCheck(dir, int.Parse(args[ri + 1])); return; }
             MainForm f = new MainForm(0);
@@ -894,7 +1068,10 @@ namespace Switchsmith
                     ef.Choose(true);
                     DialogShot(f, ef, Path.Combine(dir, theme + "-dlg-export.png"));
                     DialogShot(f, new UnlockForm(new SwitchFile()), Path.Combine(dir, theme + "-dlg-unlock.png"));
-                    foreach (string k in new[] { "ssh", "serial", "rdp" }) DialogShot(f, new AdvancedForm(new Host(), k), Path.Combine(dir, theme + "-dlg-adv-" + k + ".png"));
+                    foreach (string k in new[] { "ssh", "telnet", "serial", "rdp" }) DialogShot(f, new AdvancedForm(new Host(), k), Path.Combine(dir, theme + "-dlg-adv-" + k + ".png"));
+                    Host old = new Host();
+                    old.Kind = "telnet"; old.Name = "Old switch"; old.Address = "10.0.0.9"; old.Port = 23; old.Username = "admin";
+                    DialogShot(f, new HostDialog(old), Path.Combine(dir, theme + "-dlg-host-telnet.png"));
                     Host pc = new Host();
                     pc.Kind = "rdp"; pc.Name = "Server"; pc.Address = "10.0.0.8"; pc.Port = 3389; pc.Username = "OFFICE\\admin";
                     DialogShot(f, new HostDialog(pc), Path.Combine(dir, theme + "-dlg-host-rdp.png"));
@@ -973,7 +1150,7 @@ namespace Switchsmith
 
         private static int RowY(ItemList list, Predicate<object> match)
         {
-            return list.Items.FindIndex(match) * Ui.D(35) + Ui.D(17);
+            return list.Items.FindIndex(match) * Ui.D(35) + Ui.D(17) - list.Offset;
         }
 
         private static void Idle(Host h)
@@ -1027,7 +1204,7 @@ namespace Switchsmith
             Say(inside.Offset == inside.Total - inside.Height, "it scrolls to the last switch");
             Shot(f, Path.Combine(dir, "clicks-folder-long.png"));
             Host wanted = (Host)inside.Items[inside.Items.Count - 1];
-            Click(inside, inside.Width - Ui.D(60), inside.Height - Ui.D(24));
+            Click(inside, inside.Width - Ui.D(154), inside.Height - Ui.D(24));
             Say(f.Switches.ActiveSessionHostId == wanted.Id, "Connect in the folder opens the switch");
             Idle(wanted);
             Sessions.Close(Sessions.For(wanted.Id));
@@ -1273,6 +1450,309 @@ namespace Switchsmith
             ok &= inner.Contains(x);
             if (!ok) Console.WriteLine("      outer " + outer + " inner " + inner + " work " + work + " close " + x + " zoomed " + Native.IsZoomed(f.Handle) + " state " + f.WindowState);
             return ok;
+        }
+
+        private static MainForm Open()
+        {
+            L.Lang = Store.Settings.Language;
+            MainForm f = new MainForm(0);
+            f.StartPosition = FormStartPosition.Manual;
+            f.Show();
+            Pump(400);
+            return f;
+        }
+
+        private static void Held(ItemList l, int x, int y, Keys k)
+        {
+            ItemList.Held = k;
+            Click(l, x, y);
+            ItemList.Held = Keys.None;
+        }
+
+        private static void Press(Btn b)
+        {
+            typeof(Btn).GetMethod("OnClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(b, new object[] { EventArgs.Empty });
+            Pump(60);
+        }
+
+        private static void ManyCheck(string dir, bool fr)
+        {
+            if (fr) Store.Settings.Language = "fr";
+            Theme.Apply(fr ? "dark" : "light", "dark");
+            Store.Hosts.Clear();
+            Store.Folders.Clear();
+            for (int i = 1; i <= 12; i++)
+            {
+                Host h = new Host();
+                h.Name = "Access " + i.ToString("00");
+                h.Kind = "demo";
+                h.DemoModel = "C9200L-48P-4X";
+                h.Password = Secret.Protect("cisco");
+                h.Group = i > 8 ? Store.EnsureFolder("Site A") : "";
+                Store.Hosts.Add(h);
+            }
+            Store.EnsureFolder("Site B/Floor 2");
+            Store.SaveHosts();
+            MainForm f = Open();
+            ItemList list = Find<ItemList>(f.Switches, delegate(ItemList l) { return l.CanDrag != null; });
+            Predicate<ItemList> panel = delegate(ItemList l) { return l != list && l.Parent is Card; };
+            Func<string, int> at = delegate(string n) { return RowY(list, delegate(object o) { Host h = o as Host; FolderRow r = o as FolderRow; return h != null ? h.Name == n : r.Path == n; }); };
+            Func<string, Host> host = delegate(string n) { return Store.Hosts.Find(delegate(Host h) { return h.Name == n; }); };
+            int x = Ui.D(120);
+            Click(list, x, at("Access 01"));
+            Held(list, x, at("Access 03"), Keys.Control);
+            Held(list, x, at("Access 04"), Keys.Control);
+            ItemList shown = Find<ItemList>(f.Switches, panel);
+            Say(list.Marked.Count == 3 && shown != null && shown.Items.Count == 3, "Ctrl picks several switches in the list");
+            Shot(f, Path.Combine(dir, "many-tree.png"));
+            Click(shown, shown.Width - Ui.D(120), Ui.D(28));
+            Say(Sessions.All.Count == 0, "no connect while several are picked");
+            Held(list, x, at("Access 04"), Keys.Control);
+            Say(list.Marked.Count == 2, "Ctrl again removes one");
+            Held(list, x, at("Access 06"), Keys.Shift);
+            Say(list.Marked.Count >= 3, "Shift picks a range");
+            Click(list, x, at("Access 02"));
+            Say(list.Marked.Count == 0 && f.Switches.SelectedHostId == host("Access 02").Id, "a plain click goes back to one");
+            Held(list, x, at("Access 03"), Keys.Control);
+            int from = at("Access 03"), to = at("Site B/Floor 2");
+            Mouse(list, 0x201, x, from, 1);
+            for (int i = 1; i <= 5; i++) { Mouse(list, 0x200, x, from + (to - from) * i / 5, 1); Pump(20); }
+            Mouse(list, 0x202, x, to, 0);
+            Pump(100);
+            Say(host("Access 02").Group == "Site B/Floor 2" && host("Access 03").Group == "Site B/Floor 2", "dragging one moves all the picked ones");
+            Click(list, x, at("Access 02"));
+            Held(list, x, at("Access 03"), Keys.Control);
+            Press(Find<Btn>(f.Switches, delegate(Btn b) { return b.Text == L.T("delete") && b.Kind == BtnKind.Danger; }));
+            Pump(200);
+            Say(host("Access 02") == null && host("Access 03") == null && Store.Hosts.Count == 10, "the picked ones are deleted, the others stay");
+
+            Click(list, x, at("Site A"));
+            shown = Find<ItemList>(f.Switches, panel);
+            Mouse(shown, 0x200, shown.Width - Ui.D(16) - Ui.D(17), Ui.D(28), 0);
+            Pump(80);
+            Shot(f, Path.Combine(dir, "many-folder.png"));
+            Held(shown, x, Ui.D(28), Keys.Control);
+            Held(shown, x, Ui.D(28) + Ui.D(58), Keys.Control);
+            Say(shown.Marked.Count == 2, "Ctrl picks several in the folder");
+            Shot(f, Path.Combine(dir, "many-folder-picked.png"));
+            Press(Find<Btn>(f.Switches, delegate(Btn b) { return b.Text == L.T("delete") && b.Kind == BtnKind.Danger; }));
+            Pump(200);
+            shown = Find<ItemList>(f.Switches, panel);
+            Say(Store.Hosts.Count == 8 && shown.Items.Count == 2, "they are deleted from the folder");
+            DialogShot(f, new MoveForm(Store.Hosts.GetRange(0, 3)), Path.Combine(dir, "many-move.png"));
+            string opened = null;
+            System.Windows.Forms.Timer look = new System.Windows.Forms.Timer();
+            look.Interval = 200;
+            look.Tick += delegate { foreach (Form w in Application.OpenForms) if (w is HostDialog) { opened = "edit"; look.Stop(); w.Close(); return; } };
+            look.Start();
+            Click(shown, shown.Width - Ui.D(16) - Ui.D(34) - Ui.D(20), Ui.D(28));
+            Pump(500);
+            look.Dispose();
+            Say(opened == "edit", "the pen opens the settings of the switch");
+
+            foreach (Host h in Store.Hosts) f.Switches.Connect(h);
+            Pump(300);
+            WaitFor(delegate { return Sessions.All.TrueForAll(delegate(Session s) { return s.State == SessionState.Connected && !s.Busy; }); }, 40000);
+            Say(Sessions.All.Count == 8, "eight switches are open");
+            Shot(f, Path.Combine(dir, "many-tabs.png"));
+            Pump(1500);
+            System.Diagnostics.Process me = System.Diagnostics.Process.GetCurrentProcess();
+            TimeSpan used = me.TotalProcessorTime;
+            Pump(4000);
+            me.Refresh();
+            double cpu = (me.TotalProcessorTime - used).TotalMilliseconds / 4000 * 100;
+            Say(cpu < 15, "eight open switches at rest use " + cpu.ToString("0.0") + "% of one core, " + me.WorkingSet64 / 1048576 + " MB");
+            SessionStrip strip = Find<SessionStrip>(f.Switches, delegate(SessionStrip q) { return true; });
+            Session first = Sessions.All[0], last = Sessions.All[7];
+            Say(f.Switches.ActiveSessionHostId == last.Host.Id && strip.Shows(last), "the open tab stays visible when they do not all fit");
+            f.Switches.ShowSessionFor(first.Host.Id);
+            Pump(200);
+            Say(strip.Shows(first), "a hidden tab comes back when it is opened");
+            ContextMenuStrip menu = null;
+            Mouse(strip, 0x204, strip.TabX(first), Ui.D(20), 2);
+            Pump(200);
+            menu = SwitchesPage.LastMenu;
+            Say(menu != null && menu.Visible && menu.Items[0].Text == L.T("reconnect"), "right click on a tab opens its menu");
+            MenuShot(menu, Path.Combine(dir, "many-tab-menu.png"));
+            DateTime started = first.Started;
+            menu.Items[0].PerformClick();
+            menu.Close();
+            WaitFor(delegate { return first.Started > started && first.State == SessionState.Connected && !first.Busy; }, 20000);
+            Say(first.State == SessionState.Connected && first.Started > started, "Reconnect brings the switch back");
+            System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+            last.BeginBusy("test");
+            last.Writing = true;
+            Btn all = Find<Btn>(f.Switches, delegate(Btn b) { return b.Text == L.T("closeAll"); });
+            Press(all);
+            long ms = sw.ElapsedMilliseconds;
+            Say(Sessions.All.Count == 1 && Sessions.All[0] == last, "Close all keeps a switch being configured, " + ms + " ms");
+            last.Writing = false;
+            last.EndBusy();
+            Press(all);
+            Pump(200);
+            Say(Sessions.All.Count == 0 && !all.Visible, "Close all closes everything");
+            Shot(f, Path.Combine(dir, "many-closed.png"));
+
+            Store.Hosts.Clear();
+            for (int i = 0; i < 150; i++) Store.EnsureFolder("Site " + (i / 10) + "/Floor " + i);
+            for (int i = 0; i < 2000; i++) { Host h = new Host(); h.Name = "Switch " + i; h.Address = "10.0." + i / 250 + "." + i % 250; h.Group = "Site " + (i % 150 / 10) + "/Floor " + i % 150; Store.Hosts.Add(h); }
+            sw = System.Diagnostics.Stopwatch.StartNew();
+            Store.SaveHosts();
+            long save = sw.ElapsedMilliseconds;
+            TextField search = Find<TextField>(f.Switches, delegate(TextField t) { return true; });
+            sw = System.Diagnostics.Stopwatch.StartNew();
+            search.Text = "Switch 19";
+            Pump(1);
+            long find = sw.ElapsedMilliseconds;
+            Say(save < 400 && find < 400, "2000 switches: save and refresh " + save + " ms, search " + find + " ms");
+            f.Close();
+            f.Dispose();
+        }
+
+        private static void MenuShot(ContextMenuStrip m, string path)
+        {
+            using (Bitmap b = new Bitmap(m.Width, m.Height)) { m.DrawToBitmap(b, new Rectangle(Point.Empty, m.Size)); b.Save(path); }
+        }
+
+        private static void TelnetCheck(string dir, int other)
+        {
+            Theme.Apply("light", "dark");
+            Store.Hosts.Clear();
+            string[] names = { "cisco", "console", "linux", "silent", "badlogin", "nopass" };
+            Dictionary<string, TelnetBox> boxes = new Dictionary<string, TelnetBox>();
+            foreach (string n in names)
+            {
+                boxes[n] = new TelnetBox(n);
+                Store.Hosts.Add(boxes[n].Host(n));
+            }
+            Store.SaveHosts();
+            MainForm f = Open();
+            foreach (string n in names)
+            {
+                Host h = Store.Hosts.Find(delegate(Host q) { return q.Name == n; });
+                System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+                f.Switches.Connect(h);
+                Session s = Sessions.For(h.Id);
+                bool good;
+                if (n == "cisco" || n == "console")
+                {
+                    WaitFor(delegate { return Sessions.StatusOf(h.Id).Count > 0 && !s.Busy; }, 30000);
+                    Pump(400);
+                    good = s.Visual && s.State == SessionState.Connected && Sessions.StatusOf(h.Id).Count > 0;
+                }
+                else if (n == "linux" || n == "silent")
+                {
+                    WaitFor(delegate { return s.NoVisual; }, 30000);
+                    Pump(400);
+                    good = s.NoVisual && !s.Visual && s.State == SessionState.Connected && FindTerm(f.Switches).Visible;
+                }
+                else if (n == "badlogin")
+                {
+                    WaitFor(delegate { return s.NeedsInput && !s.Visual; }, 20000);
+                    Pump(300);
+                    good = s.NeedsInput && !s.Visual;
+                }
+                else
+                {
+                    WaitFor(delegate { return s.State == SessionState.Closed; }, 20000);
+                    Pump(300);
+                    good = s.State == SessionState.Closed && s.CloseReason == L.T("failOther");
+                }
+                Say(good, "telnet " + n + ": visual " + s.Visual + ", " + s.State + ", " + (s.CloseReason ?? "no reason") + ", " + sw.ElapsedMilliseconds + " ms");
+                Shot(f, Path.Combine(dir, "telnet-" + n + ".png"));
+            }
+            Session l = Sessions.For(Store.Hosts.Find(delegate(Host q) { return q.Name == "linux"; }).Id);
+            l.UserSend("hello\r");
+            Pump(500);
+            Say(l.Term.Text(l.Term.FirstAbs, l.Term.EndAbs).Contains("you said hello"), "typing works over telnet");
+            if (other > 0)
+            {
+                Host h = new Host();
+                h.Name = "other"; h.Kind = "telnet"; h.Address = "localhost"; h.Port = other;
+                Store.Hosts.Add(h);
+                f.Switches.Connect(h);
+                Session s = Sessions.For(h.Id);
+                WaitFor(delegate { return s.State == SessionState.Connected; }, 20000);
+                s.UserSend("help\r");
+                Pump(1500);
+                Shot(f, Path.Combine(dir, "telnet-other.png"));
+                Say(s.State == SessionState.Connected, "another telnet server");
+                Console.WriteLine(s.Term.Text(s.Term.FirstAbs, s.Term.EndAbs));
+            }
+            while (Sessions.All.Count > 0) Sessions.Close(Sessions.All[0]);
+            foreach (TelnetBox b in boxes.Values) b.Dispose();
+            f.Close();
+            f.Dispose();
+        }
+
+        private static void FallbackCheck(string dir, int port)
+        {
+            Theme.Apply("light", "dark");
+            Store.Hosts.Clear();
+            string[] names = { "switch", "router", "linux", "badenable", "late", "drop", "refused", "badname" };
+            foreach (string n in names)
+            {
+                Host h = new Host();
+                h.Name = n;
+                h.Kind = "ssh";
+                h.Address = n == "badname" ? "no-such-switch.invalid" : "127.0.0.1";
+                h.Port = n == "refused" ? 1 : port;
+                h.Username = n;
+                h.Password = Secret.Protect("lab123");
+                if (n == "switch") h.Enable = Secret.Protect("cisco");
+                Store.Hosts.Add(h);
+            }
+            Store.SaveHosts();
+            MainForm f = Open();
+            foreach (string n in names)
+            {
+                Host h = Store.Hosts.Find(delegate(Host q) { return q.Name == n; });
+                System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+                f.Switches.Connect(h);
+                Session s = Sessions.For(h.Id);
+                bool good = false;
+                if (n == "switch")
+                {
+                    WaitFor(delegate { return Sessions.StatusOf(h.Id).Count > 0 && !s.Busy; }, 45000);
+                    Pump(400);
+                    good = s.Visual && s.State == SessionState.Connected && Sessions.StatusOf(h.Id).Count > 0;
+                }
+                else if (n == "badenable")
+                {
+                    WaitFor(delegate { return s.NeedsInput && !s.Visual; }, 20000);
+                    Pump(400);
+                    bool asked = s.NeedsInput && !s.Visual && !s.Locked;
+                    Shot(f, Path.Combine(dir, "fallback-badenable-ask.png"));
+                    s.UserSend("cisco\r");
+                    WaitFor(delegate { return s.Visual && !s.Busy && Sessions.StatusOf(h.Id).Count > 0; }, 20000);
+                    Pump(300);
+                    good = asked && s.Visual && Sessions.StatusOf(h.Id).Count > 0;
+                }
+                else if (n == "router" || n == "linux" || n == "late")
+                {
+                    WaitFor(delegate { return s.NoVisual; }, 45000);
+                    Pump(400);
+                    good = s.NoVisual && !s.Visual && s.State == SessionState.Connected && FindTerm(f.Switches) != null && FindTerm(f.Switches).Visible;
+                }
+                else
+                {
+                    WaitFor(delegate { return s.State == SessionState.Closed; }, 45000);
+                    Pump(400);
+                    good = s.State == SessionState.Closed && !string.IsNullOrEmpty(s.CloseReason) && !s.CloseReason.StartsWith("exit");
+                }
+                Say(good, n + ": visual " + s.Visual + ", " + s.State + ", " + (s.CloseReason ?? "no reason") + ", " + sw.ElapsedMilliseconds + " ms");
+                Shot(f, Path.Combine(dir, "fallback-" + n + ".png"));
+            }
+            Session linux = Sessions.For(Store.Hosts.Find(delegate(Host q) { return q.Name == "linux"; }).Id);
+            f.Switches.ShowSessionFor(linux.Host.Id);
+            linux.UserSend("hello\r");
+            Pump(600);
+            Say(linux.Term.Text(linux.Term.FirstAbs, linux.Term.EndAbs).Contains("you said hello"), "the console works on a device that is not Cisco");
+            System.Diagnostics.Stopwatch close = System.Diagnostics.Stopwatch.StartNew();
+            while (Sessions.All.Count > 0) Sessions.Close(Sessions.All[0]);
+            Say(close.ElapsedMilliseconds < 500, "closing real connections does not freeze the window, " + close.ElapsedMilliseconds + " ms");
+            f.Close();
+            f.Dispose();
         }
 
         private static void RdpCheck(string dir, int port)

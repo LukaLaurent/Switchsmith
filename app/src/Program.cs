@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Switchsmith")]
-[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
 
 namespace Switchsmith
 {
@@ -115,6 +115,9 @@ namespace Switchsmith
         }
 
         internal static bool Uninstalling;
+        private static bool telling;
+        private static string told;
+        private static DateTime toldAt;
 
         private static void Finish(bool uninstall)
         {
@@ -204,7 +207,12 @@ namespace Switchsmith
                 Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e)
                 {
                     Log.Error("Unhandled: " + e.Exception);
-                    try { Dialogs.Problem(MainForm.Instance, L.T("oops"), e.Exception.Message); } catch { }
+                    if (telling || (e.Exception.Message == told && (DateTime.Now - toldAt).TotalMinutes < 5)) return;
+                    telling = true;
+                    told = e.Exception.Message;
+                    try { Dialogs.Problem(MainForm.Instance, L.T("oops"), told); } catch { }
+                    toldAt = DateTime.Now;
+                    telling = false;
                 };
                 AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e) { Log.Error("Fatal: " + e.ExceptionObject); };
                 Log.Info("Switchsmith " + Version + " started");
@@ -230,6 +238,7 @@ namespace Switchsmith
                     }
                     else if (!Packaged) Install.Refresh();
                     MainForm form = new MainForm(0);
+                    if (Store.Restored) form.Shown += delegate { form.Notify(L.T("restoredCopy"), "warn"); };
                     form.Shown += delegate { CloseSplash(); if (Ready != null) Ready(form); };
                     Thread watcher = new Thread(delegate()
                     {

@@ -20,11 +20,17 @@ namespace Switchsmith
         private static readonly Regex HostKeyRx = new Regex(@"continue connecting \(yes/no(/\[fingerprint\])?\)\?\s*$", RegexOptions.Compiled);
         private static readonly Regex PasswordRx = new Regex(@"(?i)(password|passcode)\s*:\s*$", RegexOptions.Compiled);
         private static readonly Regex PassphraseRx = new Regex(@"(?i)^enter passphrase for key .*:\s*$", RegexOptions.Compiled);
+        private static readonly Regex RefusedRx = new Regex(@"(?i)login (invalid|incorrect|failed)|authentication failed|bad passwords|access denied|permission denied", RegexOptions.Compiled);
         private static readonly Regex UserRx = new Regex(@"(?i)(username|login)\s*:\s*$", RegexOptions.Compiled);
 
         public readonly Host Host;
         public readonly Vt Term;
         private ITransport transport;
+        private readonly object startGate = new object();
+        private int ticket;
+        private Thread closing;
+        private volatile bool keyWaiting, heard, broken;
+        private volatile int drops, busyDrops;
         private readonly Decoder decoder = Encoding.UTF8.GetDecoder();
         private readonly StringBuilder tail = new StringBuilder();
         private DateTime lastData = DateTime.Now;
@@ -44,6 +50,8 @@ namespace Switchsmith
         public bool Visual = true;
         public bool ConsoleForLogin;
         public bool Typed;
+        public bool NoVisual;
+        public volatile bool Writing;
         public volatile bool NeedsInput;
         private volatile bool enabling;
         public string Status = "";
@@ -61,6 +69,7 @@ namespace Switchsmith
         }
 
         public bool Busy { get { return busy; } }
+        public bool Locked { get { return busy && !NeedsInput; } }
 
         private string EnableSecret
         {
@@ -81,16 +90,47 @@ namespace Switchsmith
         public bool IsOpen { get { return transport != null && transport.IsOpen; } }
         public bool HostKeyChanged { get { return keyChanged; } }
 
-        public void Start()
+        public int NewTicket() { return Interlocked.Increment(ref ticket); }
+
+        private bool Old(int mine) { return Thread.VolatileRead(ref ticket) != mine; }
+
+        private void Drop(ITransport t)
         {
-            ITransport old = transport;
-            transport = null;
-            if (old != null)
+            if (t == null) return;
+            Thread before = closing;
+            Thread c = new Thread(delegate()
             {
-                old.Data -= OnData;
-                old.Closed -= OnClosed;
-                try { old.Dispose(); } catch { }
+                if (before != null) before.Join(5000);
+                try { t.Dispose(); } catch (Exception ex) { Log.Info("Closing " + Host.Name + ": " + ex.Message); }
+            });
+            c.IsBackground = true;
+            closing = c;
+            c.Start();
+        }
+
+        public void WaitClosed(int ms)
+        {
+            Thread c = closing;
+            if (c != null) c.Join(ms);
+        }
+
+        public void Start(int mine)
+        {
+            lock (startGate)
+            {
+                if (Old(mine)) return;
+                Drop(transport);
+                transport = null;
             }
+            WaitClosed(6000);
+            if (Old(mine)) return;
+            tail.Length = 0;
+            decoder.Reset();
+            answeredAbs = -1;
+            keyWaiting = heard = broken = false;
+            lastData = DateTime.Now;
+            NoVisual = false;
+            Hostname = "";
             State = SessionState.Connecting;
             CloseReason = null;
             passwordsSent = enableSent = usersSent = 0;
@@ -99,37 +139,73 @@ namespace Switchsmith
             Started = DateTime.Now;
             OpenLog();
             Banner(L.F("connectingTo", Host.Name, Host.Target));
+            ITransport t = null;
             try
             {
-                if (Host.Kind == "serial") transport = new SerialTransport(Host);
-                else if (Host.Kind == "demo") transport = new DemoTransport(new DemoSwitch(Host.Id, Host.DemoModel, EnableSecret));
+                if (Host.Kind == "serial") t = new SerialTransport(Host);
+                else if (Host.Kind == "demo") t = new DemoTransport(new DemoSwitch(Host.Id, Host.DemoModel, EnableSecret));
+                else if (Host.Address.Trim().Length == 0) throw new InvalidOperationException(L.T("noAddress"));
+                else if (Host.Kind == "telnet") t = new TelnetTransport(Host);
                 else
                 {
                     string exe = Ssh.Exe;
                     if (exe == null) throw new InvalidOperationException(L.T("noSsh"));
-                    if (Host.Address.Trim().Length == 0) throw new InvalidOperationException(L.T("noAddress"));
-                    transport = new ConPtyTransport(exe, Ssh.Arguments(Host));
+                    t = new ConPtyTransport(exe, Ssh.Arguments(Host));
                 }
-                transport.Data += OnData;
-                transport.Closed += OnClosed;
-                transport.Start(Term.Cols, Term.Rows);
+                ITransport own = t;
+                t.Data += delegate(byte[] b, int n) { if (transport == own) OnData(b, n); };
+                t.Closed += delegate(string why)
+                {
+                    lock (startGate) { if (transport != own) return; transport = null; }
+                    Drop(own);
+                    OnClosed(why);
+                };
+                lock (startGate)
+                {
+                    if (Old(mine)) return;
+                    transport = t;
+                }
+                t.Start(Term.Cols, Term.Rows);
+                if (Old(mine)) { Drop(t); return; }
                 if (Host.Kind == "serial")
                 {
                     State = SessionState.Connected;
                     Thread.Sleep(200);
                     RawSend("\r");
                 }
+                if (Host.Kind == "telnet")
+                {
+                    lastData = DateTime.Now;
+                    ThreadPool.QueueUserWorkItem(delegate { WakeUp(mine); });
+                }
                 Log.Info("Session opened: " + Host.Name + " (" + Host.Kind + " " + Host.Target + ")");
             }
             catch (Exception ex)
             {
+                Drop(t);
+                if (Old(mine)) return;
+                lock (startGate) transport = null;
                 Log.Error("Could not connect to " + Host.Name + ": " + ex.Message);
-                CloseReason = ex.Message;
+                string why = Host.Kind != "serial" ? ex.Message
+                    : ex is UnauthorizedAccessException ? L.F("comBusy", Host.ComPort)
+                    : ex is IOException || ex is ArgumentException ? L.F("comMissing", Host.ComPort) : ex.Message;
+                CloseReason = why;
+                drops++;
                 State = SessionState.Closed;
-                Banner(L.F("connectFailed", ex.Message));
-                if (transport != null) { try { transport.Dispose(); } catch { } transport = null; }
+                Banner(L.F("connectFailed", why));
+                lock (logGate) CloseLog();
             }
             Raise();
+        }
+
+        private void WakeUp(int mine)
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                Thread.Sleep(2000);
+                if (Old(mine) || State != SessionState.Connecting || CursorLine.Length > 0) return;
+                if ((DateTime.Now - lastData).TotalMilliseconds > 1500) RawSend("\r");
+            }
         }
 
         private void Banner(string text)
@@ -172,6 +248,7 @@ namespace Switchsmith
             decoder.GetChars(buf, 0, n, chars, 0);
             string s = new string(chars);
             lastData = DateTime.Now;
+            heard = true;
             Term.Feed(s);
             string plain = Ansi.Replace(s, "");
             lock (logGate)
@@ -184,8 +261,63 @@ namespace Switchsmith
             }
             tail.Append(plain);
             if (tail.Length > 600) tail.Remove(0, tail.Length - 600);
-            Watch();
+            try { Watch(); }
+            catch (Exception ex)
+            {
+                if (!broken) Log.Error("Reading " + Host.Name + ": " + ex);
+                broken = true;
+            }
             Raise();
+        }
+
+        private static bool Asks(string line)
+        {
+            return PasswordRx.IsMatch(line) || PassphraseRx.IsMatch(line) || UserRx.IsMatch(line) || HostKeyRx.IsMatch(line);
+        }
+
+        public bool LostPrompt
+        {
+            get
+            {
+                if (State != SessionState.Connecting || NeedsInput || keyWaiting || !IsOpen) return false;
+                double idle = (DateTime.Now - lastData).TotalSeconds;
+                string line = CursorLine;
+                if (heard && line.Length > 0 && !Asks(line)) return idle > 6;
+                return idle > (Host.Kind == "telnet" ? 10 : Host.Timeout + 20);
+            }
+        }
+
+        public void AcceptPrompt()
+        {
+            if (State != SessionState.Connecting || (CursorLine.Length == 0 && Host.Kind != "telnet") || Asks(CursorLine)) return;
+            State = SessionState.Connected;
+            Host.LastConnected = DateTime.Now;
+            Log.Info("No Cisco prompt on " + Host.Name + ", console only");
+            Raise();
+        }
+
+        internal static string ExplainTelnet(string reason, string text, bool wasConnected)
+        {
+            if (reason == null || !reason.StartsWith("exit ")) return reason;
+            if (wasConnected) return null;
+            return L.T(RefusedRx.IsMatch(text) ? "failLogin" : "failOther");
+        }
+
+        internal static string Explain(string reason, string text, bool wasConnected)
+        {
+            if (reason == null || !reason.StartsWith("exit ")) return reason;
+            List<string> last = Cisco.SplitLines(text).FindAll(delegate(string l) { return l.Trim().Length > 0; });
+            if (last.Count > 3) last.RemoveRange(0, last.Count - 3);
+            string low = string.Join(" ", last.ToArray()).ToLowerInvariant();
+            if (low.Contains("permission denied")) return L.T("failLogin");
+            if (low.Contains("could not resolve")) return L.T("failName");
+            if (low.Contains("timed out") || low.Contains("timeout, server")) return L.T(wasConnected ? "failLost" : "failTimeout");
+            if (low.Contains("connection refused")) return L.T("failRefused");
+            if (low.Contains("no route to host") || low.Contains("unreachable")) return L.T("failRoute");
+            if (low.Contains("host key verification failed")) return L.T("failKey");
+            if (low.Contains("no matching ")) return L.T("failAlgorithms");
+            if (low.Contains("connection reset") || low.Contains("connection closed by") || low.Contains("closed by remote host") || low.Contains("broken pipe")) return L.T("failLost");
+            return wasConnected ? null : L.T("failOther");
         }
 
         private long answeredAbs = -1;
@@ -203,7 +335,7 @@ namespace Switchsmith
             }
             if (Host.Kind == "ssh" && !hostKeyAsked && (HostKeyRx.IsMatch(lastLine) || HostKeyRx.IsMatch(t.TrimEnd())))
             {
-                hostKeyAsked = true;
+                hostKeyAsked = keyWaiting = true;
                 answeredAbs = curAbs;
                 string fp = "";
                 Match m = Regex.Match(t, @"key fingerprint is (\S+?)\.?\s");
@@ -241,6 +373,7 @@ namespace Switchsmith
                         enableSent++;
                         RawSend(EnableSecret + "\r");
                     }
+                    else if (!enabling) NeedsInput = true;
                     return;
                 }
                 string pw = Secret.Reveal(Host.Password);
@@ -278,20 +411,25 @@ namespace Switchsmith
             }
         }
 
-        private void ClearTail() { tail.Length = 0; }
-
         public void AnswerHostKey(bool trust)
         {
+            keyWaiting = false;
+            lastData = DateTime.Now;
             RawSend(trust ? "yes\r" : "no\r");
         }
 
         private void OnClosed(string reason)
         {
-            State = SessionState.Closed;
+            bool was = State == SessionState.Connected;
+            string raw = reason;
+            reason = Host.Kind == "telnet" ? ExplainTelnet(reason, tail.ToString(), was) : Explain(reason, tail.ToString(), was);
+            drops++;
+            NeedsInput = keyWaiting = false;
             CloseReason = reason;
+            State = SessionState.Closed;
             Banner(reason == null ? L.T("connectionClosed") : L.F("connectionClosedWhy", reason));
             lock (logGate) CloseLog();
-            Log.Info("Session closed: " + Host.Name + (reason == null ? "" : " (" + reason + ")"));
+            Log.Info("Session closed: " + Host.Name + (raw == null ? "" : " (" + raw + ")"));
             Raise();
         }
 
@@ -310,8 +448,9 @@ namespace Switchsmith
 
         public void UserSend(string s)
         {
-            if (busy) return;
+            if (Locked) return;
             Typed = true;
+            if (s.IndexOf('\r') >= 0) NeedsInput = false;
             RawSend(s);
         }
 
@@ -330,32 +469,37 @@ namespace Switchsmith
 
         public void Disconnect()
         {
-            ITransport t = transport;
-            transport = null;
-            if (t != null)
-            {
-                try { t.Dispose(); } catch { }
-            }
+            Cut();
+            NeedsInput = keyWaiting = false;
             if (State != SessionState.Closed)
             {
+                CloseReason = null;
                 State = SessionState.Closed;
+                Log.Info("Session closed: " + Host.Name);
                 Banner(L.T("connectionClosed"));
                 lock (logGate) CloseLog();
             }
             Raise();
         }
 
-        public void Reconnect()
+        private void Cut()
         {
-            Disconnect();
-            Start();
+            ITransport t;
+            lock (startGate)
+            {
+                NewTicket();
+                drops++;
+                t = transport;
+                transport = null;
+            }
+            Drop(t);
         }
+
+        public bool Dropped { get { return drops != busyDrops; } }
 
         public void Dispose()
         {
-            ITransport t = transport;
-            transport = null;
-            if (t != null) { try { t.Dispose(); } catch { } }
+            Cut();
             lock (logGate) CloseLog();
         }
 
@@ -364,6 +508,7 @@ namespace Switchsmith
         public void BeginBusy(string status)
         {
             turn.Wait();
+            busyDrops = drops;
             busy = true;
             stopRequested = false;
             Status = status;
@@ -406,6 +551,7 @@ namespace Switchsmith
         private void Check()
         {
             if (stopRequested) throw new StopException();
+            if (busy && Dropped) throw new InvalidOperationException(CloseReason ?? L.T("notConnected"));
             if (State == SessionState.Connecting && (DateTime.Now - Started).TotalSeconds < 120) return;
             if (!IsOpen) throw new InvalidOperationException(State == SessionState.Closed && CloseReason != null ? CloseReason : L.T("notConnected"));
         }
@@ -423,17 +569,24 @@ namespace Switchsmith
 
         public void WaitReady(int timeoutMs)
         {
-            DateTime end = DateTime.Now.AddMilliseconds(timeoutMs);
+            DateTime end = DateTime.Now.AddMilliseconds(timeoutMs), last = DateTime.Now.AddSeconds(120);
             bool nudged = false;
             while (true)
             {
                 Check();
+                if (NeedsInput)
+                {
+                    if (DateTime.Now > last) throw new TimeoutException(L.T("noPrompt"));
+                    end = DateTime.Now.AddMilliseconds(timeoutMs);
+                    Thread.Sleep(40);
+                    continue;
+                }
                 if (State == SessionState.Connected && AtPrompt && (DateTime.Now - lastData).TotalMilliseconds > 250)
                 {
                     if (!CursorLine.EndsWith(">") || !Host.AutoEnable || EnableSecret.Length == 0 || enableSent > 0 || (DateTime.Now - lastData).TotalMilliseconds > 2500)
                         return;
                 }
-                if (!nudged && State == SessionState.Connected && (DateTime.Now - lastData).TotalMilliseconds > 1500 && !AtPrompt)
+                if (!nudged && State == SessionState.Connected && (DateTime.Now - lastData).TotalMilliseconds > 1500 && !AtPrompt && !Asks(CursorLine))
                 {
                     nudged = true;
                     RawSend("\x15\r");

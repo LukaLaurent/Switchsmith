@@ -106,7 +106,7 @@ namespace Switchsmith
 
         private void OnTick(object sender, EventArgs e)
         {
-            if (session == null) return;
+            if (session == null || !Visible) return;
             long v = session.Term.Version;
             if (v != seenVersion)
             {
@@ -183,7 +183,7 @@ namespace Switchsmith
             if (sb < sa || (sb == sa && scb < sca)) { long t = sa; sa = sb; sb = t; int tc = sca; sca = scb; scb = tc; }
             bool showCursor = cursorVisible && session.State != SessionState.Closed && cursorAbs - top >= 0 && cursorAbs - top < rows;
             int cr = (int)(cursorAbs - top);
-            bool solidCursor = showCursor && Focused && blink && !session.Busy;
+            bool solidCursor = showCursor && Focused && blink && !session.Locked;
             List<Rectangle> underlines = null;
             List<Color> underlineColors = null;
             int defBg = Ref(tp.Bg);
@@ -452,7 +452,7 @@ namespace Switchsmith
 
         public void Paste()
         {
-            if (session == null || session.Busy) return;
+            if (session == null || session.Locked) return;
             string t;
             try { t = Clipboard.ContainsText() ? Clipboard.GetText() : ""; } catch { return; }
             if (t.Length == 0) return;
@@ -557,7 +557,7 @@ namespace Switchsmith
         private void Send(string s)
         {
             if (session == null) return;
-            if (session.Busy) { Native.MessageBeep(0); return; }
+            if (session.Locked) { Native.MessageBeep(0); return; }
             back = 0;
             if (hasSel && !selecting) { hasSel = false; Invalidate(); }
             blink = true;

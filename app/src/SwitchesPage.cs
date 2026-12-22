@@ -15,6 +15,7 @@ namespace Switchsmith
         private readonly ItemList list;
         private readonly Btn addBtn, folderBtn, listMore;
         private readonly SessionStrip strip;
+        private readonly Btn closeAll;
         private readonly Pane area;
         private Host selected;
         private Session active;
@@ -60,10 +61,13 @@ namespace Switchsmith
             };
             list.ItemClicked += delegate(object o, Point pt) { FolderRow f = o as FolderRow; if (f == null) return; if (OnArrow(f, pt)) ToggleFolder(f); else if (active != null || shownFolder != f.Path) OpenFolder(f); };
             list.CanDrag = delegate { return true; };
+            list.Multi = list.StartFromSelected = true;
+            list.Markable = delegate(object o) { return o is Host; };
+            list.MarksChanged += OnTreeMarks;
             list.Dropped += DropOn;
             list.BackgroundMenu += delegate(Point pt) { ListMenu(list, pt); };
             list.Activated += delegate(object o) { Host h = o as Host; if (h != null) Connect(h); else if (o is FolderRow) ToggleFolder((FolderRow)o); };
-            list.ContextRequested += delegate(object o, Point pt) { if (o is Host) HostMenu((Host)o, list, pt); else if (o is FolderRow) FolderMenu((FolderRow)o, pt); };
+            list.ContextRequested += delegate(object o, Point pt) { if (list.Marked.Count > 1) ManyMenu(list, pt); else if (o is Host) HostMenu((Host)o, list, pt); else if (o is FolderRow) FolderMenu((FolderRow)o, pt); };
             side.Controls.Add(list);
             addBtn = new Btn(L.T("addSwitch"), "add", BtnKind.Secondary, delegate { AddHost(); });
             side.Controls.Add(addBtn);
@@ -74,7 +78,12 @@ namespace Switchsmith
             strip = new SessionStrip();
             strip.Selected += delegate(Session s) { if (s == null) ShowOverview(); else ShowSession(s); };
             strip.CloseRequested += delegate(Session s) { CloseSession(s); };
+            strip.MenuRequested += TabMenu;
             Controls.Add(strip);
+            closeAll = new Btn(L.T("closeAll"), "close", BtnKind.Ghost, delegate { CloseSessions(Sessions.All, true); }).Small();
+            closeAll.Tip = L.T("closeAllTip");
+            closeAll.Visible = Sessions.All.Count > 0;
+            Controls.Add(closeAll);
             area = new Pane();
             area.BackColor = p.Bg;
             Controls.Add(area);
@@ -152,7 +161,10 @@ namespace Switchsmith
         {
             if (IsDisposed) return;
             strip.SetSessions(Sessions.All, active);
+            closeAll.Visible = Sessions.All.Count > 0;
+            Lay();
             list.Invalidate();
+            RefreshFolder();
             main.Deploy.SessionsChanged();
         }
 
@@ -173,7 +185,7 @@ namespace Switchsmith
             if (s.State == SessionState.Connected && !asked.Contains(s))
             {
                 Host h = Store.FindHost(s.Host.Id);
-                if (h != null && h.Ports.Count == 0 && !h.PortsAsked && !Program.Rendering && !s.Visual)
+                if (h != null && h.Ports.Count == 0 && !h.PortsAsked && !Program.Rendering && !s.Visual && !s.NoVisual)
                 {
                     asked.Add(s);
                     BeginInvoke((Action)delegate { AskPorts(s); });
@@ -201,7 +213,13 @@ namespace Switchsmith
             addBtn.Location = new Point(pad, Height - pad - addBtn.Height);
             list.Bounds = new Rectangle(pad - D(6), search.Bottom + D(12), sw - pad + D(4) - D(8), addBtn.Top - search.Bottom - D(24));
             int x = sw;
-            strip.Bounds = new Rectangle(x, pad - D(2), Width - x - pad, D(44));
+            int room = Width - x - pad;
+            if (Sessions.All.Count > 0)
+            {
+                room -= closeAll.Width + D(8);
+                closeAll.Location = new Point(Width - pad - closeAll.Width, pad - D(2) + (D(44) - closeAll.Height) / 2);
+            }
+            strip.Bounds = new Rectangle(x, pad - D(2), room, D(44));
             area.Bounds = new Rectangle(x, strip.Bottom + D(10), Width - x - pad, Height - strip.Bottom - D(10) - pad);
             LayArea();
         }
@@ -223,7 +241,7 @@ namespace Switchsmith
 
         public static string KindName(Host h)
         {
-            return h.IsRdp ? L.T("kindRdp") : h.Kind == "serial" ? L.T("kindSerial") : h.Kind == "demo" ? L.T("kindDemo") : "SSH";
+            return h.IsRdp ? L.T("kindRdp") : h.Kind == "serial" ? L.T("kindSerial") : h.Kind == "demo" ? L.T("kindDemo") : h.Kind == "telnet" ? h.Raw ? L.T("kindRaw") : "Telnet" : "SSH";
         }
 
         public static string KindIcon(Host h)
@@ -253,6 +271,8 @@ namespace Switchsmith
             visual = null;
             folderCard = null;
             folderList = null;
+            moveMany = deleteMany = null;
+            picked = false;
             shownFolder = null;
             toolbar = busyBar = null;
             remote = null;
@@ -287,6 +307,7 @@ namespace Switchsmith
             Palette p = Theme.P;
             Pane c = overview.Content;
             Host h = selected;
+            if (list.Marked.Count > 1) { BuildPicked(c); return; }
             if (folder != null && Store.FindFolder(folder) == null) folder = null;
             if (folder != null) { BuildFolder(c); return; }
             if (h == null)
@@ -349,6 +370,8 @@ namespace Switchsmith
                 }
                 if (folderCard != null)
                 {
+                    deleteMany.Location = new Point(w - D(16) - deleteMany.Width, D(18));
+                    moveMany.Location = new Point(deleteMany.Left - D(6) - moveMany.Width, D(18));
                     int full = folderCard.HeaderHeight + D(6) + folderList.Total + D(14);
                     folderCard.Bounds = new Rectangle(0, 0, w, Math.Min(full, area.Height));
                     folderList.Bounds = new Rectangle(D(12), folderCard.HeaderHeight + D(6), w - D(24), folderCard.Height - folderCard.HeaderHeight - D(20));
@@ -456,7 +479,7 @@ namespace Switchsmith
             toolbar.Controls.Add(connBtn);
             toolbar.Controls.Add(moreBtn);
             viewPick = new Segmented(new[] { L.T("viewVisual"), L.T("viewConsole") }, new[] { "grid_view", "terminal" }, s.Visual ? 0 : 1);
-            viewPick.Changed += delegate { s.ConsoleForLogin = false; SetView(viewPick.SelectedIndex == 0); };
+            viewPick.Changed += delegate { s.ConsoleForLogin = s.NoVisual = false; visual.Forget(); SetView(viewPick.SelectedIndex == 0); };
             toolbar.Controls.Add(viewPick);
             termPanel.Controls.Add(toolbar);
 
@@ -526,12 +549,40 @@ namespace Switchsmith
             }
         }
 
+        private void WatchPrompts()
+        {
+            foreach (Session s in Sessions.All)
+            {
+                if (s.Host.IsRdp || !s.LostPrompt) continue;
+                s.AcceptPrompt();
+                if (!s.NoVisual) FallBack(s, L.T("noPrompt"));
+            }
+        }
+
+        internal void FallBack(Session s, string why)
+        {
+            bool shown = s.Visual;
+            s.NoVisual = true;
+            s.Visual = s.ConsoleForLogin = false;
+            Log.Warn("Visual view not available on " + s.Host.Name + ", console shown: " + why);
+            if (s != active || termPanel == null || !shown) return;
+            SetView(false);
+            main.Notify(L.T("visualFailed"), "info");
+        }
+
         private void RefreshSessionUi()
         {
+            WatchPrompts();
             if (active == null || termPanel == null) return;
             CheckLogin();
             UpdateToolbar();
-            if (active.Visual) visual.Sync();
+            if (!active.Visual) return;
+            try { visual.Sync(); }
+            catch (Exception ex)
+            {
+                Log.Error("Visual view: " + ex);
+                FallBack(active, ex.Message);
+            }
         }
 
         private string lastToolbarKey;
@@ -600,7 +651,7 @@ namespace Switchsmith
                 ThemedMenu.Item(m, L.T("copyAll"), "file_copy", delegate { term.CopyAll(); main.Notify(L.T("copied"), "ok"); });
                 ThemedMenu.Item(m, L.T("paste"), "content_paste", delegate { term.Paste(); });
                 ThemedMenu.Item(m, L.T("clearScreen"), "clear_all", delegate { active.Term.Clear(); });
-                if (active.Host.Kind == "serial") ThemedMenu.Item(m, L.T("sendBreak"), "bolt", delegate { active.SendBreak(); });
+                if (active.Host.Kind == "serial" || (active.Host.Kind == "telnet" && !active.Host.Raw)) ThemedMenu.Item(m, L.T("sendBreak"), "bolt", delegate { active.SendBreak(); });
                 m.Items.Add(new ToolStripSeparator());
             }
             ThemedMenu.Item(m, L.T("backupConfig"), "backup", delegate { Backup(selected); }).Enabled = idle;
@@ -616,13 +667,68 @@ namespace Switchsmith
         private void CloseSession(Session s)
         {
             if (s == null) return;
-            if (s.Busy)
+            if (s.Writing)
             {
                 main.Notify(L.T("busyWait"), "warn");
                 return;
             }
             Sessions.Close(s);
             if (active == s) ShowOverview();
+        }
+
+        private void CloseSessions(List<Session> which, bool all)
+        {
+            List<Session> free = new List<Session>(which);
+            int kept = free.RemoveAll(delegate(Session s) { return s.Writing; });
+            int live = free.FindAll(delegate(Session s) { return s.State != SessionState.Closed; }).Count;
+            if (free.Count == 0) { if (kept > 0) main.Notify(L.T("busyWait"), "warn"); return; }
+            if (live > 0 && !Program.Rendering && !Dialogs.Ask(main, L.T(all ? "closeAllTitle" : "closeOthersTitle"), live == 1 ? L.T("closeOneText") : L.F("closeManyText", live), L.T("closeWord"), L.T("cancel"), "link_off", true)) return;
+            bool shown = active != null && free.Contains(active);
+            foreach (Session s in free) if (!s.Writing && Sessions.All.Contains(s)) Sessions.Close(s);
+            if (shown) ShowOverview();
+            if (kept > 0) main.Notify(L.T("closeKept"), "warn");
+        }
+
+        private void Reconnect(Session s)
+        {
+            if (s.Writing) { main.Notify(L.T("busyWait"), "warn"); return; }
+            Sessions.Restart(s);
+            if (s != active) return;
+            if (s.Host.IsRdp) ShowRemote(s);
+            else ShowSession(s);
+        }
+
+        private void Disconnect(Session s)
+        {
+            if (s.Writing) { main.Notify(L.T("busyWait"), "warn"); return; }
+            if (s.Host.IsRdp) main.Deck.For(s).Stop();
+            else s.Disconnect();
+        }
+
+        internal static ContextMenuStrip LastMenu;
+
+        private void TabMenu(Session s, Point pt)
+        {
+            ContextMenuStrip m = ThemedMenu.Make();
+            bool open = s.State != SessionState.Closed;
+            Host h = Store.FindHost(s.Host.Id);
+            ThemedMenu.Item(m, L.T("reconnect"), "refresh", delegate { Reconnect(s); }).Enabled = !s.Writing;
+            ThemedMenu.Item(m, L.T("disconnect"), "link_off", delegate { Disconnect(s); }).Enabled = open && !s.Writing;
+            if (s.Host.IsRdp) ThemedMenu.Item(m, L.T("fullScreen"), "crop_square", delegate { ShowSession(s); main.Deck.For(s).GoFull(); }).Enabled = s.State == SessionState.Connected;
+            else if (h != null)
+            {
+                m.Items.Add(new ToolStripSeparator());
+                ThemedMenu.Item(m, L.T("deployHere"), "rocket_launch", delegate { main.Deploy.Prepare(h, null, null); main.SelectTab(1); });
+                ThemedMenu.Item(m, L.T("backupConfig"), "backup", delegate { Backup(h); }).Enabled = !s.Busy;
+            }
+            m.Items.Add(new ToolStripSeparator());
+            if (h != null) ThemedMenu.Item(m, L.T("edit"), "edit", delegate { EditHost(h); }).Enabled = !s.Writing;
+            ThemedMenu.Item(m, L.T("closeWord"), "close", delegate { CloseSession(s); }).Enabled = !s.Writing;
+            List<Session> others = Sessions.All.FindAll(delegate(Session x) { return x != s; });
+            if (others.Count > 0) ThemedMenu.Item(m, L.T("closeOthers"), "close", delegate { CloseSessions(others, false); });
+            m.Closed += delegate { BeginInvoke((Action)m.Dispose); };
+            LastMenu = m;
+            m.Show(strip, pt);
         }
 
         public void Connect(Host h)
@@ -741,6 +847,7 @@ namespace Switchsmith
             m.Items.Add(new ToolStripSeparator());
             ThemedMenu.Item(m, L.T("edit"), "edit", delegate { EditHost(h); });
             ThemedMenu.Item(m, L.T("duplicate"), "content_copy", delegate { Duplicate(h); });
+            ThemedMenu.Item(m, L.T("moveTo"), "folder_open", delegate { MoveHosts(new List<Host> { h }); });
             m.Items.Add(new ToolStripSeparator());
             ToolStripMenuItem del = ThemedMenu.Item(m, L.T("delete"), "delete", delegate { DeleteHost(h); });
             del.Tag = "danger";
@@ -800,6 +907,7 @@ namespace Switchsmith
 
         private void DeleteHost(Host h)
         {
+            if (AnyBusy(new List<Host> { h })) return;
             if (!Dialogs.Ask(main, L.T(h.IsRdp ? "deleteRdp" : "deleteSwitch"), L.F(h.IsRdp ? "deleteRdpText" : "deleteSwitchText", h.Name), L.T("delete"), L.T("cancel"), "delete", true)) return;
             Forget(h);
             Store.SaveHosts();
@@ -895,6 +1003,11 @@ namespace Switchsmith
         public Session Active;
         public event Action<Session> Selected;
         public event Action<Session> CloseRequested;
+        public event Action<Session, Point> MenuRequested;
+        private readonly List<Session> hidden = new List<Session>();
+        private Rectangle more = Rectangle.Empty;
+        private bool overMore;
+        private int first;
         private readonly List<KeyValuePair<Rectangle, Session>> tabs = new List<KeyValuePair<Rectangle, Session>>();
         private int hover = -2;
         private bool hoverClose;
@@ -905,7 +1018,7 @@ namespace Switchsmith
             Cursor = Cursors.Default;
             tick = new System.Windows.Forms.Timer();
             tick.Interval = 400;
-            tick.Tick += delegate { Invalidate(); };
+            tick.Tick += delegate { if (sessions.Exists(delegate(Session s) { return s.Busy; })) Invalidate(); };
             tick.Start();
         }
 
@@ -926,13 +1039,32 @@ namespace Switchsmith
             tabs.Add(new KeyValuePair<Rectangle, Session>(new Rectangle(x, 0, ow, Height), null));
             x += ow + D(6);
             int avail = Width - x;
-            int each = sessions.Count == 0 ? 0 : Math.Min(D(230), Math.Max(D(110), avail / Math.Max(1, sessions.Count) - D(6)));
-            foreach (Session s in sessions)
+            hidden.Clear();
+            more = Rectangle.Empty;
+            int fit = Math.Max(1, (avail + D(6)) / D(140));
+            int start = 0, count = sessions.Count;
+            if (count > fit)
             {
+                avail -= D(66);
+                fit = Math.Max(1, (avail + D(6)) / D(140));
+                int act = Active == null ? -1 : sessions.IndexOf(Active);
+                if (act >= 0 && act < first) first = act;
+                if (act >= first + fit) first = act - fit + 1;
+                first = Math.Max(0, Math.Min(first, count - fit));
+                start = first;
+                count = fit;
+            }
+            else first = 0;
+            int each = count == 0 ? 0 : Math.Min(D(230), Math.Max(D(60), (avail + D(6)) / count - D(6)));
+            for (int i = 0; i < sessions.Count; i++)
+            {
+                Session s = sessions[i];
+                if (i < start || i >= start + count) { hidden.Add(s); continue; }
                 int w = Math.Min(each, Ui.Measure(s.Host.Name, f).Width + D(70));
                 tabs.Add(new KeyValuePair<Rectangle, Session>(new Rectangle(x, 0, w, Height), s));
                 x += w + D(6);
             }
+            if (hidden.Count > 0) more = new Rectangle(x, 0, D(60), Height);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -973,6 +1105,35 @@ namespace Switchsmith
                     Icons.Draw(g, "close", cb, hv && hoverClose ? p.Text : p.Faint, 16 * Sc, false);
                 }
             }
+            if (more.IsEmpty) return;
+            if (overMore) Ui.FillRound(g, new RectangleF(more.X + 0.5f, more.Y + 0.5f, more.Width - 1, more.Height - 1), 10 * Sc, p.HoverFill);
+            Ui.Text(g, "+" + hidden.Count, f, new Rectangle(more.X + D(10), more.Y, more.Width - D(30), more.Height), p.Muted, Ui.Left);
+            Icons.Draw(g, "expand_more", new RectangleF(more.Right - D(26), more.Y, D(18), more.Height), p.Muted, 17 * Sc, false);
+        }
+
+        internal bool Shows(Session s) { return tabs.Exists(delegate(KeyValuePair<Rectangle, Session> t) { return t.Value == s && t.Key.Right <= Width; }); }
+
+        internal int TabX(Session s) { return tabs.Find(delegate(KeyValuePair<Rectangle, Session> t) { return t.Value == s; }).Key.X + D(30); }
+
+        private void ShowHidden()
+        {
+            ContextMenuStrip m = ThemedMenu.Make();
+            m.MaximumSize = new Size(D(420), D(460));
+            foreach (Session s in hidden)
+            {
+                Session one = s;
+                ThemedMenu.Item(m, s.Host.Name, SwitchesPage.KindIcon(s.Host), delegate { Pick(one); });
+            }
+            m.Closed += delegate { BeginInvoke((Action)m.Dispose); };
+            m.Show(this, new Point(more.X, Height + D(2)));
+        }
+
+        private void Pick(Session s)
+        {
+            Active = s;
+            Invalidate();
+            Action<Session> h = Selected;
+            if (h != null) h(s);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -985,20 +1146,23 @@ namespace Switchsmith
                 h = i;
                 hc = tabs[i].Value != null && e.X > tabs[i].Key.Right - D(34);
             }
-            if (h != hover || hc != hoverClose) { hover = h; hoverClose = hc; Invalidate(); }
-            Cursor = h >= 0 ? Cursors.Hand : Cursors.Default;
+            bool om = more.Contains(e.Location);
+            if (h != hover || hc != hoverClose || om != overMore) { hover = h; hoverClose = hc; overMore = om; Invalidate(); }
+            Cursor = h >= 0 || om ? Cursors.Hand : Cursors.Default;
             base.OnMouseMove(e);
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             hover = -2;
+            overMore = false;
             base.OnMouseLeave(e);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (more.Contains(e.Location)) { ShowHidden(); return; }
             for (int i = 0; i < tabs.Count; i++)
             {
                 if (!tabs[i].Key.Contains(e.Location)) continue;
@@ -1009,11 +1173,13 @@ namespace Switchsmith
                     if (c != null) c(s);
                     return;
                 }
-                if (e.Button != MouseButtons.Left) return;
-                Active = s;
-                Invalidate();
-                Action<Session> h = Selected;
-                if (h != null) h(s);
+                if (s != null && e.Button == MouseButtons.Right)
+                {
+                    Action<Session, Point> menu = MenuRequested;
+                    if (menu != null) menu(s, e.Location);
+                    return;
+                }
+                if (e.Button == MouseButtons.Left) Pick(s);
                 return;
             }
         }

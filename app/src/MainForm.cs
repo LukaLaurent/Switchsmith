@@ -460,10 +460,10 @@ namespace Switchsmith
         {
             Graphics g = e.Graphics;
             Palette p = Theme.P;
-            g.Clear(p.Bg);
+            Color bg = p.Dark ? Theme.C(0x2A3038) : Theme.Charcoal;
+            g.Clear(bg);
             Icons.Smooth(g);
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Color bg = p.Dark ? Theme.C(0x2A3038) : Theme.Charcoal;
             Ui.FillRound(g, r, 12 * Sc, bg);
             Color ic = kind == "error" ? p.Danger : kind == "warn" ? p.Warning : kind == "info" ? Theme.C(0x93BFC4) : p.Success;
             Icons.Draw(g, kind == "error" ? "error" : kind == "warn" ? "warning" : kind == "info" ? "info" : "check_circle", new RectangleF(D(14), 0, D(24), Height), ic, 21 * Sc, true);

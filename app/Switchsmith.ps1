@@ -680,7 +680,7 @@ namespace Switchsmith
                 TextField enable = new TextField(Secret.Reveal(h.Enable), L.T("phSame"), "key", true, false);
                 Place(0, "fieldEnable", enable);
                 save.Add(delegate { h.Enable = Secret.Protect(enable.Text); });
-                if (kind == "ssh") Ssh2(h); else Serial(h);
+                if (kind == "ssh") Ssh2(h); else if (kind == "telnet") Telnet(h); else Serial(h);
             }
             Height = HeaderH + FooterH + y + Ui.D(8);
             AddButton(L.T("cancel"), null, BtnKind.Secondary, DialogResult.Cancel);
@@ -778,10 +778,24 @@ namespace Switchsmith
             Next();
             Label note = AddLabel(Body, L.T("sshNote"), Ui.D(24), y - Ui.D(6), Ui.D(572), false);
             y = note.Bottom + Ui.D(14);
+            Times(h);
+            Flag("compression", h.Compression, delegate(bool v) { h.Compression = v; });
+        }
+
+        private void Times(Host h)
+        {
             Pick(0, "fieldTimeout", h.Timeout.ToString(), delegate(string v) { h.Timeout = int.Parse(v); }, Seconds(false, h.Timeout, 5, 12, 30, 60));
             Pick(1, "fieldAlive", h.KeepAlive.ToString(), delegate(string v) { h.KeepAlive = int.Parse(v); }, Seconds(true, h.KeepAlive, 10, 30, 60, 300));
             Next();
-            Flag("compression", h.Compression, delegate(bool v) { h.Compression = v; });
+        }
+
+        private void Telnet(Host h)
+        {
+            Next();
+            Times(h);
+            Flag("rawTcp", h.Raw, delegate(bool v) { h.Raw = v; });
+            Label note = AddLabel(Body, L.T("rawNote"), Ui.D(24), y - Ui.D(6), Ui.D(572), false);
+            y = note.Bottom + Ui.D(14);
         }
 
         private void Serial(Host h)
@@ -3514,6 +3528,7 @@ namespace Switchsmith
         public void Run()
         {
             s.BeginBusy(L.T("deploying"));
+            s.Writing = true;
             s.BeginTranscript();
             inConfig = false;
             try
@@ -3641,6 +3656,7 @@ namespace Switchsmith
                 if (plan.Backup && !plan.Global) Entry.CanGoBack = Entry.Results.Exists(delegate(PortResult r) { return r.Touched && r.Kept; });
                 Entry.Transcript = s.EndTranscript();
                 Entry.Time = DateTime.Now;
+                s.Writing = false;
                 s.EndBusy();
                 Log.Info("Deploy " + Entry.TemplateName + " on " + Entry.HostName + ": " + Entry.Overall + " (" + plan.Ports.Count + " ports)");
             }
@@ -3766,7 +3782,7 @@ namespace Switchsmith
 
         private void SafeExit()
         {
-            if (!inConfig) return;
+            if (!inConfig || s.Dropped) return;
             try
             {
                 s.RawSend("\x1a");
@@ -5594,6 +5610,7 @@ namespace Switchsmith
         private Btn more;
         private Label userLabel, passLabel, passHint, portsLabel, portsHint;
         private int passX, userX;
+        private string lastKind;
         public Host Result;
 
         public HostDialog(Host source) : this(source, "") { }
@@ -5656,8 +5673,8 @@ namespace Switchsmith
             c.Controls.Add(folder);
             y += D(80);
             Caption(c, L.T("fieldKind"), L0, y);
-            int sel = host.Kind == "serial" ? 1 : host.IsRdp ? 2 : host.Kind == "demo" ? 3 : 0;
-            kind = new Segmented(new[] { "SSH", L.T("kindSerial"), L.T("kindRdp"), L.T("kindDemo") }, new[] { "lan", "usb", "computer", "science" }, sel);
+            int sel = Math.Max(0, Array.IndexOf(Kinds, host.Kind));
+            kind = new Segmented(new[] { "SSH", "Telnet", L.T("kindSerial"), L.T("kindRdp"), L.T("kindDemo") }, sel);
             kind.Location = new Point(L0, y + D(24));
             kind.Changed += delegate { ShowKind(); };
             c.Controls.Add(kind);
@@ -5704,7 +5721,7 @@ namespace Switchsmith
             user = Field(c, L.T("fieldUser"), host.Username, "admin", "person", false, false, L0, y, half);
             userLabel = (Label)c.Controls[c.Controls.Count - 2];
             string pw = Secret.Reveal(host.Password);
-            if (pw.Length == 0 && host.AutoEnable && host.Kind != "ssh")
+            if (pw.Length == 0 && host.AutoEnable && (host.Kind == "serial" || host.Kind == "demo"))
             {
                 pw = Secret.Reveal(host.Enable);
                 host.Enable = "";
@@ -5739,27 +5756,33 @@ namespace Switchsmith
             c.Controls.Add(rdpPane);
             y += D(68);
             portsHint = Hint(c, L.T("portsFieldHint"), L0, y, W);
+            lastKind = KindValue;
             ShowKind();
         }
 
-        private string KindValue { get { return kind.SelectedIndex == 1 ? "serial" : kind.SelectedIndex == 2 ? "rdp" : kind.SelectedIndex == 3 ? "demo" : "ssh"; } }
+        private static readonly string[] Kinds = { "ssh", "telnet", "serial", "rdp", "demo" };
+
+        private string KindValue { get { return Kinds[kind.SelectedIndex]; } }
+
+        private static bool Networked(string k) { return k == "ssh" || k == "telnet" || k == "rdp"; }
 
         private void ShowKind()
         {
             string k = KindValue;
-            sshPane.Visible = k == "ssh" || k == "rdp";
+            sshPane.Visible = Networked(k);
             rdpPane.Visible = k == "rdp";
             ports.Visible = portsLabel.Visible = portsHint.Visible = k != "rdp";
             more.Visible = k != "demo";
-            if (k == "rdp" && port.Text.Trim() == "22") port.Text = "3389";
-            else if (k == "ssh" && port.Text.Trim() == "3389") port.Text = "22";
+            string at = port.Text.Trim();
+            if (Networked(k) && (at == "22" || at == "23" || at == "3389") && k != lastKind) port.Text = Host.DefaultPort(k).ToString();
+            if (Networked(k)) lastKind = k;
             serialPane.Visible = k == "serial";
             demoPane.Visible = k == "demo";
             user.Visible = userLabel.Visible = k != "demo";
             int px = k == "demo" ? userX : passX;
             pass.Left = px;
             passLabel.Left = px;
-            passHint.Text = L.T(k == "demo" ? "demoPasswordHint" : k == "rdp" ? "rdpPasswordHint" : "passwordHint");
+            passHint.Text = L.T(k == "demo" ? "demoPasswordHint" : k == "rdp" ? "rdpPasswordHint" : k == "telnet" ? "telnetPasswordHint" : "passwordHint");
         }
 
         private void Advanced()
@@ -5773,7 +5796,7 @@ namespace Switchsmith
             if (name.Text.Trim().Length == 0) { name.Error = true; name.Invalidate(); ok = false; }
             string k = KindValue;
             int portNo = 22;
-            if (k == "ssh" || k == "rdp")
+            if (Networked(k))
             {
                 if (address.Text.Trim().Length == 0 || address.Text.Trim().Contains(" ")) { address.Error = true; address.Invalidate(); ok = false; }
                 if (!int.TryParse(port.Text.Trim(), out portNo) || portNo < 1 || portNo > 65535) { port.Error = true; port.Invalidate(); ok = false; }
@@ -5794,6 +5817,7 @@ namespace Switchsmith
             host.Kind = k;
             host.Address = address.Text.Trim();
             host.Port = portNo;
+            if (k != "telnet") host.Raw = false;
             host.Legacy = true;
             host.ComPort = com.Value as string ?? "COM1";
             host.Baud = baud.Value is int ? (int)baud.Value : 9600;
@@ -7564,6 +7588,43 @@ namespace Switchsmith
             { "deployHere", new[] { "Deploy here", "Déployer ici" } },
             { "sendBreak", new[] { "Send break", "Envoyer un break" } },
             { "openSessionLogs", new[] { "Open session logs", "Ouvrir les journaux de session" } },
+            { "moveTo", new[] { "Move to a folder", "Déplacer vers un dossier" } },
+            { "moveWord", new[] { "Move", "Déplacer" } },
+            { "moveOneTitle", new[] { "Move {0}", "Déplacer {0}" } },
+            { "moveManyTitle", new[] { "Move {0} connections", "Déplacer {0} connexions" } },
+            { "movedOne", new[] { "{0} moved: {1}", "{0} déplacé : {1}" } },
+            { "movedMany", new[] { "{0} moved: {1}", "{0} déplacés : {1}" } },
+            { "pickedSwitches", new[] { "{0} switches selected", "{0} switchs sélectionnés" } },
+            { "pickedConnections", new[] { "{0} connections selected", "{0} connexions sélectionnées" } },
+            { "markedCount", new[] { "Selected: {0}", "Sélection : {0}" } },
+            { "exportPicked", new[] { "Export the selection", "Exporter la sélection" } },
+            { "deleteManyTitle", new[] { "Delete these {0} connections?", "Supprimer ces {0} connexions ?" } },
+            { "deleteManyText", new[] { "They will be removed from Switchsmith with their saved ports, and disconnected if they are open. Nothing changes on the switches or computers themselves.", "Elles seront retirées de Switchsmith avec leurs ports enregistrés, et déconnectées si elles sont ouvertes. Rien ne change sur les switchs ou les ordinateurs." } },
+            { "deletedMany", new[] { "{0} connections deleted", "{0} connexions supprimées" } },
+            { "closeAll", new[] { "Close all", "Tout fermer" } },
+            { "closeAllTip", new[] { "Close all the connections", "Fermer toutes les connexions" } },
+            { "closeWord", new[] { "Close", "Fermer" } },
+            { "closeOthers", new[] { "Close the others", "Fermer les autres" } },
+            { "closeAllTitle", new[] { "Close all the connections?", "Fermer toutes les connexions ?" } },
+            { "closeOthersTitle", new[] { "Close the other connections?", "Fermer les autres connexions ?" } },
+            { "closeOneText", new[] { "1 connection is still open. It will be disconnected.", "1 connexion est encore ouverte. Elle sera déconnectée." } },
+            { "closeManyText", new[] { "{0} connections are still open. They will be disconnected.", "{0} connexions sont encore ouvertes. Elles seront déconnectées." } },
+            { "closeKept", new[] { "A switch is still being configured, its connection stays open", "Un switch est en cours de configuration, sa connexion reste ouverte" } },
+            { "visualFailed", new[] { "Visual view not available here, console opened instead", "Vue visuelle indisponible ici, console ouverte à la place" } },
+            { "comBusy", new[] { "{0} is already used by another program.", "{0} est déjà utilisé par un autre programme." } },
+            { "comMissing", new[] { "{0} was not found. Check that the cable is plugged in.", "{0} est introuvable. Vérifie que le câble est branché." } },
+            { "failLogin", new[] { "The username or password was refused.", "Le nom d'utilisateur ou le mot de passe a été refusé." } },
+            { "failName", new[] { "This name was not found on the network. Check the address.", "Ce nom est introuvable sur le réseau. Vérifie l'adresse." } },
+            { "failTimeout", new[] { "No answer from this address. Check that it is right and that the switch is reachable.", "Aucune réponse à cette adresse. Vérifie qu'elle est correcte et que le switch est joignable." } },
+            { "failRefused", new[] { "The switch refused the connection. SSH may be turned off, or on another port.", "Le switch a refusé la connexion. SSH est peut-être désactivé, ou sur un autre port." } },
+            { "failRefusedPort", new[] { "The connection was refused. Telnet may be turned off, or on another port.", "La connexion a été refusée. Telnet est peut-être désactivé, ou sur un autre port." } },
+            { "failRoute", new[] { "This address cannot be reached from this PC.", "Cette adresse n'est pas joignable depuis ce PC." } },
+            { "failKey", new[] { "The key of the switch was not accepted.", "La clé du switch n'a pas été acceptée." } },
+            { "failAlgorithms", new[] { "The switch and this PC share no encryption method. Try Automatic in the advanced options.", "Le switch et ce PC n'ont aucune méthode de chiffrement commune. Essaie Automatique dans les options avancées." } },
+            { "failLost", new[] { "The connection was lost.", "La connexion a été perdue." } },
+            { "failOther", new[] { "The connection failed. The console shows the details.", "La connexion a échoué. La console donne les détails." } },
+            { "saveFailed", new[] { "Could not save your changes. Check the free space on the disk.", "Impossible d'enregistrer. Vérifie l'espace libre sur le disque." } },
+            { "restoredCopy", new[] { "A damaged file was replaced with its previous copy", "Un fichier abîmé a été remplacé par sa copie précédente" } },
             { "closeSession", new[] { "Close this session", "Fermer la session" } },
             { "busyWait", new[] { "Switchsmith is still typing on this switch. Wait or stop it first.", "Switchsmith écrit encore sur ce switch. Attends ou arrête-le." } },
             { "stateConnected", new[] { "Connected", "Connecté" } },
@@ -7839,6 +7900,7 @@ namespace Switchsmith
             { "fieldPorts", new[] { "Ports", "Ports" } },
             { "portsFieldHint", new[] { "Ranges work, like Gi1/0/1-48, Te1/1/1-4. Leave empty and Switchsmith offers to read them on the first connection.", "Les plages marchent, comme Gi1/0/1-48, Te1/1/1-4. Laisse vide et Switchsmith proposera de les lire à la première connexion." } },
             { "passwordHint", new[] { "Also used as the enable secret.", "Sert aussi de mot de passe enable." } },
+            { "telnetPasswordHint", new[] { "Also the enable secret. Telnet does not encrypt it: prefer SSH when you can.", "Sert aussi de mot de passe enable. Non chiffré en Telnet : préfère SSH." } },
             { "demoPasswordHint", new[] { "Enable secret of the lab switch. The default is cisco.", "Mot de passe enable du switch de test. Par défaut : cisco." } },
             { "setData", new[] { "Switches and templates", "Switchs et modèles" } },
             { "exportTitle", new[] { "Export the list ({0})", "Exporter la liste ({0})" } },
@@ -7887,7 +7949,7 @@ namespace Switchsmith
 
             { "version", new[] { "Version {0}", "Version {0}" } },
             { "about", new[] { "Connect to your Cisco switches and push saved port templates in a few clicks.", "Connecte-toi à tes switchs Cisco et déploie des modèles de port en quelques clics." } },
-            { "feat1", new[] { "SSH, serial console and a lab switch for practice", "SSH, console série et un switch de test pour s'entraîner" } },
+            { "feat1", new[] { "SSH, Telnet, serial console and a lab switch for practice", "SSH, Telnet, console série et un switch de test pour s'entraîner" } },
             { "feat2", new[] { "A terminal with copy on select and right-click paste", "Un terminal avec copie à la sélection et collage au clic droit" } },
             { "feat3", new[] { "Port templates you write once and reuse", "Des modèles de port écrits une fois et réutilisés" } },
             { "feat4", new[] { "Deploy on a range of ports or one port at a time", "Déploiement sur une plage de ports ou port par port" } },
@@ -7932,6 +7994,9 @@ namespace Switchsmith
             { "fieldAlive", new[] { "Keep alive", "Maintien de connexion" } },
             { "seconds", new[] { "{0} seconds", "{0} secondes" } },
             { "off", new[] { "Off", "Désactivé" } },
+            { "kindRaw", new[] { "Raw TCP", "TCP brut" } },
+            { "rawTcp", new[] { "Raw TCP", "TCP brut" } },
+            { "rawNote", new[] { "Sends only what you type, without the Telnet commands. For serial to network adapters.", "Envoie seulement ce que tu tapes, sans les commandes Telnet. Pour les adaptateurs série vers réseau." } },
             { "compression", new[] { "Compress the traffic", "Compresser les échanges" } },
             { "fieldDataBits", new[] { "Data bits", "Bits de données" } },
             { "fieldParity", new[] { "Parity", "Parité" } },
@@ -8264,6 +8329,13 @@ namespace Switchsmith
         private Point pressAt = new Point(-1, -1);
         private int pressClicks;
         private bool moving;
+        public bool Multi, StartFromSelected;
+        public Func<object, bool> Markable;
+        public readonly List<object> Marked = new List<object>();
+        public event Action MarksChanged;
+        private object anchor;
+        private bool keepMarks;
+        internal static Keys Held;
 
         public ItemList()
         {
@@ -8283,11 +8355,62 @@ namespace Switchsmith
             }
         }
 
+        private void RaiseMarks()
+        {
+            Invalidate();
+            Action h = MarksChanged;
+            if (h != null) h();
+        }
+
+        public void ClearMarks()
+        {
+            anchor = null;
+            if (Marked.Count == 0) return;
+            Marked.Clear();
+            RaiseMarks();
+        }
+
+        private bool CanMark(object o) { return Selectable(o) && (Markable == null || Markable(o)); }
+
+        private bool Mark(int h, Keys keys)
+        {
+            object item = Items[h];
+            if (!Multi || (keys & (Keys.Control | Keys.Shift)) == 0 || !CanMark(item)) return false;
+            if (Marked.Count == 0)
+            {
+                object now = StartFromSelected ? SelectedItem : null;
+                if (now != null && now != item && CanMark(now)) { Marked.Add(now); anchor = now; }
+            }
+            int from = anchor == null ? -1 : Items.IndexOf(anchor);
+            if ((keys & Keys.Shift) != 0 && from >= 0)
+            {
+                if ((keys & Keys.Control) == 0) Marked.Clear();
+                for (int i = Math.Min(from, h); i <= Math.Max(from, h); i++)
+                    if (CanMark(Items[i]) && !Marked.Contains(Items[i])) Marked.Add(Items[i]);
+            }
+            else
+            {
+                if (!Marked.Remove(item)) Marked.Add(item);
+                anchor = item;
+            }
+            RaiseMarks();
+            return true;
+        }
+
+        public void MarkAll()
+        {
+            Marked.Clear();
+            foreach (object o in Items) if (CanMark(o)) Marked.Add(o);
+            RaiseMarks();
+        }
+
         public object SelectedItem { get { return selected >= 0 && selected < Items.Count ? Items[selected] : null; } }
 
         public void SelectItem(object item)
         {
             selected = item == null ? -1 : Items.IndexOf(item);
+            Marked.Clear();
+            anchor = null;
             EnsureVisible(selected);
             Invalidate();
         }
@@ -8296,6 +8419,11 @@ namespace Switchsmith
         {
             Items.Clear();
             Items.AddRange(items);
+            if (Marked.Count > 0)
+            {
+                HashSet<object> here = new HashSet<object>(Items);
+                Marked.RemoveAll(delegate(object o) { return !here.Contains(o); });
+            }
             selected = keepSelected == null ? -1 : Items.IndexOf(keepSelected);
             Clamp();
             Invalidate();
@@ -8436,6 +8564,16 @@ namespace Switchsmith
                 return;
             }
             object item = Items[h];
+            if (e.Button == MouseButtons.Left && Mark(h, ModifierKeys | Held)) return;
+            bool among = Marked.Count > 1 && Marked.Contains(item);
+            if (among && e.Button == MouseButtons.Right)
+            {
+                Action<object, Point> many = ContextRequested;
+                if (many != null) many(item, e.Location);
+                return;
+            }
+            if (!among && Marked.Count > 0) { ClearMarks(); selected = -1; }
+            keepMarks = among;
             if (e.Button == MouseButtons.Left)
             {
                 pressed = item;
@@ -8443,7 +8581,7 @@ namespace Switchsmith
                 pressClicks = e.Clicks;
                 Capture = true;
             }
-            if (Selectable(item))
+            if (Selectable(item) && !among)
             {
                 if (h != selected)
                 {
@@ -8472,7 +8610,16 @@ namespace Switchsmith
             moving = overList = false;
             Cursor = Cursors.Default;
             base.OnMouseUp(e);
+            bool alone = keepMarks && click;
+            keepMarks = false;
             if (dropped && Dropped != null) Dropped(item, target);
+            else if (alone)
+            {
+                ClearMarks();
+                selected = Items.IndexOf(item);
+                EventHandler ev = SelectionChanged;
+                if (ev != null) ev(this, EventArgs.Empty);
+            }
             else if (click && ItemClicked != null) ItemClicked(item, e.Location);
         }
 
@@ -8480,7 +8627,7 @@ namespace Switchsmith
         {
             base.OnMouseDoubleClick(e);
             int h = HitTest(e.Location);
-            if (h < 0 || e.Button != MouseButtons.Left) return;
+            if (h < 0 || e.Button != MouseButtons.Left || Marked.Count > 0 || (ModifierKeys & (Keys.Control | Keys.Shift)) != 0) return;
             Action<object> a = Activated;
             if (a != null && Selectable(Items[h])) a(Items[h]);
         }
@@ -8492,6 +8639,7 @@ namespace Switchsmith
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
+            if (Multi && e.KeyData == (Keys.Control | Keys.A)) { MarkAll(); e.Handled = true; return; }
             int dir = e.KeyCode == Keys.Up ? -1 : e.KeyCode == Keys.Down ? 1 : 0;
             if (dir != 0)
             {
@@ -8500,6 +8648,7 @@ namespace Switchsmith
                 do { i += dir; } while (i >= 0 && i < Items.Count && !Selectable(Items[i]));
                 if (i >= 0 && i < Items.Count)
                 {
+                    ClearMarks();
                     selected = i;
                     EnsureVisible(i);
                     Invalidate();
@@ -8508,7 +8657,7 @@ namespace Switchsmith
                 }
                 e.Handled = true;
             }
-            else if (e.KeyCode == Keys.Enter && SelectedItem != null)
+            else if (e.KeyCode == Keys.Enter && SelectedItem != null && Marked.Count < 2)
             {
                 Action<object> a = Activated;
                 if (a != null) a(SelectedItem);
@@ -8540,7 +8689,7 @@ namespace Switchsmith
                 if (y + h >= 0 && y <= Height)
                 {
                     Rectangle r = new Rectangle(0, y, w, h);
-                    PaintItem(g, r, Items[i], i == selected, i == hover);
+                    PaintItem(g, r, Items[i], Marked.Count > 1 ? Marked.Contains(Items[i]) : i == selected, i == hover);
                     if (moving && Items[i] == DropTarget) Ui.StrokeRound(g, new RectangleF(r.X + D(6) + 0.5f, r.Y + 0.5f, r.Width - D(12) - 1, r.Height - 1), 8 * Sc, p.Orange, 1.6f * Sc);
                 }
                 y += h + D(Gap);
@@ -9048,10 +9197,10 @@ namespace Switchsmith
         {
             Graphics g = e.Graphics;
             Palette p = Theme.P;
-            g.Clear(p.Bg);
+            Color bg = p.Dark ? Theme.C(0x2A3038) : Theme.Charcoal;
+            g.Clear(bg);
             Icons.Smooth(g);
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Color bg = p.Dark ? Theme.C(0x2A3038) : Theme.Charcoal;
             Ui.FillRound(g, r, 12 * Sc, bg);
             Color ic = kind == "error" ? p.Danger : kind == "warn" ? p.Warning : kind == "info" ? Theme.C(0x93BFC4) : p.Success;
             Icons.Draw(g, kind == "error" ? "error" : kind == "warn" ? "warning" : kind == "info" ? "info" : "check_circle", new RectangleF(D(14), 0, D(24), Height), ic, 21 * Sc, true);
@@ -9095,6 +9244,7 @@ namespace Switchsmith
         public int Baud = 9600;
         public string DemoModel = "";
         public bool AutoEnable = true, Compression;
+        public bool Raw;
         public string KeyFile = "", Kex = "", Cipher = "", Mac = "", HostKey = "";
         public int Timeout = 12, KeepAlive = 30;
         public int DataBits = 8;
@@ -9112,9 +9262,11 @@ namespace Switchsmith
             {
                 if (Kind == "serial") return ComPort + " " + Baud.ToString(CultureInfo.InvariantCulture);
                 if (Kind == "demo") return L.T("demoTarget");
-                return Port == (IsRdp ? 3389 : 22) || Port == 0 ? Address : Address + ":" + Port.ToString(CultureInfo.InvariantCulture);
+                return Port == DefaultPort(Kind) && !Raw || Port == 0 ? Address : Address + ":" + Port.ToString(CultureInfo.InvariantCulture);
             }
         }
+
+        public static int DefaultPort(string kind) { return kind == "rdp" ? 3389 : kind == "telnet" ? 23 : 22; }
 
         public bool IsRdp { get { return Kind == "rdp"; } }
 
@@ -9129,6 +9281,7 @@ namespace Switchsmith
             o["kex"] = Kex; o["cipher"] = Cipher; o["mac"] = Mac; o["hostKey"] = HostKey;
             o["timeout"] = Timeout; o["keepAlive"] = KeepAlive;
             o["dataBits"] = DataBits; o["parity"] = Parity; o["stopBits"] = StopBits; o["flow"] = Flow;
+            if (Kind == "telnet") o["raw"] = Raw;
             if (IsRdp)
             {
                 o["rdpSize"] = RdpSize; o["rdpSound"] = RdpSound; o["rdpFull"] = RdpFull; o["rdpClipboard"] = RdpClipboard;
@@ -9159,7 +9312,7 @@ namespace Switchsmith
         {
             Host h = this;
             h.Id = o.Str("id", h.Id); h.Name = o.Str("name"); h.Group = o.Str("group"); h.Kind = o.Str("kind", "ssh");
-            h.Address = o.Str("address"); h.Port = o.Int("port", 22); h.Username = o.Str("username");
+            h.Address = o.Str("address"); h.Port = o.Int("port", DefaultPort(h.Kind)); h.Raw = h.Kind == "telnet" && o.Bool("raw", false); h.Username = o.Str("username");
             h.Password = o.Str("password"); h.Enable = o.Str("enable"); h.Legacy = o.Bool("legacy", false);
             h.ComPort = o.Str("com", "COM1"); h.Baud = o.Int("baud", 9600); h.DemoModel = o.Str("demo"); h.Notes = o.Str("notes");
             h.AutoEnable = o.Bool("autoEnable", true); h.Compression = o.Bool("compression", false); h.KeyFile = o.Str("keyFile");
@@ -9692,18 +9845,48 @@ namespace Switchsmith
             if (firstTemplates) { Samples.AddTemplates(); SaveTemplates(); }
         }
 
+        public static bool Restored;
+        private static DateTime warnedAt;
+
+        private static JObj Parse(string path)
+        {
+            for (int i = 0; ; i++)
+            {
+                try
+                {
+                    JObj o = Json.ParseObj(File.ReadAllText(path, Encoding.UTF8));
+                    if (o.Count == 0) throw new FormatException("Empty file");
+                    return o;
+                }
+                catch (IOException) { if (i >= 4) throw; }
+                System.Threading.Thread.Sleep(80);
+            }
+        }
+
         private static JObj Read(string name)
         {
-            string path = FileOf(name);
+            string path = FileOf(name), copy = path + ".bak";
             try
             {
-                if (!File.Exists(path)) return new JObj();
-                return Json.ParseObj(File.ReadAllText(path, Encoding.UTF8));
+                if (File.Exists(path)) return Parse(path);
+                if (!File.Exists(copy)) return new JObj();
             }
             catch (Exception ex)
             {
                 Log.Error("Could not read " + name + ": " + ex.Message);
                 try { File.Copy(path, path + ".broken-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"), true); } catch { }
+            }
+            try
+            {
+                if (!File.Exists(copy)) return new JObj();
+                JObj o = Parse(copy);
+                Restored = true;
+                Log.Warn("Previous copy of " + name + " used");
+                return o;
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Could not read the previous copy of " + name + ": " + ex.Message);
                 return new JObj();
             }
         }
@@ -9715,11 +9898,30 @@ namespace Switchsmith
             {
                 Directory.CreateDirectory(Program.DataDir);
                 string tmp = path + ".tmp";
-                File.WriteAllText(tmp, Json.Write(data), new UTF8Encoding(false));
-                if (File.Exists(path)) File.Replace(tmp, path, null);
-                else File.Move(tmp, path);
+                string text = Json.Write(data);
+                for (int i = 0; ; i++)
+                {
+                    try
+                    {
+                        File.WriteAllText(tmp, text, new UTF8Encoding(false));
+                        if (File.Exists(path)) File.Replace(tmp, path, path + ".bak", true);
+                        else File.Move(tmp, path);
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        if (i >= 4 || !(ex is IOException || ex is UnauthorizedAccessException)) throw;
+                    }
+                    System.Threading.Thread.Sleep(60);
+                }
             }
-            catch (Exception ex) { Log.Error("Could not save " + name + ": " + ex.Message); }
+            catch (Exception ex)
+            {
+                Log.Error("Could not save " + name + ": " + ex.Message);
+                if ((DateTime.Now - warnedAt).TotalSeconds < 10) return;
+                warnedAt = DateTime.Now;
+                Sessions.Post(delegate { MainForm.Instance.Notify(L.T("saveFailed"), "error"); });
+            }
         }
 
         public static void SaveSettings() { Write("settings.json", Settings.ToJson()); }
@@ -9755,7 +9957,7 @@ namespace Switchsmith
         public static void AddHistory(HistoryEntry e)
         {
             History.Insert(0, e);
-            while (History.Count > 500) History.RemoveAt(History.Count - 1);
+            while (History.Count > 50) History.RemoveAt(History.Count - 1);
             SaveHistory();
         }
 
@@ -9892,6 +10094,40 @@ namespace Switchsmith
             foreach (char c in s) sb.Append(Array.IndexOf(Path.GetInvalidFileNameChars(), c) >= 0 || c == ' ' ? '_' : c);
             string r = sb.ToString().Trim('_');
             return r.Length == 0 ? "switch" : r;
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace Switchsmith
+{
+    internal sealed class MoveForm : DialogForm
+    {
+        private readonly Dropdown pick;
+
+        public string Folder { get { return pick.Value as string ?? ""; } }
+
+        public MoveForm(List<Host> hosts) : base(hosts.Count == 1 ? L.F("moveOneTitle", hosts[0].Name) : L.F("moveManyTitle", hosts.Count), "folder_open", 460, 246)
+        {
+            AddLabel(Body, L.T("fieldFolder"), Ui.D(24), Ui.D(20), Ui.D(412), false);
+            pick = new Dropdown();
+            pick.Bounds = new Rectangle(Ui.D(24), Ui.D(46), Ui.D(412), Ui.D(40));
+            pick.Items.Add(new DropItem(L.T("noFolder"), ""));
+            List<string> paths = new List<string>(Store.Folders);
+            paths.Sort(StringComparer.CurrentCultureIgnoreCase);
+            foreach (string path in paths) pick.Items.Add(new DropItem(path.Replace("/", " / "), path) { Icon = "folder" });
+            string now = hosts[0].Group;
+            bool same = hosts.TrueForAll(delegate(Host h) { return h.Group == now; });
+            pick.SelectValue(same ? now : "");
+            if (pick.SelectedIndex < 0) pick.SelectedIndex = 0;
+            Body.Controls.Add(pick);
+            AddButton(L.T("cancel"), null, BtnKind.Secondary, DialogResult.Cancel);
+            AddButton(L.T("moveWord"), null, BtnKind.Primary, DialogResult.OK);
         }
     }
 }
@@ -10777,7 +11013,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Switchsmith")]
-[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
 
 namespace Switchsmith
 {
@@ -10882,6 +11118,9 @@ namespace Switchsmith
         }
 
         internal static bool Uninstalling;
+        private static bool telling;
+        private static string told;
+        private static DateTime toldAt;
 
         private static void Finish(bool uninstall)
         {
@@ -10971,7 +11210,12 @@ namespace Switchsmith
                 Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e)
                 {
                     Log.Error("Unhandled: " + e.Exception);
-                    try { Dialogs.Problem(MainForm.Instance, L.T("oops"), e.Exception.Message); } catch { }
+                    if (telling || (e.Exception.Message == told && (DateTime.Now - toldAt).TotalMinutes < 5)) return;
+                    telling = true;
+                    told = e.Exception.Message;
+                    try { Dialogs.Problem(MainForm.Instance, L.T("oops"), told); } catch { }
+                    toldAt = DateTime.Now;
+                    telling = false;
                 };
                 AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e) { Log.Error("Fatal: " + e.ExceptionObject); };
                 Log.Info("Switchsmith " + Version + " started");
@@ -10997,6 +11241,7 @@ namespace Switchsmith
                     }
                     else if (!Packaged) Install.Refresh();
                     MainForm form = new MainForm(0);
+                    if (Store.Restored) form.Shown += delegate { form.Notify(L.T("restoredCopy"), "warn"); };
                     form.Shown += delegate { CloseSplash(); if (Ready != null) Ready(form); };
                     Thread watcher = new Thread(delegate()
                     {
@@ -11702,7 +11947,7 @@ namespace Switchsmith
                 s.HostKeyPrompt += delegate(string fp) { prompts++; Console.WriteLine("host key prompt: " + fp); s.AnswerHostKey(true); };
                 s.Notice += delegate(string n) { Console.WriteLine("notice: " + n); };
                 DateTime t0 = DateTime.Now;
-                s.Start();
+                s.Start(s.NewTicket());
                 try { s.WaitReady(60000); }
                 catch
                 {
@@ -11735,7 +11980,7 @@ namespace Switchsmith
                 Session s2 = new Session(h, 120, 30);
                 int prompts2 = 0;
                 s2.HostKeyPrompt += delegate(string fp) { prompts2++; s2.AnswerHostKey(true); };
-                s2.Start();
+                s2.Start(s2.NewTicket());
                 s2.WaitReady(60000);
                 Ok(prompts2 == 0, "ssh known host remembered");
                 s2.Dispose();
@@ -11745,7 +11990,7 @@ namespace Switchsmith
                 string keyPath = Environment.GetEnvironmentVariable("SWITCHSMITH_TESTKEY") ?? "";
                 if (keyPath.Length > 0) { own.KeyFile = keyPath; own.Password = ""; }
                 Session s4 = new Session(own, 120, 30);
-                s4.Start();
+                s4.Start(s4.NewTicket());
                 s4.WaitReady(40000);
                 Thread.Sleep(1500);
                 Ok(s4.CursorLine.EndsWith(">"), "ssh chosen algorithms, " + (keyPath.Length > 0 ? "key file, " : "") + "no enable mode [" + s4.CursorLine + "]");
@@ -11755,7 +12000,7 @@ namespace Switchsmith
                 Session s3 = new Session(bad, 120, 30);
                 bool rejected = false;
                 s3.Notice += delegate(string n) { if (n == "password-rejected") rejected = true; };
-                s3.Start();
+                s3.Start(s3.NewTicket());
                 DateTime end = DateTime.Now.AddSeconds(25);
                 while (!rejected && DateTime.Now < end) Thread.Sleep(100);
                 Ok(rejected, "ssh wrong password noticed");
@@ -11786,7 +12031,10 @@ namespace Switchsmith
                 TestDemo();
                 TestJson();
                 TestSwitchTemplate();
-            TestDeploy();
+                TestDeploy();
+                TestReconnect();
+                TestTelnet();
+                TestFiles();
                 TestTemplates();
                 TestFolders();
                 TestConfig();
@@ -11881,6 +12129,16 @@ namespace Switchsmith
             Eq(vt.CursorLineText(), "line29", "vt backspace");
             vt.Resize(40, 8);
             Eq(vt.CursorLineText(), "line29", "vt resize keeps cursor line");
+            Random rnd = new Random(7);
+            string finals = "ABCDEFGHJKLMPSTXdfhlmnrsu@";
+            DateTime start = DateTime.Now;
+            for (int i = 0; i < 20000; i++)
+            {
+                vt.Feed("\x1b[" + (rnd.Next(4) == 0 ? "?" : "") + rnd.Next(int.MaxValue) + ";" + rnd.Next(60) + finals[rnd.Next(finals.Length)] + (char)rnd.Next(1, 300));
+                if (i % 97 == 0) vt.Resize(rnd.Next(5, 200), rnd.Next(2, 60));
+            }
+            vt.CursorLineText();
+            Ok((DateTime.Now - start).TotalSeconds < 20, "vt survives line noise, " + (int)(DateTime.Now - start).TotalMilliseconds + " ms");
         }
 
         private static void TestStack()
@@ -12269,9 +12527,166 @@ namespace Switchsmith
             h.DemoModel = model;
             h.Enable = Secret.Protect("cisco");
             Session s = new Session(h, 100, 30);
-            s.Start();
+            s.Start(s.NewTicket());
             s.WaitReady(15000);
             return s;
+        }
+
+        private static void TestReconnect()
+        {
+            Session s = DemoSession("C9200L-48P-4X");
+            string caught = null, after = null;
+            Thread job = new Thread(delegate()
+            {
+                s.BeginBusy("test");
+                try { for (int i = 0; i < 400; i++) { s.Run("show clock", 5000); } }
+                catch (Exception ex) { caught = ex.Message; }
+                after = s.State.ToString();
+                s.EndBusy();
+            });
+            job.IsBackground = true;
+            job.Start();
+            Thread.Sleep(600);
+            s.Disconnect();
+            s.Start(s.NewTicket());
+            job.Join(5000);
+            Ok(caught != null, "a job stops when its connection is replaced");
+            s.WaitReady(15000);
+            Ok(s.State == SessionState.Connected && s.Hostname.Length > 0, "the switch is ready again after a reconnect");
+            int late = s.NewTicket();
+            s.Disconnect();
+            s.Start(late);
+            Thread.Sleep(700);
+            Ok(s.State == SessionState.Closed && !s.IsOpen, "closing wins over a connection still starting");
+            for (int i = 0; i < 12; i++)
+            {
+                int t = s.NewTicket();
+                ThreadPool.QueueUserWorkItem(delegate { s.Start(t); });
+                Thread.Sleep(i * 7 % 40);
+                if (i % 2 == 0) s.Disconnect();
+            }
+            s.WaitReady(15000);
+            Ok(s.State == SessionState.Connected && s.IsOpen, "many quick reconnects end connected");
+            s.Dispose();
+            Host com = new Host();
+            com.Name = "No cable";
+            com.Kind = "serial";
+            com.ComPort = "COM199";
+            Session c = new Session(com, 80, 24);
+            c.Start(c.NewTicket());
+            Ok(c.State == SessionState.Closed && c.CloseReason == L.F("comMissing", "COM199"), "a missing console cable is explained");
+            Eq(Session.Explain("exit 255", "ssh: connect to host 10.0.0.9 port 22: Connection timed out\r\n", false), L.T("failTimeout"), "no answer is explained");
+            Eq(Session.Explain("exit 255", "Unable to negotiate with 10.0.0.9 port 22: no matching key exchange method found. Their offer: x\r\n", false), L.T("failAlgorithms"), "no shared encryption is explained");
+            Eq(Session.Explain("exit 1", "connection timed out\na\nb\nc\nSwitch#exit", true), null, "a normal logout has no reason");
+        }
+
+        private static bool Ready(Session s)
+        {
+            try { s.WaitReady(15000); return true; }
+            catch (Exception ex) { Console.WriteLine("  " + ex.Message); return false; }
+        }
+
+        private static void TestTelnet()
+        {
+            using (TelnetBox box = new TelnetBox("cisco"))
+            {
+                Session s = new Session(box.Host("Old"), 255, 24);
+                s.Start(s.NewTicket());
+                Ok(Ready(s), "telnet logs in");
+                Ok(s.Run("show version", 8000).Contains("Cisco IOS"), "telnet runs commands");
+                Ok(s.Hostname.Length > 0 && s.AtPrompt, "telnet reads the prompt");
+                Ok(box.Saw(255, 253, 1) && box.Saw(255, 253, 3) && box.Saw(255, 251, 24) && box.Saw(255, 251, 31), "telnet accepts the usual options");
+                Ok(box.Saw(255, 252, 39) && box.Saw(255, 254, 200), "telnet refuses the others");
+                Ok(box.Saw(255, 250, 31, 0, 255, 255, 0, 24, 255, 240), "telnet gives the window size");
+                Ok(box.Saw(255, 250, 24, 0, 88, 84, 69, 82, 77), "telnet gives the terminal type");
+                Ok(box.Saw(110, 13, 0), "telnet ends lines the right way");
+                s.Resize(100, 30);
+                s.SendBreak();
+                Thread.Sleep(200);
+                Ok(box.Saw(255, 250, 31, 0, 100, 0, 30, 255, 240) && box.Saw(255, 243), "telnet follows a resize and sends a break");
+                box.Last.Client.Close(0);
+                for (int i = 0; i < 40 && s.State != SessionState.Closed; i++) Thread.Sleep(50);
+                Ok(s.State == SessionState.Closed && s.CloseReason == L.T("failLost"), "a cut telnet connection is explained");
+                s.Start(s.NewTicket());
+                Ok(Ready(s), "telnet reconnects");
+                s.Dispose();
+            }
+            using (TelnetBox box = new TelnetBox("console"))
+            {
+                Session s = new Session(box.Host("Adapter"), 80, 24);
+                s.Start(s.NewTicket());
+                Ok(Ready(s), "raw tcp wakes a quiet console");
+                Ok(s.Run("show version", 8000).Contains("Cisco IOS"), "raw tcp runs commands");
+                Ok(!box.Saw(255) && !box.Saw(0), "raw tcp adds nothing to what is typed");
+                s.Dispose();
+            }
+            using (TelnetBox box = new TelnetBox("nopass"))
+            {
+                Session s = new Session(box.Host("No password"), 80, 24);
+                s.Start(s.NewTicket());
+                for (int i = 0; i < 60 && s.State != SessionState.Closed; i++) Thread.Sleep(50);
+                Ok(s.State == SessionState.Closed && s.CloseReason == L.T("failOther"), "a switch that refuses telnet logins is explained");
+                Host h = s.Host;
+                h.Port = 1;
+                s.Start(s.NewTicket());
+                Ok(s.CloseReason == L.T("failRefusedPort"), "a refused telnet port is explained");
+                h.Address = "10.255.255.1";
+                h.Timeout = 1;
+                System.Diagnostics.Stopwatch w = System.Diagnostics.Stopwatch.StartNew();
+                s.Start(s.NewTicket());
+                Ok((s.CloseReason == L.T("failTimeout") || s.CloseReason == L.T("failRoute")) && w.ElapsedMilliseconds < 4000, "telnet gives up in time");
+                h.Timeout = 20;
+                w.Restart();
+                int mine = s.NewTicket();
+                Thread t = new Thread(delegate() { s.Start(mine); });
+                t.Start();
+                Thread.Sleep(400);
+                s.Disconnect();
+                Ok(t.Join(3000), "a telnet connection can be cancelled");
+                s.Dispose();
+            }
+            Eq(Session.ExplainTelnet("exit closed", "Username: x\r\nPassword: \r\n% Login invalid\r\n", false), L.T("failLogin"), "a refused telnet login is explained");
+            Eq(Session.ExplainTelnet("exit closed", "Switch#exit", true), null, "a normal telnet logout has no reason");
+            Host o = new Host();
+            o.Kind = "telnet"; o.Address = "10.0.0.1"; o.Port = 23;
+            Eq(o.Clone().Target, "10.0.0.1", "telnet port 23 is not shown");
+            o.Raw = true; o.Port = 4001;
+            Ok(o.Clone().Raw && o.Clone().Target == "10.0.0.1:4001", "raw tcp is saved");
+        }
+
+        private static void TestFiles()
+        {
+            Store.Hosts.Clear();
+            Host a = new Host();
+            a.Name = "First";
+            Store.Hosts.Add(a);
+            Store.Settings.LabV2 = true;
+            Store.SaveSettings();
+            Store.SaveHosts();
+            a.Name = "Second";
+            Store.SaveHosts();
+            string path = Path.Combine(Program.DataDir, "hosts.json");
+            foreach (string bad in new[] { "", "{ \"hosts\": [ { \"name\"", "\0\0\0\0" })
+            {
+                a = Store.Hosts[0];
+                a.Name = "First";
+                Store.SaveHosts();
+                a.Name = "Second";
+                Store.SaveHosts();
+                File.WriteAllText(path, bad);
+                Store.Restored = false;
+                Store.Load();
+                Ok(Store.Hosts.Count == 1 && Store.Restored, "a damaged list comes back from its previous copy");
+            }
+            Store.Hosts[0].Name = "Third";
+            FileStream held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            Thread free = new Thread(delegate() { Thread.Sleep(120); held.Dispose(); });
+            free.Start();
+            Store.SaveHosts();
+            free.Join();
+            Ok(File.ReadAllText(path).Contains("Third"), "saving waits for a file in use");
+            Store.Hosts.Clear();
+            Store.Restored = false;
         }
 
         private static void TestDeploy()
@@ -12368,6 +12783,10 @@ namespace Switchsmith
                 Store.SaveHosts();
             }
             if (args.Contains("--window")) { WindowCheck(); return; }
+            int fi = args.IndexOf("--fallback");
+            if (fi >= 0) { FallbackCheck(dir, int.Parse(args[fi + 1])); return; }
+            if (args.Contains("--telnet")) { int ti = args.IndexOf("--telnet"), tp; TelnetCheck(dir, ti + 1 < args.Count && int.TryParse(args[ti + 1], out tp) ? tp : 0); return; }
+            if (args.Contains("--many")) { ManyCheck(dir, args.Contains("--fr")); return; }
             int ri = args.IndexOf("--rdp");
             if (ri >= 0) { RdpCheck(dir, int.Parse(args[ri + 1])); return; }
             MainForm f = new MainForm(0);
@@ -12544,7 +12963,10 @@ namespace Switchsmith
                     ef.Choose(true);
                     DialogShot(f, ef, Path.Combine(dir, theme + "-dlg-export.png"));
                     DialogShot(f, new UnlockForm(new SwitchFile()), Path.Combine(dir, theme + "-dlg-unlock.png"));
-                    foreach (string k in new[] { "ssh", "serial", "rdp" }) DialogShot(f, new AdvancedForm(new Host(), k), Path.Combine(dir, theme + "-dlg-adv-" + k + ".png"));
+                    foreach (string k in new[] { "ssh", "telnet", "serial", "rdp" }) DialogShot(f, new AdvancedForm(new Host(), k), Path.Combine(dir, theme + "-dlg-adv-" + k + ".png"));
+                    Host old = new Host();
+                    old.Kind = "telnet"; old.Name = "Old switch"; old.Address = "10.0.0.9"; old.Port = 23; old.Username = "admin";
+                    DialogShot(f, new HostDialog(old), Path.Combine(dir, theme + "-dlg-host-telnet.png"));
                     Host pc = new Host();
                     pc.Kind = "rdp"; pc.Name = "Server"; pc.Address = "10.0.0.8"; pc.Port = 3389; pc.Username = "OFFICE\\admin";
                     DialogShot(f, new HostDialog(pc), Path.Combine(dir, theme + "-dlg-host-rdp.png"));
@@ -12623,7 +13045,7 @@ namespace Switchsmith
 
         private static int RowY(ItemList list, Predicate<object> match)
         {
-            return list.Items.FindIndex(match) * Ui.D(35) + Ui.D(17);
+            return list.Items.FindIndex(match) * Ui.D(35) + Ui.D(17) - list.Offset;
         }
 
         private static void Idle(Host h)
@@ -12677,7 +13099,7 @@ namespace Switchsmith
             Say(inside.Offset == inside.Total - inside.Height, "it scrolls to the last switch");
             Shot(f, Path.Combine(dir, "clicks-folder-long.png"));
             Host wanted = (Host)inside.Items[inside.Items.Count - 1];
-            Click(inside, inside.Width - Ui.D(60), inside.Height - Ui.D(24));
+            Click(inside, inside.Width - Ui.D(154), inside.Height - Ui.D(24));
             Say(f.Switches.ActiveSessionHostId == wanted.Id, "Connect in the folder opens the switch");
             Idle(wanted);
             Sessions.Close(Sessions.For(wanted.Id));
@@ -12925,6 +13347,309 @@ namespace Switchsmith
             return ok;
         }
 
+        private static MainForm Open()
+        {
+            L.Lang = Store.Settings.Language;
+            MainForm f = new MainForm(0);
+            f.StartPosition = FormStartPosition.Manual;
+            f.Show();
+            Pump(400);
+            return f;
+        }
+
+        private static void Held(ItemList l, int x, int y, Keys k)
+        {
+            ItemList.Held = k;
+            Click(l, x, y);
+            ItemList.Held = Keys.None;
+        }
+
+        private static void Press(Btn b)
+        {
+            typeof(Btn).GetMethod("OnClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(b, new object[] { EventArgs.Empty });
+            Pump(60);
+        }
+
+        private static void ManyCheck(string dir, bool fr)
+        {
+            if (fr) Store.Settings.Language = "fr";
+            Theme.Apply(fr ? "dark" : "light", "dark");
+            Store.Hosts.Clear();
+            Store.Folders.Clear();
+            for (int i = 1; i <= 12; i++)
+            {
+                Host h = new Host();
+                h.Name = "Access " + i.ToString("00");
+                h.Kind = "demo";
+                h.DemoModel = "C9200L-48P-4X";
+                h.Password = Secret.Protect("cisco");
+                h.Group = i > 8 ? Store.EnsureFolder("Site A") : "";
+                Store.Hosts.Add(h);
+            }
+            Store.EnsureFolder("Site B/Floor 2");
+            Store.SaveHosts();
+            MainForm f = Open();
+            ItemList list = Find<ItemList>(f.Switches, delegate(ItemList l) { return l.CanDrag != null; });
+            Predicate<ItemList> panel = delegate(ItemList l) { return l != list && l.Parent is Card; };
+            Func<string, int> at = delegate(string n) { return RowY(list, delegate(object o) { Host h = o as Host; FolderRow r = o as FolderRow; return h != null ? h.Name == n : r.Path == n; }); };
+            Func<string, Host> host = delegate(string n) { return Store.Hosts.Find(delegate(Host h) { return h.Name == n; }); };
+            int x = Ui.D(120);
+            Click(list, x, at("Access 01"));
+            Held(list, x, at("Access 03"), Keys.Control);
+            Held(list, x, at("Access 04"), Keys.Control);
+            ItemList shown = Find<ItemList>(f.Switches, panel);
+            Say(list.Marked.Count == 3 && shown != null && shown.Items.Count == 3, "Ctrl picks several switches in the list");
+            Shot(f, Path.Combine(dir, "many-tree.png"));
+            Click(shown, shown.Width - Ui.D(120), Ui.D(28));
+            Say(Sessions.All.Count == 0, "no connect while several are picked");
+            Held(list, x, at("Access 04"), Keys.Control);
+            Say(list.Marked.Count == 2, "Ctrl again removes one");
+            Held(list, x, at("Access 06"), Keys.Shift);
+            Say(list.Marked.Count >= 3, "Shift picks a range");
+            Click(list, x, at("Access 02"));
+            Say(list.Marked.Count == 0 && f.Switches.SelectedHostId == host("Access 02").Id, "a plain click goes back to one");
+            Held(list, x, at("Access 03"), Keys.Control);
+            int from = at("Access 03"), to = at("Site B/Floor 2");
+            Mouse(list, 0x201, x, from, 1);
+            for (int i = 1; i <= 5; i++) { Mouse(list, 0x200, x, from + (to - from) * i / 5, 1); Pump(20); }
+            Mouse(list, 0x202, x, to, 0);
+            Pump(100);
+            Say(host("Access 02").Group == "Site B/Floor 2" && host("Access 03").Group == "Site B/Floor 2", "dragging one moves all the picked ones");
+            Click(list, x, at("Access 02"));
+            Held(list, x, at("Access 03"), Keys.Control);
+            Press(Find<Btn>(f.Switches, delegate(Btn b) { return b.Text == L.T("delete") && b.Kind == BtnKind.Danger; }));
+            Pump(200);
+            Say(host("Access 02") == null && host("Access 03") == null && Store.Hosts.Count == 10, "the picked ones are deleted, the others stay");
+
+            Click(list, x, at("Site A"));
+            shown = Find<ItemList>(f.Switches, panel);
+            Mouse(shown, 0x200, shown.Width - Ui.D(16) - Ui.D(17), Ui.D(28), 0);
+            Pump(80);
+            Shot(f, Path.Combine(dir, "many-folder.png"));
+            Held(shown, x, Ui.D(28), Keys.Control);
+            Held(shown, x, Ui.D(28) + Ui.D(58), Keys.Control);
+            Say(shown.Marked.Count == 2, "Ctrl picks several in the folder");
+            Shot(f, Path.Combine(dir, "many-folder-picked.png"));
+            Press(Find<Btn>(f.Switches, delegate(Btn b) { return b.Text == L.T("delete") && b.Kind == BtnKind.Danger; }));
+            Pump(200);
+            shown = Find<ItemList>(f.Switches, panel);
+            Say(Store.Hosts.Count == 8 && shown.Items.Count == 2, "they are deleted from the folder");
+            DialogShot(f, new MoveForm(Store.Hosts.GetRange(0, 3)), Path.Combine(dir, "many-move.png"));
+            string opened = null;
+            System.Windows.Forms.Timer look = new System.Windows.Forms.Timer();
+            look.Interval = 200;
+            look.Tick += delegate { foreach (Form w in Application.OpenForms) if (w is HostDialog) { opened = "edit"; look.Stop(); w.Close(); return; } };
+            look.Start();
+            Click(shown, shown.Width - Ui.D(16) - Ui.D(34) - Ui.D(20), Ui.D(28));
+            Pump(500);
+            look.Dispose();
+            Say(opened == "edit", "the pen opens the settings of the switch");
+
+            foreach (Host h in Store.Hosts) f.Switches.Connect(h);
+            Pump(300);
+            WaitFor(delegate { return Sessions.All.TrueForAll(delegate(Session s) { return s.State == SessionState.Connected && !s.Busy; }); }, 40000);
+            Say(Sessions.All.Count == 8, "eight switches are open");
+            Shot(f, Path.Combine(dir, "many-tabs.png"));
+            Pump(1500);
+            System.Diagnostics.Process me = System.Diagnostics.Process.GetCurrentProcess();
+            TimeSpan used = me.TotalProcessorTime;
+            Pump(4000);
+            me.Refresh();
+            double cpu = (me.TotalProcessorTime - used).TotalMilliseconds / 4000 * 100;
+            Say(cpu < 15, "eight open switches at rest use " + cpu.ToString("0.0") + "% of one core, " + me.WorkingSet64 / 1048576 + " MB");
+            SessionStrip strip = Find<SessionStrip>(f.Switches, delegate(SessionStrip q) { return true; });
+            Session first = Sessions.All[0], last = Sessions.All[7];
+            Say(f.Switches.ActiveSessionHostId == last.Host.Id && strip.Shows(last), "the open tab stays visible when they do not all fit");
+            f.Switches.ShowSessionFor(first.Host.Id);
+            Pump(200);
+            Say(strip.Shows(first), "a hidden tab comes back when it is opened");
+            ContextMenuStrip menu = null;
+            Mouse(strip, 0x204, strip.TabX(first), Ui.D(20), 2);
+            Pump(200);
+            menu = SwitchesPage.LastMenu;
+            Say(menu != null && menu.Visible && menu.Items[0].Text == L.T("reconnect"), "right click on a tab opens its menu");
+            MenuShot(menu, Path.Combine(dir, "many-tab-menu.png"));
+            DateTime started = first.Started;
+            menu.Items[0].PerformClick();
+            menu.Close();
+            WaitFor(delegate { return first.Started > started && first.State == SessionState.Connected && !first.Busy; }, 20000);
+            Say(first.State == SessionState.Connected && first.Started > started, "Reconnect brings the switch back");
+            System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+            last.BeginBusy("test");
+            last.Writing = true;
+            Btn all = Find<Btn>(f.Switches, delegate(Btn b) { return b.Text == L.T("closeAll"); });
+            Press(all);
+            long ms = sw.ElapsedMilliseconds;
+            Say(Sessions.All.Count == 1 && Sessions.All[0] == last, "Close all keeps a switch being configured, " + ms + " ms");
+            last.Writing = false;
+            last.EndBusy();
+            Press(all);
+            Pump(200);
+            Say(Sessions.All.Count == 0 && !all.Visible, "Close all closes everything");
+            Shot(f, Path.Combine(dir, "many-closed.png"));
+
+            Store.Hosts.Clear();
+            for (int i = 0; i < 150; i++) Store.EnsureFolder("Site " + (i / 10) + "/Floor " + i);
+            for (int i = 0; i < 2000; i++) { Host h = new Host(); h.Name = "Switch " + i; h.Address = "10.0." + i / 250 + "." + i % 250; h.Group = "Site " + (i % 150 / 10) + "/Floor " + i % 150; Store.Hosts.Add(h); }
+            sw = System.Diagnostics.Stopwatch.StartNew();
+            Store.SaveHosts();
+            long save = sw.ElapsedMilliseconds;
+            TextField search = Find<TextField>(f.Switches, delegate(TextField t) { return true; });
+            sw = System.Diagnostics.Stopwatch.StartNew();
+            search.Text = "Switch 19";
+            Pump(1);
+            long find = sw.ElapsedMilliseconds;
+            Say(save < 400 && find < 400, "2000 switches: save and refresh " + save + " ms, search " + find + " ms");
+            f.Close();
+            f.Dispose();
+        }
+
+        private static void MenuShot(ContextMenuStrip m, string path)
+        {
+            using (Bitmap b = new Bitmap(m.Width, m.Height)) { m.DrawToBitmap(b, new Rectangle(Point.Empty, m.Size)); b.Save(path); }
+        }
+
+        private static void TelnetCheck(string dir, int other)
+        {
+            Theme.Apply("light", "dark");
+            Store.Hosts.Clear();
+            string[] names = { "cisco", "console", "linux", "silent", "badlogin", "nopass" };
+            Dictionary<string, TelnetBox> boxes = new Dictionary<string, TelnetBox>();
+            foreach (string n in names)
+            {
+                boxes[n] = new TelnetBox(n);
+                Store.Hosts.Add(boxes[n].Host(n));
+            }
+            Store.SaveHosts();
+            MainForm f = Open();
+            foreach (string n in names)
+            {
+                Host h = Store.Hosts.Find(delegate(Host q) { return q.Name == n; });
+                System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+                f.Switches.Connect(h);
+                Session s = Sessions.For(h.Id);
+                bool good;
+                if (n == "cisco" || n == "console")
+                {
+                    WaitFor(delegate { return Sessions.StatusOf(h.Id).Count > 0 && !s.Busy; }, 30000);
+                    Pump(400);
+                    good = s.Visual && s.State == SessionState.Connected && Sessions.StatusOf(h.Id).Count > 0;
+                }
+                else if (n == "linux" || n == "silent")
+                {
+                    WaitFor(delegate { return s.NoVisual; }, 30000);
+                    Pump(400);
+                    good = s.NoVisual && !s.Visual && s.State == SessionState.Connected && FindTerm(f.Switches).Visible;
+                }
+                else if (n == "badlogin")
+                {
+                    WaitFor(delegate { return s.NeedsInput && !s.Visual; }, 20000);
+                    Pump(300);
+                    good = s.NeedsInput && !s.Visual;
+                }
+                else
+                {
+                    WaitFor(delegate { return s.State == SessionState.Closed; }, 20000);
+                    Pump(300);
+                    good = s.State == SessionState.Closed && s.CloseReason == L.T("failOther");
+                }
+                Say(good, "telnet " + n + ": visual " + s.Visual + ", " + s.State + ", " + (s.CloseReason ?? "no reason") + ", " + sw.ElapsedMilliseconds + " ms");
+                Shot(f, Path.Combine(dir, "telnet-" + n + ".png"));
+            }
+            Session l = Sessions.For(Store.Hosts.Find(delegate(Host q) { return q.Name == "linux"; }).Id);
+            l.UserSend("hello\r");
+            Pump(500);
+            Say(l.Term.Text(l.Term.FirstAbs, l.Term.EndAbs).Contains("you said hello"), "typing works over telnet");
+            if (other > 0)
+            {
+                Host h = new Host();
+                h.Name = "other"; h.Kind = "telnet"; h.Address = "localhost"; h.Port = other;
+                Store.Hosts.Add(h);
+                f.Switches.Connect(h);
+                Session s = Sessions.For(h.Id);
+                WaitFor(delegate { return s.State == SessionState.Connected; }, 20000);
+                s.UserSend("help\r");
+                Pump(1500);
+                Shot(f, Path.Combine(dir, "telnet-other.png"));
+                Say(s.State == SessionState.Connected, "another telnet server");
+                Console.WriteLine(s.Term.Text(s.Term.FirstAbs, s.Term.EndAbs));
+            }
+            while (Sessions.All.Count > 0) Sessions.Close(Sessions.All[0]);
+            foreach (TelnetBox b in boxes.Values) b.Dispose();
+            f.Close();
+            f.Dispose();
+        }
+
+        private static void FallbackCheck(string dir, int port)
+        {
+            Theme.Apply("light", "dark");
+            Store.Hosts.Clear();
+            string[] names = { "switch", "router", "linux", "badenable", "late", "drop", "refused", "badname" };
+            foreach (string n in names)
+            {
+                Host h = new Host();
+                h.Name = n;
+                h.Kind = "ssh";
+                h.Address = n == "badname" ? "no-such-switch.invalid" : "127.0.0.1";
+                h.Port = n == "refused" ? 1 : port;
+                h.Username = n;
+                h.Password = Secret.Protect("lab123");
+                if (n == "switch") h.Enable = Secret.Protect("cisco");
+                Store.Hosts.Add(h);
+            }
+            Store.SaveHosts();
+            MainForm f = Open();
+            foreach (string n in names)
+            {
+                Host h = Store.Hosts.Find(delegate(Host q) { return q.Name == n; });
+                System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+                f.Switches.Connect(h);
+                Session s = Sessions.For(h.Id);
+                bool good = false;
+                if (n == "switch")
+                {
+                    WaitFor(delegate { return Sessions.StatusOf(h.Id).Count > 0 && !s.Busy; }, 45000);
+                    Pump(400);
+                    good = s.Visual && s.State == SessionState.Connected && Sessions.StatusOf(h.Id).Count > 0;
+                }
+                else if (n == "badenable")
+                {
+                    WaitFor(delegate { return s.NeedsInput && !s.Visual; }, 20000);
+                    Pump(400);
+                    bool asked = s.NeedsInput && !s.Visual && !s.Locked;
+                    Shot(f, Path.Combine(dir, "fallback-badenable-ask.png"));
+                    s.UserSend("cisco\r");
+                    WaitFor(delegate { return s.Visual && !s.Busy && Sessions.StatusOf(h.Id).Count > 0; }, 20000);
+                    Pump(300);
+                    good = asked && s.Visual && Sessions.StatusOf(h.Id).Count > 0;
+                }
+                else if (n == "router" || n == "linux" || n == "late")
+                {
+                    WaitFor(delegate { return s.NoVisual; }, 45000);
+                    Pump(400);
+                    good = s.NoVisual && !s.Visual && s.State == SessionState.Connected && FindTerm(f.Switches) != null && FindTerm(f.Switches).Visible;
+                }
+                else
+                {
+                    WaitFor(delegate { return s.State == SessionState.Closed; }, 45000);
+                    Pump(400);
+                    good = s.State == SessionState.Closed && !string.IsNullOrEmpty(s.CloseReason) && !s.CloseReason.StartsWith("exit");
+                }
+                Say(good, n + ": visual " + s.Visual + ", " + s.State + ", " + (s.CloseReason ?? "no reason") + ", " + sw.ElapsedMilliseconds + " ms");
+                Shot(f, Path.Combine(dir, "fallback-" + n + ".png"));
+            }
+            Session linux = Sessions.For(Store.Hosts.Find(delegate(Host q) { return q.Name == "linux"; }).Id);
+            f.Switches.ShowSessionFor(linux.Host.Id);
+            linux.UserSend("hello\r");
+            Pump(600);
+            Say(linux.Term.Text(linux.Term.FirstAbs, linux.Term.EndAbs).Contains("you said hello"), "the console works on a device that is not Cisco");
+            System.Diagnostics.Stopwatch close = System.Diagnostics.Stopwatch.StartNew();
+            while (Sessions.All.Count > 0) Sessions.Close(Sessions.All[0]);
+            Say(close.ElapsedMilliseconds < 500, "closing real connections does not freeze the window, " + close.ElapsedMilliseconds + " ms");
+            f.Close();
+            f.Dispose();
+        }
+
         private static void RdpCheck(string dir, int port)
         {
             Store.Settings.WindowW = 1320;
@@ -13128,11 +13853,17 @@ namespace Switchsmith
         private static readonly Regex HostKeyRx = new Regex(@"continue connecting \(yes/no(/\[fingerprint\])?\)\?\s*$", RegexOptions.Compiled);
         private static readonly Regex PasswordRx = new Regex(@"(?i)(password|passcode)\s*:\s*$", RegexOptions.Compiled);
         private static readonly Regex PassphraseRx = new Regex(@"(?i)^enter passphrase for key .*:\s*$", RegexOptions.Compiled);
+        private static readonly Regex RefusedRx = new Regex(@"(?i)login (invalid|incorrect|failed)|authentication failed|bad passwords|access denied|permission denied", RegexOptions.Compiled);
         private static readonly Regex UserRx = new Regex(@"(?i)(username|login)\s*:\s*$", RegexOptions.Compiled);
 
         public readonly Host Host;
         public readonly Vt Term;
         private ITransport transport;
+        private readonly object startGate = new object();
+        private int ticket;
+        private Thread closing;
+        private volatile bool keyWaiting, heard, broken;
+        private volatile int drops, busyDrops;
         private readonly Decoder decoder = Encoding.UTF8.GetDecoder();
         private readonly StringBuilder tail = new StringBuilder();
         private DateTime lastData = DateTime.Now;
@@ -13152,6 +13883,8 @@ namespace Switchsmith
         public bool Visual = true;
         public bool ConsoleForLogin;
         public bool Typed;
+        public bool NoVisual;
+        public volatile bool Writing;
         public volatile bool NeedsInput;
         private volatile bool enabling;
         public string Status = "";
@@ -13169,6 +13902,7 @@ namespace Switchsmith
         }
 
         public bool Busy { get { return busy; } }
+        public bool Locked { get { return busy && !NeedsInput; } }
 
         private string EnableSecret
         {
@@ -13189,16 +13923,47 @@ namespace Switchsmith
         public bool IsOpen { get { return transport != null && transport.IsOpen; } }
         public bool HostKeyChanged { get { return keyChanged; } }
 
-        public void Start()
+        public int NewTicket() { return Interlocked.Increment(ref ticket); }
+
+        private bool Old(int mine) { return Thread.VolatileRead(ref ticket) != mine; }
+
+        private void Drop(ITransport t)
         {
-            ITransport old = transport;
-            transport = null;
-            if (old != null)
+            if (t == null) return;
+            Thread before = closing;
+            Thread c = new Thread(delegate()
             {
-                old.Data -= OnData;
-                old.Closed -= OnClosed;
-                try { old.Dispose(); } catch { }
+                if (before != null) before.Join(5000);
+                try { t.Dispose(); } catch (Exception ex) { Log.Info("Closing " + Host.Name + ": " + ex.Message); }
+            });
+            c.IsBackground = true;
+            closing = c;
+            c.Start();
+        }
+
+        public void WaitClosed(int ms)
+        {
+            Thread c = closing;
+            if (c != null) c.Join(ms);
+        }
+
+        public void Start(int mine)
+        {
+            lock (startGate)
+            {
+                if (Old(mine)) return;
+                Drop(transport);
+                transport = null;
             }
+            WaitClosed(6000);
+            if (Old(mine)) return;
+            tail.Length = 0;
+            decoder.Reset();
+            answeredAbs = -1;
+            keyWaiting = heard = broken = false;
+            lastData = DateTime.Now;
+            NoVisual = false;
+            Hostname = "";
             State = SessionState.Connecting;
             CloseReason = null;
             passwordsSent = enableSent = usersSent = 0;
@@ -13207,37 +13972,73 @@ namespace Switchsmith
             Started = DateTime.Now;
             OpenLog();
             Banner(L.F("connectingTo", Host.Name, Host.Target));
+            ITransport t = null;
             try
             {
-                if (Host.Kind == "serial") transport = new SerialTransport(Host);
-                else if (Host.Kind == "demo") transport = new DemoTransport(new DemoSwitch(Host.Id, Host.DemoModel, EnableSecret));
+                if (Host.Kind == "serial") t = new SerialTransport(Host);
+                else if (Host.Kind == "demo") t = new DemoTransport(new DemoSwitch(Host.Id, Host.DemoModel, EnableSecret));
+                else if (Host.Address.Trim().Length == 0) throw new InvalidOperationException(L.T("noAddress"));
+                else if (Host.Kind == "telnet") t = new TelnetTransport(Host);
                 else
                 {
                     string exe = Ssh.Exe;
                     if (exe == null) throw new InvalidOperationException(L.T("noSsh"));
-                    if (Host.Address.Trim().Length == 0) throw new InvalidOperationException(L.T("noAddress"));
-                    transport = new ConPtyTransport(exe, Ssh.Arguments(Host));
+                    t = new ConPtyTransport(exe, Ssh.Arguments(Host));
                 }
-                transport.Data += OnData;
-                transport.Closed += OnClosed;
-                transport.Start(Term.Cols, Term.Rows);
+                ITransport own = t;
+                t.Data += delegate(byte[] b, int n) { if (transport == own) OnData(b, n); };
+                t.Closed += delegate(string why)
+                {
+                    lock (startGate) { if (transport != own) return; transport = null; }
+                    Drop(own);
+                    OnClosed(why);
+                };
+                lock (startGate)
+                {
+                    if (Old(mine)) return;
+                    transport = t;
+                }
+                t.Start(Term.Cols, Term.Rows);
+                if (Old(mine)) { Drop(t); return; }
                 if (Host.Kind == "serial")
                 {
                     State = SessionState.Connected;
                     Thread.Sleep(200);
                     RawSend("\r");
                 }
+                if (Host.Kind == "telnet")
+                {
+                    lastData = DateTime.Now;
+                    ThreadPool.QueueUserWorkItem(delegate { WakeUp(mine); });
+                }
                 Log.Info("Session opened: " + Host.Name + " (" + Host.Kind + " " + Host.Target + ")");
             }
             catch (Exception ex)
             {
+                Drop(t);
+                if (Old(mine)) return;
+                lock (startGate) transport = null;
                 Log.Error("Could not connect to " + Host.Name + ": " + ex.Message);
-                CloseReason = ex.Message;
+                string why = Host.Kind != "serial" ? ex.Message
+                    : ex is UnauthorizedAccessException ? L.F("comBusy", Host.ComPort)
+                    : ex is IOException || ex is ArgumentException ? L.F("comMissing", Host.ComPort) : ex.Message;
+                CloseReason = why;
+                drops++;
                 State = SessionState.Closed;
-                Banner(L.F("connectFailed", ex.Message));
-                if (transport != null) { try { transport.Dispose(); } catch { } transport = null; }
+                Banner(L.F("connectFailed", why));
+                lock (logGate) CloseLog();
             }
             Raise();
+        }
+
+        private void WakeUp(int mine)
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                Thread.Sleep(2000);
+                if (Old(mine) || State != SessionState.Connecting || CursorLine.Length > 0) return;
+                if ((DateTime.Now - lastData).TotalMilliseconds > 1500) RawSend("\r");
+            }
         }
 
         private void Banner(string text)
@@ -13280,6 +14081,7 @@ namespace Switchsmith
             decoder.GetChars(buf, 0, n, chars, 0);
             string s = new string(chars);
             lastData = DateTime.Now;
+            heard = true;
             Term.Feed(s);
             string plain = Ansi.Replace(s, "");
             lock (logGate)
@@ -13292,8 +14094,63 @@ namespace Switchsmith
             }
             tail.Append(plain);
             if (tail.Length > 600) tail.Remove(0, tail.Length - 600);
-            Watch();
+            try { Watch(); }
+            catch (Exception ex)
+            {
+                if (!broken) Log.Error("Reading " + Host.Name + ": " + ex);
+                broken = true;
+            }
             Raise();
+        }
+
+        private static bool Asks(string line)
+        {
+            return PasswordRx.IsMatch(line) || PassphraseRx.IsMatch(line) || UserRx.IsMatch(line) || HostKeyRx.IsMatch(line);
+        }
+
+        public bool LostPrompt
+        {
+            get
+            {
+                if (State != SessionState.Connecting || NeedsInput || keyWaiting || !IsOpen) return false;
+                double idle = (DateTime.Now - lastData).TotalSeconds;
+                string line = CursorLine;
+                if (heard && line.Length > 0 && !Asks(line)) return idle > 6;
+                return idle > (Host.Kind == "telnet" ? 10 : Host.Timeout + 20);
+            }
+        }
+
+        public void AcceptPrompt()
+        {
+            if (State != SessionState.Connecting || (CursorLine.Length == 0 && Host.Kind != "telnet") || Asks(CursorLine)) return;
+            State = SessionState.Connected;
+            Host.LastConnected = DateTime.Now;
+            Log.Info("No Cisco prompt on " + Host.Name + ", console only");
+            Raise();
+        }
+
+        internal static string ExplainTelnet(string reason, string text, bool wasConnected)
+        {
+            if (reason == null || !reason.StartsWith("exit ")) return reason;
+            if (wasConnected) return null;
+            return L.T(RefusedRx.IsMatch(text) ? "failLogin" : "failOther");
+        }
+
+        internal static string Explain(string reason, string text, bool wasConnected)
+        {
+            if (reason == null || !reason.StartsWith("exit ")) return reason;
+            List<string> last = Cisco.SplitLines(text).FindAll(delegate(string l) { return l.Trim().Length > 0; });
+            if (last.Count > 3) last.RemoveRange(0, last.Count - 3);
+            string low = string.Join(" ", last.ToArray()).ToLowerInvariant();
+            if (low.Contains("permission denied")) return L.T("failLogin");
+            if (low.Contains("could not resolve")) return L.T("failName");
+            if (low.Contains("timed out") || low.Contains("timeout, server")) return L.T(wasConnected ? "failLost" : "failTimeout");
+            if (low.Contains("connection refused")) return L.T("failRefused");
+            if (low.Contains("no route to host") || low.Contains("unreachable")) return L.T("failRoute");
+            if (low.Contains("host key verification failed")) return L.T("failKey");
+            if (low.Contains("no matching ")) return L.T("failAlgorithms");
+            if (low.Contains("connection reset") || low.Contains("connection closed by") || low.Contains("closed by remote host") || low.Contains("broken pipe")) return L.T("failLost");
+            return wasConnected ? null : L.T("failOther");
         }
 
         private long answeredAbs = -1;
@@ -13311,7 +14168,7 @@ namespace Switchsmith
             }
             if (Host.Kind == "ssh" && !hostKeyAsked && (HostKeyRx.IsMatch(lastLine) || HostKeyRx.IsMatch(t.TrimEnd())))
             {
-                hostKeyAsked = true;
+                hostKeyAsked = keyWaiting = true;
                 answeredAbs = curAbs;
                 string fp = "";
                 Match m = Regex.Match(t, @"key fingerprint is (\S+?)\.?\s");
@@ -13349,6 +14206,7 @@ namespace Switchsmith
                         enableSent++;
                         RawSend(EnableSecret + "\r");
                     }
+                    else if (!enabling) NeedsInput = true;
                     return;
                 }
                 string pw = Secret.Reveal(Host.Password);
@@ -13386,20 +14244,25 @@ namespace Switchsmith
             }
         }
 
-        private void ClearTail() { tail.Length = 0; }
-
         public void AnswerHostKey(bool trust)
         {
+            keyWaiting = false;
+            lastData = DateTime.Now;
             RawSend(trust ? "yes\r" : "no\r");
         }
 
         private void OnClosed(string reason)
         {
-            State = SessionState.Closed;
+            bool was = State == SessionState.Connected;
+            string raw = reason;
+            reason = Host.Kind == "telnet" ? ExplainTelnet(reason, tail.ToString(), was) : Explain(reason, tail.ToString(), was);
+            drops++;
+            NeedsInput = keyWaiting = false;
             CloseReason = reason;
+            State = SessionState.Closed;
             Banner(reason == null ? L.T("connectionClosed") : L.F("connectionClosedWhy", reason));
             lock (logGate) CloseLog();
-            Log.Info("Session closed: " + Host.Name + (reason == null ? "" : " (" + reason + ")"));
+            Log.Info("Session closed: " + Host.Name + (raw == null ? "" : " (" + raw + ")"));
             Raise();
         }
 
@@ -13418,8 +14281,9 @@ namespace Switchsmith
 
         public void UserSend(string s)
         {
-            if (busy) return;
+            if (Locked) return;
             Typed = true;
+            if (s.IndexOf('\r') >= 0) NeedsInput = false;
             RawSend(s);
         }
 
@@ -13438,32 +14302,37 @@ namespace Switchsmith
 
         public void Disconnect()
         {
-            ITransport t = transport;
-            transport = null;
-            if (t != null)
-            {
-                try { t.Dispose(); } catch { }
-            }
+            Cut();
+            NeedsInput = keyWaiting = false;
             if (State != SessionState.Closed)
             {
+                CloseReason = null;
                 State = SessionState.Closed;
+                Log.Info("Session closed: " + Host.Name);
                 Banner(L.T("connectionClosed"));
                 lock (logGate) CloseLog();
             }
             Raise();
         }
 
-        public void Reconnect()
+        private void Cut()
         {
-            Disconnect();
-            Start();
+            ITransport t;
+            lock (startGate)
+            {
+                NewTicket();
+                drops++;
+                t = transport;
+                transport = null;
+            }
+            Drop(t);
         }
+
+        public bool Dropped { get { return drops != busyDrops; } }
 
         public void Dispose()
         {
-            ITransport t = transport;
-            transport = null;
-            if (t != null) { try { t.Dispose(); } catch { } }
+            Cut();
             lock (logGate) CloseLog();
         }
 
@@ -13472,6 +14341,7 @@ namespace Switchsmith
         public void BeginBusy(string status)
         {
             turn.Wait();
+            busyDrops = drops;
             busy = true;
             stopRequested = false;
             Status = status;
@@ -13514,6 +14384,7 @@ namespace Switchsmith
         private void Check()
         {
             if (stopRequested) throw new StopException();
+            if (busy && Dropped) throw new InvalidOperationException(CloseReason ?? L.T("notConnected"));
             if (State == SessionState.Connecting && (DateTime.Now - Started).TotalSeconds < 120) return;
             if (!IsOpen) throw new InvalidOperationException(State == SessionState.Closed && CloseReason != null ? CloseReason : L.T("notConnected"));
         }
@@ -13531,17 +14402,24 @@ namespace Switchsmith
 
         public void WaitReady(int timeoutMs)
         {
-            DateTime end = DateTime.Now.AddMilliseconds(timeoutMs);
+            DateTime end = DateTime.Now.AddMilliseconds(timeoutMs), last = DateTime.Now.AddSeconds(120);
             bool nudged = false;
             while (true)
             {
                 Check();
+                if (NeedsInput)
+                {
+                    if (DateTime.Now > last) throw new TimeoutException(L.T("noPrompt"));
+                    end = DateTime.Now.AddMilliseconds(timeoutMs);
+                    Thread.Sleep(40);
+                    continue;
+                }
                 if (State == SessionState.Connected && AtPrompt && (DateTime.Now - lastData).TotalMilliseconds > 250)
                 {
                     if (!CursorLine.EndsWith(">") || !Host.AutoEnable || EnableSecret.Length == 0 || enableSent > 0 || (DateTime.Now - lastData).TotalMilliseconds > 2500)
                         return;
                 }
-                if (!nudged && State == SessionState.Connected && (DateTime.Now - lastData).TotalMilliseconds > 1500 && !AtPrompt)
+                if (!nudged && State == SessionState.Connected && (DateTime.Now - lastData).TotalMilliseconds > 1500 && !AtPrompt && !Asks(CursorLine))
                 {
                     nudged = true;
                     RawSend("\x15\r");
@@ -13726,16 +14604,26 @@ namespace Switchsmith
                 s.State = SessionState.Connecting;
                 s.Started = DateTime.Now;
             }
+            int ticket = s.NewTicket();
             Thread t = new Thread(delegate()
             {
-                try
+                try { s.Start(ticket); }
+                catch (Exception ex)
                 {
-                    s.Start();
+                    Log.Error("Session start: " + ex);
+                    s.Disconnect();
+                    s.SetState(SessionState.Closed, ex.Message);
                 }
-                catch (Exception ex) { Log.Error("Session start: " + ex); }
             });
             t.IsBackground = true;
             t.Start();
+        }
+
+        public static void Restart(Session s)
+        {
+            if (s.Host.IsRdp) MainForm.Instance.Deck.For(s).Stop();
+            else s.Disconnect();
+            StartAsync(s);
         }
 
         public static void Close(Session s)
@@ -13749,10 +14637,12 @@ namespace Switchsmith
 
         public static void CloseAll()
         {
-            foreach (Session s in All.ToArray())
+            Session[] open = All.ToArray();
+            foreach (Session s in open)
             {
                 try { s.Dispose(); } catch { }
             }
+            foreach (Session s in open) s.WaitClosed(4000);
             All.Clear();
         }
 
@@ -14440,6 +15330,7 @@ namespace Switchsmith
         private readonly ItemList list;
         private readonly Btn addBtn, folderBtn, listMore;
         private readonly SessionStrip strip;
+        private readonly Btn closeAll;
         private readonly Pane area;
         private Host selected;
         private Session active;
@@ -14485,10 +15376,13 @@ namespace Switchsmith
             };
             list.ItemClicked += delegate(object o, Point pt) { FolderRow f = o as FolderRow; if (f == null) return; if (OnArrow(f, pt)) ToggleFolder(f); else if (active != null || shownFolder != f.Path) OpenFolder(f); };
             list.CanDrag = delegate { return true; };
+            list.Multi = list.StartFromSelected = true;
+            list.Markable = delegate(object o) { return o is Host; };
+            list.MarksChanged += OnTreeMarks;
             list.Dropped += DropOn;
             list.BackgroundMenu += delegate(Point pt) { ListMenu(list, pt); };
             list.Activated += delegate(object o) { Host h = o as Host; if (h != null) Connect(h); else if (o is FolderRow) ToggleFolder((FolderRow)o); };
-            list.ContextRequested += delegate(object o, Point pt) { if (o is Host) HostMenu((Host)o, list, pt); else if (o is FolderRow) FolderMenu((FolderRow)o, pt); };
+            list.ContextRequested += delegate(object o, Point pt) { if (list.Marked.Count > 1) ManyMenu(list, pt); else if (o is Host) HostMenu((Host)o, list, pt); else if (o is FolderRow) FolderMenu((FolderRow)o, pt); };
             side.Controls.Add(list);
             addBtn = new Btn(L.T("addSwitch"), "add", BtnKind.Secondary, delegate { AddHost(); });
             side.Controls.Add(addBtn);
@@ -14499,7 +15393,12 @@ namespace Switchsmith
             strip = new SessionStrip();
             strip.Selected += delegate(Session s) { if (s == null) ShowOverview(); else ShowSession(s); };
             strip.CloseRequested += delegate(Session s) { CloseSession(s); };
+            strip.MenuRequested += TabMenu;
             Controls.Add(strip);
+            closeAll = new Btn(L.T("closeAll"), "close", BtnKind.Ghost, delegate { CloseSessions(Sessions.All, true); }).Small();
+            closeAll.Tip = L.T("closeAllTip");
+            closeAll.Visible = Sessions.All.Count > 0;
+            Controls.Add(closeAll);
             area = new Pane();
             area.BackColor = p.Bg;
             Controls.Add(area);
@@ -14577,7 +15476,10 @@ namespace Switchsmith
         {
             if (IsDisposed) return;
             strip.SetSessions(Sessions.All, active);
+            closeAll.Visible = Sessions.All.Count > 0;
+            Lay();
             list.Invalidate();
+            RefreshFolder();
             main.Deploy.SessionsChanged();
         }
 
@@ -14598,7 +15500,7 @@ namespace Switchsmith
             if (s.State == SessionState.Connected && !asked.Contains(s))
             {
                 Host h = Store.FindHost(s.Host.Id);
-                if (h != null && h.Ports.Count == 0 && !h.PortsAsked && !Program.Rendering && !s.Visual)
+                if (h != null && h.Ports.Count == 0 && !h.PortsAsked && !Program.Rendering && !s.Visual && !s.NoVisual)
                 {
                     asked.Add(s);
                     BeginInvoke((Action)delegate { AskPorts(s); });
@@ -14626,7 +15528,13 @@ namespace Switchsmith
             addBtn.Location = new Point(pad, Height - pad - addBtn.Height);
             list.Bounds = new Rectangle(pad - D(6), search.Bottom + D(12), sw - pad + D(4) - D(8), addBtn.Top - search.Bottom - D(24));
             int x = sw;
-            strip.Bounds = new Rectangle(x, pad - D(2), Width - x - pad, D(44));
+            int room = Width - x - pad;
+            if (Sessions.All.Count > 0)
+            {
+                room -= closeAll.Width + D(8);
+                closeAll.Location = new Point(Width - pad - closeAll.Width, pad - D(2) + (D(44) - closeAll.Height) / 2);
+            }
+            strip.Bounds = new Rectangle(x, pad - D(2), room, D(44));
             area.Bounds = new Rectangle(x, strip.Bottom + D(10), Width - x - pad, Height - strip.Bottom - D(10) - pad);
             LayArea();
         }
@@ -14648,7 +15556,7 @@ namespace Switchsmith
 
         public static string KindName(Host h)
         {
-            return h.IsRdp ? L.T("kindRdp") : h.Kind == "serial" ? L.T("kindSerial") : h.Kind == "demo" ? L.T("kindDemo") : "SSH";
+            return h.IsRdp ? L.T("kindRdp") : h.Kind == "serial" ? L.T("kindSerial") : h.Kind == "demo" ? L.T("kindDemo") : h.Kind == "telnet" ? h.Raw ? L.T("kindRaw") : "Telnet" : "SSH";
         }
 
         public static string KindIcon(Host h)
@@ -14678,6 +15586,8 @@ namespace Switchsmith
             visual = null;
             folderCard = null;
             folderList = null;
+            moveMany = deleteMany = null;
+            picked = false;
             shownFolder = null;
             toolbar = busyBar = null;
             remote = null;
@@ -14712,6 +15622,7 @@ namespace Switchsmith
             Palette p = Theme.P;
             Pane c = overview.Content;
             Host h = selected;
+            if (list.Marked.Count > 1) { BuildPicked(c); return; }
             if (folder != null && Store.FindFolder(folder) == null) folder = null;
             if (folder != null) { BuildFolder(c); return; }
             if (h == null)
@@ -14774,6 +15685,8 @@ namespace Switchsmith
                 }
                 if (folderCard != null)
                 {
+                    deleteMany.Location = new Point(w - D(16) - deleteMany.Width, D(18));
+                    moveMany.Location = new Point(deleteMany.Left - D(6) - moveMany.Width, D(18));
                     int full = folderCard.HeaderHeight + D(6) + folderList.Total + D(14);
                     folderCard.Bounds = new Rectangle(0, 0, w, Math.Min(full, area.Height));
                     folderList.Bounds = new Rectangle(D(12), folderCard.HeaderHeight + D(6), w - D(24), folderCard.Height - folderCard.HeaderHeight - D(20));
@@ -14881,7 +15794,7 @@ namespace Switchsmith
             toolbar.Controls.Add(connBtn);
             toolbar.Controls.Add(moreBtn);
             viewPick = new Segmented(new[] { L.T("viewVisual"), L.T("viewConsole") }, new[] { "grid_view", "terminal" }, s.Visual ? 0 : 1);
-            viewPick.Changed += delegate { s.ConsoleForLogin = false; SetView(viewPick.SelectedIndex == 0); };
+            viewPick.Changed += delegate { s.ConsoleForLogin = s.NoVisual = false; visual.Forget(); SetView(viewPick.SelectedIndex == 0); };
             toolbar.Controls.Add(viewPick);
             termPanel.Controls.Add(toolbar);
 
@@ -14951,12 +15864,40 @@ namespace Switchsmith
             }
         }
 
+        private void WatchPrompts()
+        {
+            foreach (Session s in Sessions.All)
+            {
+                if (s.Host.IsRdp || !s.LostPrompt) continue;
+                s.AcceptPrompt();
+                if (!s.NoVisual) FallBack(s, L.T("noPrompt"));
+            }
+        }
+
+        internal void FallBack(Session s, string why)
+        {
+            bool shown = s.Visual;
+            s.NoVisual = true;
+            s.Visual = s.ConsoleForLogin = false;
+            Log.Warn("Visual view not available on " + s.Host.Name + ", console shown: " + why);
+            if (s != active || termPanel == null || !shown) return;
+            SetView(false);
+            main.Notify(L.T("visualFailed"), "info");
+        }
+
         private void RefreshSessionUi()
         {
+            WatchPrompts();
             if (active == null || termPanel == null) return;
             CheckLogin();
             UpdateToolbar();
-            if (active.Visual) visual.Sync();
+            if (!active.Visual) return;
+            try { visual.Sync(); }
+            catch (Exception ex)
+            {
+                Log.Error("Visual view: " + ex);
+                FallBack(active, ex.Message);
+            }
         }
 
         private string lastToolbarKey;
@@ -15025,7 +15966,7 @@ namespace Switchsmith
                 ThemedMenu.Item(m, L.T("copyAll"), "file_copy", delegate { term.CopyAll(); main.Notify(L.T("copied"), "ok"); });
                 ThemedMenu.Item(m, L.T("paste"), "content_paste", delegate { term.Paste(); });
                 ThemedMenu.Item(m, L.T("clearScreen"), "clear_all", delegate { active.Term.Clear(); });
-                if (active.Host.Kind == "serial") ThemedMenu.Item(m, L.T("sendBreak"), "bolt", delegate { active.SendBreak(); });
+                if (active.Host.Kind == "serial" || (active.Host.Kind == "telnet" && !active.Host.Raw)) ThemedMenu.Item(m, L.T("sendBreak"), "bolt", delegate { active.SendBreak(); });
                 m.Items.Add(new ToolStripSeparator());
             }
             ThemedMenu.Item(m, L.T("backupConfig"), "backup", delegate { Backup(selected); }).Enabled = idle;
@@ -15041,13 +15982,68 @@ namespace Switchsmith
         private void CloseSession(Session s)
         {
             if (s == null) return;
-            if (s.Busy)
+            if (s.Writing)
             {
                 main.Notify(L.T("busyWait"), "warn");
                 return;
             }
             Sessions.Close(s);
             if (active == s) ShowOverview();
+        }
+
+        private void CloseSessions(List<Session> which, bool all)
+        {
+            List<Session> free = new List<Session>(which);
+            int kept = free.RemoveAll(delegate(Session s) { return s.Writing; });
+            int live = free.FindAll(delegate(Session s) { return s.State != SessionState.Closed; }).Count;
+            if (free.Count == 0) { if (kept > 0) main.Notify(L.T("busyWait"), "warn"); return; }
+            if (live > 0 && !Program.Rendering && !Dialogs.Ask(main, L.T(all ? "closeAllTitle" : "closeOthersTitle"), live == 1 ? L.T("closeOneText") : L.F("closeManyText", live), L.T("closeWord"), L.T("cancel"), "link_off", true)) return;
+            bool shown = active != null && free.Contains(active);
+            foreach (Session s in free) if (!s.Writing && Sessions.All.Contains(s)) Sessions.Close(s);
+            if (shown) ShowOverview();
+            if (kept > 0) main.Notify(L.T("closeKept"), "warn");
+        }
+
+        private void Reconnect(Session s)
+        {
+            if (s.Writing) { main.Notify(L.T("busyWait"), "warn"); return; }
+            Sessions.Restart(s);
+            if (s != active) return;
+            if (s.Host.IsRdp) ShowRemote(s);
+            else ShowSession(s);
+        }
+
+        private void Disconnect(Session s)
+        {
+            if (s.Writing) { main.Notify(L.T("busyWait"), "warn"); return; }
+            if (s.Host.IsRdp) main.Deck.For(s).Stop();
+            else s.Disconnect();
+        }
+
+        internal static ContextMenuStrip LastMenu;
+
+        private void TabMenu(Session s, Point pt)
+        {
+            ContextMenuStrip m = ThemedMenu.Make();
+            bool open = s.State != SessionState.Closed;
+            Host h = Store.FindHost(s.Host.Id);
+            ThemedMenu.Item(m, L.T("reconnect"), "refresh", delegate { Reconnect(s); }).Enabled = !s.Writing;
+            ThemedMenu.Item(m, L.T("disconnect"), "link_off", delegate { Disconnect(s); }).Enabled = open && !s.Writing;
+            if (s.Host.IsRdp) ThemedMenu.Item(m, L.T("fullScreen"), "crop_square", delegate { ShowSession(s); main.Deck.For(s).GoFull(); }).Enabled = s.State == SessionState.Connected;
+            else if (h != null)
+            {
+                m.Items.Add(new ToolStripSeparator());
+                ThemedMenu.Item(m, L.T("deployHere"), "rocket_launch", delegate { main.Deploy.Prepare(h, null, null); main.SelectTab(1); });
+                ThemedMenu.Item(m, L.T("backupConfig"), "backup", delegate { Backup(h); }).Enabled = !s.Busy;
+            }
+            m.Items.Add(new ToolStripSeparator());
+            if (h != null) ThemedMenu.Item(m, L.T("edit"), "edit", delegate { EditHost(h); }).Enabled = !s.Writing;
+            ThemedMenu.Item(m, L.T("closeWord"), "close", delegate { CloseSession(s); }).Enabled = !s.Writing;
+            List<Session> others = Sessions.All.FindAll(delegate(Session x) { return x != s; });
+            if (others.Count > 0) ThemedMenu.Item(m, L.T("closeOthers"), "close", delegate { CloseSessions(others, false); });
+            m.Closed += delegate { BeginInvoke((Action)m.Dispose); };
+            LastMenu = m;
+            m.Show(strip, pt);
         }
 
         public void Connect(Host h)
@@ -15166,6 +16162,7 @@ namespace Switchsmith
             m.Items.Add(new ToolStripSeparator());
             ThemedMenu.Item(m, L.T("edit"), "edit", delegate { EditHost(h); });
             ThemedMenu.Item(m, L.T("duplicate"), "content_copy", delegate { Duplicate(h); });
+            ThemedMenu.Item(m, L.T("moveTo"), "folder_open", delegate { MoveHosts(new List<Host> { h }); });
             m.Items.Add(new ToolStripSeparator());
             ToolStripMenuItem del = ThemedMenu.Item(m, L.T("delete"), "delete", delegate { DeleteHost(h); });
             del.Tag = "danger";
@@ -15225,6 +16222,7 @@ namespace Switchsmith
 
         private void DeleteHost(Host h)
         {
+            if (AnyBusy(new List<Host> { h })) return;
             if (!Dialogs.Ask(main, L.T(h.IsRdp ? "deleteRdp" : "deleteSwitch"), L.F(h.IsRdp ? "deleteRdpText" : "deleteSwitchText", h.Name), L.T("delete"), L.T("cancel"), "delete", true)) return;
             Forget(h);
             Store.SaveHosts();
@@ -15320,6 +16318,11 @@ namespace Switchsmith
         public Session Active;
         public event Action<Session> Selected;
         public event Action<Session> CloseRequested;
+        public event Action<Session, Point> MenuRequested;
+        private readonly List<Session> hidden = new List<Session>();
+        private Rectangle more = Rectangle.Empty;
+        private bool overMore;
+        private int first;
         private readonly List<KeyValuePair<Rectangle, Session>> tabs = new List<KeyValuePair<Rectangle, Session>>();
         private int hover = -2;
         private bool hoverClose;
@@ -15330,7 +16333,7 @@ namespace Switchsmith
             Cursor = Cursors.Default;
             tick = new System.Windows.Forms.Timer();
             tick.Interval = 400;
-            tick.Tick += delegate { Invalidate(); };
+            tick.Tick += delegate { if (sessions.Exists(delegate(Session s) { return s.Busy; })) Invalidate(); };
             tick.Start();
         }
 
@@ -15351,13 +16354,32 @@ namespace Switchsmith
             tabs.Add(new KeyValuePair<Rectangle, Session>(new Rectangle(x, 0, ow, Height), null));
             x += ow + D(6);
             int avail = Width - x;
-            int each = sessions.Count == 0 ? 0 : Math.Min(D(230), Math.Max(D(110), avail / Math.Max(1, sessions.Count) - D(6)));
-            foreach (Session s in sessions)
+            hidden.Clear();
+            more = Rectangle.Empty;
+            int fit = Math.Max(1, (avail + D(6)) / D(140));
+            int start = 0, count = sessions.Count;
+            if (count > fit)
             {
+                avail -= D(66);
+                fit = Math.Max(1, (avail + D(6)) / D(140));
+                int act = Active == null ? -1 : sessions.IndexOf(Active);
+                if (act >= 0 && act < first) first = act;
+                if (act >= first + fit) first = act - fit + 1;
+                first = Math.Max(0, Math.Min(first, count - fit));
+                start = first;
+                count = fit;
+            }
+            else first = 0;
+            int each = count == 0 ? 0 : Math.Min(D(230), Math.Max(D(60), (avail + D(6)) / count - D(6)));
+            for (int i = 0; i < sessions.Count; i++)
+            {
+                Session s = sessions[i];
+                if (i < start || i >= start + count) { hidden.Add(s); continue; }
                 int w = Math.Min(each, Ui.Measure(s.Host.Name, f).Width + D(70));
                 tabs.Add(new KeyValuePair<Rectangle, Session>(new Rectangle(x, 0, w, Height), s));
                 x += w + D(6);
             }
+            if (hidden.Count > 0) more = new Rectangle(x, 0, D(60), Height);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -15398,6 +16420,35 @@ namespace Switchsmith
                     Icons.Draw(g, "close", cb, hv && hoverClose ? p.Text : p.Faint, 16 * Sc, false);
                 }
             }
+            if (more.IsEmpty) return;
+            if (overMore) Ui.FillRound(g, new RectangleF(more.X + 0.5f, more.Y + 0.5f, more.Width - 1, more.Height - 1), 10 * Sc, p.HoverFill);
+            Ui.Text(g, "+" + hidden.Count, f, new Rectangle(more.X + D(10), more.Y, more.Width - D(30), more.Height), p.Muted, Ui.Left);
+            Icons.Draw(g, "expand_more", new RectangleF(more.Right - D(26), more.Y, D(18), more.Height), p.Muted, 17 * Sc, false);
+        }
+
+        internal bool Shows(Session s) { return tabs.Exists(delegate(KeyValuePair<Rectangle, Session> t) { return t.Value == s && t.Key.Right <= Width; }); }
+
+        internal int TabX(Session s) { return tabs.Find(delegate(KeyValuePair<Rectangle, Session> t) { return t.Value == s; }).Key.X + D(30); }
+
+        private void ShowHidden()
+        {
+            ContextMenuStrip m = ThemedMenu.Make();
+            m.MaximumSize = new Size(D(420), D(460));
+            foreach (Session s in hidden)
+            {
+                Session one = s;
+                ThemedMenu.Item(m, s.Host.Name, SwitchesPage.KindIcon(s.Host), delegate { Pick(one); });
+            }
+            m.Closed += delegate { BeginInvoke((Action)m.Dispose); };
+            m.Show(this, new Point(more.X, Height + D(2)));
+        }
+
+        private void Pick(Session s)
+        {
+            Active = s;
+            Invalidate();
+            Action<Session> h = Selected;
+            if (h != null) h(s);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -15410,20 +16461,23 @@ namespace Switchsmith
                 h = i;
                 hc = tabs[i].Value != null && e.X > tabs[i].Key.Right - D(34);
             }
-            if (h != hover || hc != hoverClose) { hover = h; hoverClose = hc; Invalidate(); }
-            Cursor = h >= 0 ? Cursors.Hand : Cursors.Default;
+            bool om = more.Contains(e.Location);
+            if (h != hover || hc != hoverClose || om != overMore) { hover = h; hoverClose = hc; overMore = om; Invalidate(); }
+            Cursor = h >= 0 || om ? Cursors.Hand : Cursors.Default;
             base.OnMouseMove(e);
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             hover = -2;
+            overMore = false;
             base.OnMouseLeave(e);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (more.Contains(e.Location)) { ShowHidden(); return; }
             for (int i = 0; i < tabs.Count; i++)
             {
                 if (!tabs[i].Key.Contains(e.Location)) continue;
@@ -15434,11 +16488,13 @@ namespace Switchsmith
                     if (c != null) c(s);
                     return;
                 }
-                if (e.Button != MouseButtons.Left) return;
-                Active = s;
-                Invalidate();
-                Action<Session> h = Selected;
-                if (h != null) h(s);
+                if (s != null && e.Button == MouseButtons.Right)
+                {
+                    Action<Session, Point> menu = MenuRequested;
+                    if (menu != null) menu(s, e.Location);
+                    return;
+                }
+                if (e.Button == MouseButtons.Left) Pick(s);
                 return;
             }
         }
@@ -15472,7 +16528,9 @@ namespace Switchsmith
         private string folder, shownFolder;
         private Card folderCard;
         private ItemList folderList;
-        private bool overConnect;
+        private Btn moveMany, deleteMany;
+        private bool picked;
+        private int overZone;
 
         private int AddLevel(List<object> items, List<Host> hosts, string parent, int depth, string q)
         {
@@ -15563,6 +16621,32 @@ namespace Switchsmith
             foreach (Host h in hosts) into.Add(h);
         }
 
+        private List<Host> Picks
+        {
+            get
+            {
+                List<Host> r = new List<Host>();
+                List<object> from = list.Marked.Count > 1 ? list.Marked : folderList == null ? new List<object>() : folderList.Marked;
+                foreach (object o in from) if (o is Host) r.Add((Host)o);
+                return r;
+            }
+        }
+
+        private void OnTreeMarks()
+        {
+            if (list.Marked.Count == 0) return;
+            if (list.Marked.Count == 1) { ShowHost((Host)list.Marked[0]); return; }
+            folder = null;
+            strip.SetSessions(Sessions.All, null);
+            ShowOverview();
+        }
+
+        private void BuildPicked(Pane c)
+        {
+            picked = true;
+            BuildList(c, new List<object>(list.Marked), "checklist", "");
+        }
+
         private void BuildFolder(Pane c)
         {
             shownFolder = folder;
@@ -15575,30 +16659,61 @@ namespace Switchsmith
                 c.Controls.Add(es);
                 return;
             }
+            BuildList(c, inside, "folder_open", folder.Replace("/", " / "));
+        }
+
+        private void BuildList(Pane c, List<object> inside, string icon, string title)
+        {
             folderCard = new Card();
-            folderCard.Icon = "folder_open";
-            folderCard.Title = folder.Replace("/", " / ");
+            folderCard.Icon = icon;
+            folderCard.Title = title;
             c.Controls.Add(folderCard);
+            deleteMany = new Btn(L.T("delete"), "delete", BtnKind.Danger, delegate { DeleteHosts(Picks); }).Small();
+            moveMany = new Btn(L.T("moveTo"), "folder_open", BtnKind.Secondary, delegate { MoveHosts(Picks); }).Small();
+            folderCard.Controls.Add(moveMany);
+            folderCard.Controls.Add(deleteMany);
             folderList = new ItemList();
             folderList.HeightOf = delegate { return D(56); };
             folderList.PaintItem = PaintInside;
             folderList.EmptyNova = false;
             folderList.SetItems(inside, null);
             folderList.Activated += delegate(object o) { Connect((Host)o); };
-            folderList.ItemClicked += delegate(object o, Point pt) { if (pt.X >= ConnectLeft && pt.X < ConnectLeft + D(116)) Connect((Host)o); };
-            folderList.ContextRequested += delegate(object o, Point pt) { HostMenu((Host)o, folderList, pt); };
-            folderList.MouseMove += delegate(object o, MouseEventArgs e)
+            folderList.Multi = !picked;
+            overZone = 0;
+            folderList.MarksChanged += delegate { RefreshFolder(); LayArea(); };
+            folderList.ItemClicked += delegate(object o, Point pt)
             {
-                bool over = e.X >= ConnectLeft && e.X < ConnectLeft + D(116);
-                if (over == overConnect) return;
-                overConnect = over;
-                folderList.Invalidate();
+                int z = ZoneAt(pt.X);
+                Host h = (Host)o;
+                if (z == 1) Connect(h);
+                else if (z == 2) EditHost(h);
+                else if (z == 3) DeleteHost(h);
             };
+            folderList.ContextRequested += delegate(object o, Point pt) { if (Picks.Count > 1) ManyMenu(folderList, pt); else HostMenu((Host)o, folderList, pt); };
+            folderList.MouseMove += delegate(object o, MouseEventArgs e) { SetZone(ZoneAt(e.X)); };
+            folderList.MouseLeave += delegate { SetZone(0); };
             folderCard.Controls.Add(folderList);
             RefreshFolder();
         }
 
-        private int ConnectLeft { get { return folderList.Width - D(16) - D(116) - D(6); } }
+        private int ConnectLeft { get { return DeleteLeft - D(38) - D(8) - D(116); } }
+        private int DeleteLeft { get { return folderList.Width - D(16) - D(34); } }
+
+        private int ZoneAt(int x)
+        {
+            if (Picks.Count > 1) return 0;
+            if (x >= ConnectLeft && x < ConnectLeft + D(116)) return 1;
+            if (x >= DeleteLeft - D(38) && x < DeleteLeft - D(4)) return 2;
+            return x >= DeleteLeft && x < DeleteLeft + D(34) ? 3 : 0;
+        }
+
+        private void SetZone(int z)
+        {
+            if (z == overZone || folderList == null) return;
+            overZone = z;
+            Tips.Set(folderList, z == 2 ? L.T("edit") : z == 3 ? L.T("delete") : null);
+            folderList.Invalidate();
+        }
 
         private void RefreshFolder()
         {
@@ -15611,7 +16726,12 @@ namespace Switchsmith
             }
             int n = folderList.Items.Count;
             bool mixed = folderList.Items.Exists(delegate(object o) { return ((Host)o).IsRdp; });
-            folderCard.Subtitle = (n == 1 ? L.T(mixed ? "oneConnection" : "oneSwitch") : L.F(mixed ? "manyConnections" : "manySwitches", n)) + ", " + L.F("connectedCount", live);
+            int marked = Picks.Count;
+            moveMany.Visible = deleteMany.Visible = marked > 0;
+            if (picked) folderCard.Title = L.F(mixed ? "pickedConnections" : "pickedSwitches", n);
+            if (picked) folderCard.Subtitle = L.F("connectedCount", live);
+            else if (marked > 0) folderCard.Subtitle = L.F("markedCount", marked);
+            else folderCard.Subtitle = (n == 1 ? L.T(mixed ? "oneConnection" : "oneSwitch") : L.F(mixed ? "manyConnections" : "manySwitches", n)) + ", " + L.F("connectedCount", live);
             folderCard.Invalidate();
             folderList.Invalidate();
         }
@@ -15622,19 +16742,98 @@ namespace Switchsmith
             Host h = (Host)item;
             Session s = Sessions.For(h.Id);
             bool live = s != null && s.State != SessionState.Closed;
-            ItemList.Row(g, r, false, hover);
+            int marked = Picks.Count;
+            ItemList.Row(g, r, !picked && folderList.Marked.Contains(item), hover);
             Color c = s != null && s.State == SessionState.Connected ? p.Success : live ? p.Warning : p.Muted;
             Icons.Draw(g, KindIcon(h), new RectangleF(r.X + D(16), r.Y, D(24), r.Height), c, 22 * Ui.Sc, false);
-            RectangleF b = new RectangleF(ConnectLeft + 0.5f, r.Y + (r.Height - D(34)) / 2f, D(116) - 1, D(34));
-            Color back = hover && overConnect ? p.Surface2 : p.Surface;
-            Ui.FillRound(g, b, 10 * Ui.Sc, back);
-            Ui.StrokeRound(g, b, 10 * Ui.Sc, hover && overConnect ? p.Track : p.Border, Math.Max(1f, Ui.Sc));
-            Ui.Text(g, L.T(live ? "openSwitch" : "connect"), Fonts.Strong(13f * Ui.Sc), Rectangle.Round(b), p.Text, Ui.Center);
-            int tx = r.X + D(54), room = ConnectLeft - tx - D(12);
+            int right = r.Right - D(24);
+            if (marked < 2)
+            {
+                right = ConnectLeft;
+                RowButton(g, r, DeleteLeft - D(38), "edit", hover && overZone == 2);
+                RowButton(g, r, DeleteLeft, "delete", hover && overZone == 3);
+                bool over = hover && overZone == 1;
+                RectangleF b = new RectangleF(ConnectLeft + 0.5f, r.Y + (r.Height - D(34)) / 2f, D(116) - 1, D(34));
+                Color back = over ? p.Surface2 : p.Surface;
+                Ui.FillRound(g, b, 10 * Ui.Sc, back);
+                Ui.StrokeRound(g, b, 10 * Ui.Sc, over ? p.Track : p.Border, Math.Max(1f, Ui.Sc));
+                Ui.Text(g, L.T(live ? "openSwitch" : "connect"), Fonts.Strong(13f * Ui.Sc), Rectangle.Round(b), p.Text, Ui.Center);
+            }
+            int tx = r.X + D(54), room = right - tx - D(12);
             string sub = h.Kind == "demo" ? h.DemoModel : h.Target;
-            if (h.Group.Length > shownFolder.Length) sub = h.Group.Substring(shownFolder.Length + 1).Replace("/", " / ") + "   " + sub;
+            int skip = string.IsNullOrEmpty(shownFolder) ? 0 : shownFolder.Length + 1;
+            if (h.Group.Length > skip) sub = h.Group.Substring(skip).Replace("/", " / ") + "   " + sub;
             Ui.Text(g, h.Name, Fonts.Strong(14f * Ui.Sc), new Rectangle(tx, r.Y + D(8), room, D(21)), p.Text, Ui.Left);
             Ui.Text(g, sub, Fonts.Body(12.5f * Ui.Sc), new Rectangle(tx, r.Y + D(29), room, D(19)), p.Muted, Ui.Left);
+        }
+
+        private void RowButton(Graphics g, Rectangle r, int x, string icon, bool over)
+        {
+            Palette p = Theme.P;
+            RectangleF b = new RectangleF(x + 0.5f, r.Y + (r.Height - D(34)) / 2f, D(34) - 1, D(34));
+            if (over) Ui.FillRound(g, b, 10 * Ui.Sc, icon == "delete" ? p.DangerSoft : p.Surface2);
+            Icons.Draw(g, icon, b, !over ? p.Muted : icon == "delete" ? p.Danger : p.Text, 19 * Ui.Sc, false);
+        }
+
+        private void ManyMenu(Control at, Point pt)
+        {
+            List<Host> hosts = Picks;
+            ContextMenuStrip m = ThemedMenu.Make();
+            ThemedMenu.Item(m, L.T("moveTo"), "folder_open", delegate { MoveHosts(hosts); });
+            ThemedMenu.Item(m, L.T("exportPicked"), "upload", delegate { Transfer.ExportSwitches(main, hosts, new List<string>(), "", "Switchsmith-switches"); });
+            m.Items.Add(new ToolStripSeparator());
+            ThemedMenu.Item(m, L.T("delete"), "delete", delegate { DeleteHosts(hosts); }).Tag = "danger";
+            m.Closed += delegate { BeginInvoke((Action)m.Dispose); };
+            m.Show(at, pt);
+        }
+
+        private void MoveHosts(List<Host> hosts)
+        {
+            if (hosts.Count == 0) return;
+            string path;
+            if (Store.Folders.Count == 0)
+            {
+                string name = Dialogs.Input(main, L.T("newFolder"), L.T("folderName"), "", "folder");
+                path = name == null ? "" : Store.CleanFolder(name);
+                if (path.Length == 0) return;
+            }
+            else
+                using (MoveForm f = new MoveForm(hosts))
+                {
+                    if (f.ShowDialog(main) != DialogResult.OK) return;
+                    path = f.Folder;
+                }
+            MoveTo(hosts, path);
+        }
+
+        private void MoveTo(List<Host> hosts, string path)
+        {
+            string to = Store.EnsureFolder(path);
+            foreach (Host h in hosts) h.Group = to;
+            Store.Collapsed.Remove(to);
+            Store.SaveHosts();
+            string where = to.Length == 0 ? L.T("noFolder") : to.Replace("/", " / ");
+            main.Notify(hosts.Count == 1 ? L.F("movedOne", hosts[0].Name, where) : L.F("movedMany", hosts.Count, where), "ok");
+        }
+
+        private void DeleteHosts(List<Host> hosts)
+        {
+            if (hosts.Count == 0) return;
+            if (hosts.Count == 1) { DeleteHost(hosts[0]); return; }
+            if (AnyBusy(hosts)) return;
+            if (!Program.Rendering && !Dialogs.Ask(main, L.F("deleteManyTitle", hosts.Count), L.T("deleteManyText"), L.T("delete"), L.T("cancel"), "delete", true)) return;
+            if (AnyBusy(hosts)) return;
+            foreach (Host h in hosts) Forget(h);
+            Store.SaveHosts();
+            if (selected == null) { selected = FirstHost(); if (active == null) ShowOverview(); }
+            main.Notify(L.F("deletedMany", hosts.Count), "ok");
+        }
+
+        private bool AnyBusy(List<Host> hosts)
+        {
+            bool busy = hosts.Exists(delegate(Host h) { Session s = Sessions.For(h.Id); return s != null && s.Writing; });
+            if (busy) main.Notify(L.T("busyWait"), "warn");
+            return busy;
         }
 
         private void Reveal(Host h)
@@ -15723,6 +16922,8 @@ namespace Switchsmith
             Host th = target as Host;
             string path = tf != null ? tf.Path : th != null ? th.Group : "";
             Host h = item as Host;
+            List<Host> many = Picks;
+            if (h != null && many.Count > 1 && many.Contains(h)) { MoveTo(many, path); return; }
             if (h != null) { MoveHost(h, path); return; }
             FolderRow f = item as FolderRow;
             if (f == null || string.Equals(Store.ParentOf(f.Path), path, StringComparison.CurrentCultureIgnoreCase) || string.Equals(f.Path, path, StringComparison.CurrentCultureIgnoreCase)) return;
@@ -15791,6 +16992,444 @@ namespace Switchsmith
             ThemedMenu.Item(m, L.T("exportSwitches"), "upload", delegate { Transfer.ExportSwitches(main, Store.Hosts, Store.Folders, "", "Switchsmith-switches"); }).Enabled = Store.Hosts.Count > 0;
             m.Closed += delegate { BeginInvoke((Action)m.Dispose); };
             m.Show(at, pt);
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+
+namespace Switchsmith
+{
+    internal sealed class TelnetTransport : ITransport
+    {
+        private const byte Se = 240, Brk = 243, Sb = 250, Will = 251, Wont = 252, Do = 253, Dont = 254, Iac = 255;
+        private const byte Echo = 1, GoAhead = 3, TermType = 24, WindowSize = 31;
+        private readonly Host host;
+        private readonly bool raw;
+        private readonly bool[] mine = new bool[256], theirs = new bool[256];
+        private readonly List<byte> sub = new List<byte>();
+        private readonly object writeGate = new object(), socketGate = new object();
+        private Socket socket;
+        private volatile bool open, disposed;
+        private int closedFlag, step, cols = 80, rows = 24;
+        private byte verb;
+        private bool afterReturn;
+        public event Action<byte[], int> Data;
+        public event Action<string> Closed;
+
+        public TelnetTransport(Host host)
+        {
+            this.host = host;
+            raw = host.Raw;
+        }
+
+        public bool IsOpen { get { return open; } }
+        public bool LocalEcho { get { return false; } }
+
+        public void Start(int cols, int rows)
+        {
+            this.cols = cols;
+            this.rows = rows;
+            try { Connect(); }
+            catch (SocketException ex)
+            {
+                Log.Warn("Telnet " + host.Target + ": " + ex.SocketErrorCode);
+                throw new InvalidOperationException(Reason(ex), ex);
+            }
+            open = true;
+            Thread t = new Thread(ReadLoop);
+            t.IsBackground = true;
+            t.Name = "telnet-read";
+            t.Start();
+        }
+
+        private void Connect()
+        {
+            string name = host.Address.Trim();
+            IPAddress one;
+            IPAddress[] all = IPAddress.TryParse(name, out one) ? new[] { one } : Dns.GetHostAddresses(name);
+            DateTime end = DateTime.Now.AddSeconds(host.Timeout);
+            SocketException last = null;
+            foreach (IPAddress a in all)
+            {
+                int left = (int)(end - DateTime.Now).TotalMilliseconds;
+                if (left <= 0) break;
+                Socket s = new Socket(a.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+                lock (socketGate)
+                {
+                    if (disposed) { s.Close(); throw new SocketException((int)SocketError.OperationAborted); }
+                    socket = s;
+                }
+                try
+                {
+                    IAsyncResult r = s.BeginConnect(a, host.Port, null, null);
+                    if (!r.AsyncWaitHandle.WaitOne(left)) throw new SocketException((int)SocketError.TimedOut);
+                    s.EndConnect(r);
+                    s.NoDelay = true;
+                    s.SendTimeout = 5000;
+                    KeepAlive(s);
+                    return;
+                }
+                catch (SocketException ex) { last = ex; s.Close(); }
+                catch (ObjectDisposedException) { throw new SocketException((int)SocketError.OperationAborted); }
+            }
+            throw last ?? new SocketException((int)(all.Length == 0 ? SocketError.HostNotFound : SocketError.TimedOut));
+        }
+
+        private void KeepAlive(Socket s)
+        {
+            if (host.KeepAlive <= 0) return;
+            try
+            {
+                byte[] b = new byte[12];
+                BitConverter.GetBytes(1).CopyTo(b, 0);
+                BitConverter.GetBytes(host.KeepAlive * 1000).CopyTo(b, 4);
+                BitConverter.GetBytes(3000).CopyTo(b, 8);
+                s.IOControl(IOControlCode.KeepAliveValues, b, null);
+            }
+            catch (Exception ex) { Log.Info("Keep alive: " + ex.Message); }
+        }
+
+        private static string Reason(SocketException ex)
+        {
+            switch (ex.SocketErrorCode)
+            {
+                case SocketError.HostNotFound:
+                case SocketError.NoData:
+                case SocketError.TryAgain: return L.T("failName");
+                case SocketError.TimedOut: return L.T("failTimeout");
+                case SocketError.ConnectionRefused: return L.T("failRefusedPort");
+                case SocketError.HostUnreachable:
+                case SocketError.NetworkUnreachable:
+                case SocketError.AddressNotAvailable: return L.T("failRoute");
+                case SocketError.ConnectionReset:
+                case SocketError.ConnectionAborted: return L.T("failLost");
+                default: return ex.Message;
+            }
+        }
+
+        private void ReadLoop()
+        {
+            byte[] buf = new byte[8192], clean = new byte[8192];
+            string reason = "exit closed";
+            while (open)
+            {
+                int n;
+                try { n = socket.Receive(buf); }
+                catch (SocketException) { reason = L.T("failLost"); break; }
+                catch (ObjectDisposedException) { reason = null; break; }
+                if (n <= 0) break;
+                int m = 0;
+                if (raw)
+                {
+                    clean = buf;
+                    m = n;
+                }
+                else for (int i = 0; i < n; i++) if (Take(buf[i])) clean[m++] = buf[i];
+                Action<byte[], int> d = Data;
+                if (m > 0 && d != null) d(clean, m);
+            }
+            Finish(reason);
+        }
+
+        private bool Take(byte b)
+        {
+            switch (step)
+            {
+                case 1:
+                    step = 0;
+                    if (b == Iac) { afterReturn = false; return true; }
+                    if (b >= Will) { verb = b; step = 2; }
+                    else if (b == Sb) { sub.Clear(); step = 3; }
+                    return false;
+                case 2:
+                    step = 0;
+                    Negotiate(verb, b);
+                    return false;
+                case 3:
+                    if (b == Iac) step = 4;
+                    else if (sub.Count < 256) sub.Add(b);
+                    return false;
+                case 4:
+                    if (b == Iac)
+                    {
+                        if (sub.Count < 256) sub.Add(b);
+                        step = 3;
+                        return false;
+                    }
+                    step = 0;
+                    if (b == Se && sub.Count >= 2 && sub[0] == TermType && sub[1] == 1) SendType();
+                    return false;
+            }
+            if (b == Iac) { step = 1; return false; }
+            bool filler = b == 0 && afterReturn;
+            afterReturn = b == 13;
+            return !filler;
+        }
+
+        private void Negotiate(byte what, byte option)
+        {
+            if (what == Will)
+            {
+                if (option != Echo && option != GoAhead) Send(Iac, Dont, option);
+                else if (!theirs[option]) { theirs[option] = true; Send(Iac, Do, option); }
+            }
+            else if (what == Wont)
+            {
+                if (theirs[option]) { theirs[option] = false; Send(Iac, Dont, option); }
+            }
+            else if (what == Do)
+            {
+                if (option != GoAhead && option != TermType && option != WindowSize) Send(Iac, Wont, option);
+                else if (!mine[option])
+                {
+                    Send(Iac, Will, option);
+                    mine[option] = true;
+                    if (option == WindowSize) SendSize();
+                }
+            }
+            else if (mine[option]) { mine[option] = false; Send(Iac, Wont, option); }
+        }
+
+        private void SendType()
+        {
+            List<byte> l = new List<byte> { Iac, Sb, TermType, 0 };
+            l.AddRange(Encoding.ASCII.GetBytes("XTERM-256COLOR"));
+            l.Add(Iac);
+            l.Add(Se);
+            Send(l.ToArray());
+        }
+
+        private void SendSize()
+        {
+            List<byte> l = new List<byte> { Iac, Sb, WindowSize };
+            foreach (int v in new[] { cols >> 8, cols & 255, rows >> 8, rows & 255 })
+            {
+                l.Add((byte)v);
+                if (v == Iac) l.Add(Iac);
+            }
+            l.Add(Iac);
+            l.Add(Se);
+            Send(l.ToArray());
+        }
+
+        private void Send(params byte[] data)
+        {
+            if (!open) return;
+            try
+            {
+                lock (writeGate)
+                {
+                    int at = 0;
+                    while (at < data.Length) at += socket.Send(data, at, data.Length - at, SocketFlags.None);
+                }
+            }
+            catch (Exception ex) { Log.Warn("telnet write: " + ex.Message); }
+        }
+
+        public void Write(byte[] data)
+        {
+            if (raw) { Send(data); return; }
+            List<byte> l = new List<byte>(data.Length + 4);
+            for (int i = 0; i < data.Length; i++)
+            {
+                l.Add(data[i]);
+                if (data[i] == Iac) l.Add(Iac);
+                else if (data[i] == 13 && (i + 1 >= data.Length || data[i + 1] != 10)) l.Add(0);
+            }
+            Send(l.ToArray());
+        }
+
+        public void Resize(int cols, int rows)
+        {
+            if (this.cols == cols && this.rows == rows) return;
+            this.cols = cols;
+            this.rows = rows;
+            if (mine[WindowSize]) SendSize();
+        }
+
+        public void SendBreak()
+        {
+            if (!raw) Send(Iac, Brk);
+        }
+
+        private void Finish(string reason)
+        {
+            if (Interlocked.Exchange(ref closedFlag, 1) != 0) return;
+            open = false;
+            Action<string> c = Closed;
+            if (c != null) c(reason);
+        }
+
+        public void Dispose()
+        {
+            open = false;
+            disposed = true;
+            lock (socketGate)
+            {
+                if (socket != null)
+                {
+                    try { if (socket.Connected) socket.Shutdown(SocketShutdown.Both); } catch { }
+                    try { socket.Close(); } catch { }
+                }
+            }
+            Finish(null);
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+
+namespace Switchsmith
+{
+    internal sealed class TelnetBox : IDisposable
+    {
+        private readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+        private readonly string mode;
+        private readonly object gate = new object();
+        public readonly List<byte> Got = new List<byte>();
+        public TcpClient Last;
+
+        public TelnetBox(string mode)
+        {
+            this.mode = mode;
+            listener.Start();
+            Thread t = new Thread(delegate()
+            {
+                try
+                {
+                    while (true)
+                    {
+                        TcpClient c = listener.AcceptTcpClient();
+                        Last = c;
+                        ThreadPool.QueueUserWorkItem(delegate { try { Serve(c); } catch { } c.Close(); });
+                    }
+                }
+                catch { }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        public int Port { get { return ((IPEndPoint)listener.LocalEndpoint).Port; } }
+
+        public Host Host(string name)
+        {
+            Host h = new Host();
+            h.Name = name; h.Kind = "telnet"; h.Address = "127.0.0.1"; h.Port = Port;
+            h.Raw = mode == "console" || mode == "silent";
+            h.Username = "admin"; h.Password = Secret.Protect("lab123"); h.Enable = Secret.Protect("cisco");
+            return h;
+        }
+
+        public bool Saw(params byte[] what)
+        {
+            lock (Got)
+            {
+                for (int i = 0; i + what.Length <= Got.Count; i++)
+                {
+                    int j = 0;
+                    while (j < what.Length && Got[i + j] == what[j]) j++;
+                    if (j == what.Length) return true;
+                }
+            }
+            return false;
+        }
+
+        private void Put(TcpClient c, string s) { Put(c, Encoding.GetEncoding(28591).GetBytes(s)); }
+
+        private void Put(TcpClient c, byte[] b)
+        {
+            lock (gate) foreach (byte x in b) c.GetStream().WriteByte(x);
+        }
+
+        private int Key(TcpClient c)
+        {
+            while (true)
+            {
+                int b = One(c);
+                if (b != 255) { if (b != 0) return b; continue; }
+                int v = One(c);
+                if (v == 250) { int p = 0, q = One(c); while (q >= 0 && !(p == 255 && q == 240)) { p = q; q = One(c); } }
+                else if (v > 250 && v < 255) One(c);
+                else if (v < 0) return -1;
+            }
+        }
+
+        private int One(TcpClient c)
+        {
+            int b = c.GetStream().ReadByte();
+            if (b >= 0) lock (Got) Got.Add((byte)b);
+            return b;
+        }
+
+        private string Line(TcpClient c, bool echo)
+        {
+            StringBuilder sb = new StringBuilder();
+            while (true)
+            {
+                int k = Key(c);
+                if (k < 0) throw new InvalidOperationException();
+                if (k == 13) { Put(c, "\r\n"); return sb.ToString(); }
+                sb.Append((char)k);
+                if (echo) Put(c, ((char)k).ToString());
+            }
+        }
+
+        private void Serve(TcpClient c)
+        {
+            c.NoDelay = true;
+            if (mode == "silent") { while (One(c) >= 0) { } return; }
+            if (mode == "console") { while (One(c) != 13) { } Shell(c); return; }
+            if (mode == "nopass") { Put(c, "\r\n\r\nPassword required, but none set\r\n"); return; }
+            if (mode == "linux")
+            {
+                Put(c, "\xff\xfb\x01Welcome\r\nuser@box:~$ ");
+                while (true) Put(c, "you said " + Line(c, true) + "\r\nuser@box:~$ ");
+            }
+            Put(c, new byte[] { 255, 251, 1, 255, 251, 3, 255, 253, 24, 255, 253, 31, 255, 253, 39, 255, 251, 200, 255, 250, 24, 1, 255, 240 });
+            Put(c, "\r\n\r\nUser Access Verification\r\n\r\n");
+            for (int i = 0; i < 3; i++)
+            {
+                Put(c, "Username: ");
+                string u = Line(c, true);
+                Put(c, "Password: ");
+                if (Line(c, false) == "lab123" && u == "admin" && mode == "cisco") { Shell(c); return; }
+                Put(c, "% Login invalid\r\n\r\n");
+            }
+        }
+
+        private void Shell(TcpClient c)
+        {
+            DemoSwitch d = new DemoSwitch("telnet-" + mode, "C9300-48P", "cisco");
+            bool quit = false;
+            d.Output = delegate(string s) { try { Put(c, Encoding.ASCII.GetBytes(s)); } catch { } };
+            d.Quit = delegate { quit = true; };
+            d.Boot();
+            while (!quit)
+            {
+                int k = Key(c);
+                if (k < 0) return;
+                d.Key((char)k);
+            }
+        }
+
+        public void Dispose()
+        {
+            listener.Stop();
+            if (Last != null) Last.Close();
         }
     }
 }
@@ -16717,7 +18356,7 @@ namespace Switchsmith
 
         private void OnTick(object sender, EventArgs e)
         {
-            if (session == null) return;
+            if (session == null || !Visible) return;
             long v = session.Term.Version;
             if (v != seenVersion)
             {
@@ -16794,7 +18433,7 @@ namespace Switchsmith
             if (sb < sa || (sb == sa && scb < sca)) { long t = sa; sa = sb; sb = t; int tc = sca; sca = scb; scb = tc; }
             bool showCursor = cursorVisible && session.State != SessionState.Closed && cursorAbs - top >= 0 && cursorAbs - top < rows;
             int cr = (int)(cursorAbs - top);
-            bool solidCursor = showCursor && Focused && blink && !session.Busy;
+            bool solidCursor = showCursor && Focused && blink && !session.Locked;
             List<Rectangle> underlines = null;
             List<Color> underlineColors = null;
             int defBg = Ref(tp.Bg);
@@ -17063,7 +18702,7 @@ namespace Switchsmith
 
         public void Paste()
         {
-            if (session == null || session.Busy) return;
+            if (session == null || session.Locked) return;
             string t;
             try { t = Clipboard.ContainsText() ? Clipboard.GetText() : ""; } catch { return; }
             if (t.Length == 0) return;
@@ -17168,7 +18807,7 @@ namespace Switchsmith
         private void Send(string s)
         {
             if (session == null) return;
-            if (session.Busy) { Native.MessageBeep(0); return; }
+            if (session.Locked) { Native.MessageBeep(0); return; }
             back = 0;
             if (hasSel && !selecting) { hasSel = false; Invalidate(); }
             blink = true;
@@ -17693,6 +19332,7 @@ namespace Switchsmith
         private PROCESS_INFORMATION pi;
         private FileStream input, output;
         private Thread reader, waiter;
+        private readonly ManualResetEvent drained = new ManualResetEvent(false);
         private volatile bool open;
         private int closedFlag;
         private readonly object writeGate = new object();
@@ -17743,11 +19383,11 @@ namespace Switchsmith
             reader = new Thread(ReadLoop);
             reader.IsBackground = true;
             reader.Name = "pty-read";
-            reader.Start();
             waiter = new Thread(WaitLoop);
             waiter.IsBackground = true;
             waiter.Name = "pty-wait";
             waiter.Start();
+            reader.Start();
         }
 
         private void ReadLoop()
@@ -17764,6 +19404,8 @@ namespace Switchsmith
                 }
             }
             catch (Exception ex) { if (open) Log.Info("pty read ended: " + ex.Message); }
+            drained.Set();
+            waiter.Join(2500);
             Finish(null);
         }
 
@@ -17776,6 +19418,7 @@ namespace Switchsmith
                 Native.GetExitCodeProcess(pi.hProcess, out code);
                 Thread.Sleep(150);
                 ClosePc();
+                drained.WaitOne(1500);
                 Finish(code == 0 ? null : "exit " + code);
             }
             catch { }
@@ -17923,7 +19566,7 @@ namespace Switchsmith
             string keyFile = h.KeyFile.Replace("\"", "").Trim().TrimEnd('\\');
             if (keyFile.Length > 0) sb.Append("-i \"" + keyFile + "\" -o IdentitiesOnly=yes ");
             if (h.Compression) sb.Append("-C ");
-            sb.Append("-o HashKnownHosts=no -o LogLevel=ERROR ");
+            sb.Append("-o HashKnownHosts=no -o LogLevel=INFO ");
             if (h.Kind == "ssh")
             {
                 Load();
@@ -18279,7 +19922,7 @@ namespace Switchsmith
         {
             if (IsDisposed) return;
             bool ready = session.State == SessionState.Connected;
-            if (ready && (!Fresh || Sessions.Stale.Contains(session.Host.Id)) && !loading && error == null && !session.Busy && Visible && !session.NeedsInput) Reload();
+            if (ready && (!Fresh || Sessions.Stale.Contains(session.Host.Id)) && !loading && error == null && !session.Busy && Visible && session.Visual && !session.NoVisual && !session.NeedsInput) Reload();
             string state = session.State == SessionState.Closed ? "closed" : session.State == SessionState.Connecting ? "wait" : Fresh ? "ready" : error != null ? "error" : "load";
             string key = state + "|" + session.Busy + "|" + error + "|" + (Fresh ? Sessions.StatusTime[session.Host.Id].Ticks.ToString() : "") + "|" + session.CloseReason + "|" + loading + "|" + Changes;
             if (key == shown) return;
@@ -18321,15 +19964,24 @@ namespace Switchsmith
             }
         }
 
+        public void Forget()
+        {
+            error = null;
+            shown = "";
+        }
+
         public void Reload()
         {
             if (loading) return;
             error = null;
             loading = true;
+            DateTime begun = session.Started;
             bool started = page.LoadStatus(session, delegate(string problemText)
             {
                 loading = false;
+                if (session.Started != begun) { Forget(); return; }
                 error = Fresh ? null : problemText;
+                if (error != null && error != L.T("stopped") && session.State == SessionState.Connected) page.FallBack(session, error);
                 if (Fresh && problemText != null) MainForm.Instance.Notify(problemText, "warn");
                 if (!IsDisposed) Sync();
             });
@@ -18736,9 +20388,26 @@ namespace Switchsmith
         {
             lock (gate)
             {
-                foreach (char ch in s) Put(ch);
+                foreach (char ch in s)
+                {
+                    try { Put(ch); }
+                    catch (ArgumentException) { Recover(); }
+                    catch (IndexOutOfRangeException) { Recover(); }
+                }
                 version++;
             }
+        }
+
+        private void Recover()
+        {
+            state = 0;
+            seq.Length = osc.Length = 0;
+            while (lines.Count < rows) lines.Add(new TermLine(cols));
+            top = 0;
+            bottom = rows - 1;
+            row = Math.Max(0, Math.Min(rows - 1, row));
+            col = Math.Max(0, Math.Min(cols - 1, col));
+            wrapPending = false;
         }
 
         private void Put(char ch)
@@ -18977,7 +20646,7 @@ namespace Switchsmith
         {
             if (i >= a.Length || a[i].Length == 0) return def;
             int v;
-            return int.TryParse(a[i], NumberStyles.None, CultureInfo.InvariantCulture, out v) ? v : def;
+            return int.TryParse(a[i], NumberStyles.None, CultureInfo.InvariantCulture, out v) ? Math.Min(v, 9999) : def;
         }
 
         private void Csi(string p, char final)
