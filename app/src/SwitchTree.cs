@@ -22,11 +22,20 @@ namespace Switchsmith
         private bool picked;
         private int overZone;
 
-        private int AddLevel(List<object> items, List<Host> hosts, string parent, int depth, string q)
+        private int AddLevel(List<object> items, string parent, int depth, string q)
         {
             int count = 0;
-            foreach (string path in Store.FoldersIn(parent))
+            foreach (object item in Store.Level(parent))
             {
+                Host h = item as Host;
+                if (h != null)
+                {
+                    if (q.Length > 0 && h.Name.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) < 0 && h.Address.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    items.Add(h);
+                    count++;
+                    continue;
+                }
+                string path = (string)item;
                 FolderRow row;
                 if (!folderRows.TryGetValue(path, out row)) folderRows[path] = row = new FolderRow();
                 row.Path = path;
@@ -34,18 +43,11 @@ namespace Switchsmith
                 row.Open = q.Length > 0 || !Store.Collapsed.Contains(path);
                 List<object> inside = new List<object>();
                 bool named = q.Length > 0 && Store.LeafOf(path).IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0;
-                row.Count = AddLevel(inside, hosts, path, depth + 1, named ? "" : q);
+                row.Count = AddLevel(inside, path, depth + 1, named ? "" : q);
                 count += row.Count;
                 if (q.Length > 0 && inside.Count == 0 && !named) continue;
                 items.Add(row);
                 if (row.Open) items.AddRange(inside);
-            }
-            foreach (Host h in hosts)
-            {
-                if (!string.Equals(h.Group, parent, StringComparison.CurrentCultureIgnoreCase)) continue;
-                if (q.Length > 0 && h.Name.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) < 0 && h.Address.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                items.Add(h);
-                count++;
             }
             return count;
         }
@@ -105,10 +107,9 @@ namespace Switchsmith
 
         private static void Collect(string path, List<object> into)
         {
-            foreach (string sub in Store.FoldersIn(path)) Collect(sub, into);
-            List<Host> hosts = Store.Hosts.FindAll(delegate(Host h) { return string.Equals(h.Group, path, StringComparison.CurrentCultureIgnoreCase); });
-            hosts.Sort(delegate(Host a, Host b) { return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase); });
-            foreach (Host h in hosts) into.Add(h);
+            foreach (object item in Store.Level(path))
+                if (item is Host) into.Add(item);
+                else Collect((string)item, into);
         }
 
         private List<Host> Picks
@@ -374,15 +375,20 @@ namespace Switchsmith
 
         private void MoveFolder(string path, string target)
         {
+            if (Relocate(path, target)) Store.SaveHosts();
+        }
+
+        private bool Relocate(string path, string target)
+        {
             if (!Store.RenameFolder(path, target))
             {
                 main.Notify(L.T(Store.Inside(target, path) ? "folderInside" : "folderExists"), "warn");
-                return;
+                return false;
             }
             Store.Collapsed.Remove(Store.ParentOf(target));
             folderRows.Clear();
             folder = target;
-            Store.SaveHosts();
+            return true;
         }
 
         private void DeleteFolder(string path)
@@ -395,29 +401,61 @@ namespace Switchsmith
             Store.SaveHosts();
         }
 
-        private void MoveHost(Host h, string path)
+        private static string PlaceOf(object target, int where)
         {
-            if (string.Equals(h.Group, path, StringComparison.CurrentCultureIgnoreCase)) return;
-            h.Group = Store.EnsureFolder(path);
-            Store.Collapsed.Remove(h.Group);
-            folder = null;
-            Store.SaveHosts();
-            list.SelectItem(h);
+            FolderRow f = target as FolderRow;
+            if (f != null) return where == 0 ? f.Path : Store.ParentOf(f.Path);
+            return target == null ? "" : ((Host)target).Group;
         }
 
-        internal void DropOn(object item, object target)
+        private static string KeyOf(object row)
         {
-            if (item == target) return;
-            FolderRow tf = target as FolderRow;
-            Host th = target as Host;
-            string path = tf != null ? tf.Path : th != null ? th.Group : "";
-            Host h = item as Host;
-            List<Host> many = Picks;
-            if (h != null && many.Count > 1 && many.Contains(h)) { MoveTo(many, path); return; }
-            if (h != null) { MoveHost(h, path); return; }
+            FolderRow f = row as FolderRow;
+            return row == null ? null : Store.KeyOf(f != null ? (object)f.Path : row);
+        }
+
+        private int IndentOf(object row)
+        {
+            Host h = row as Host;
+            int depth = h == null ? ((FolderRow)row).Depth : h.Group.Length == 0 ? 0 : h.Group.Split('/').Length;
+            return D(12) + Math.Min(depth, 7) * D(14);
+        }
+
+        private bool CanDrop(object item, object target, int where)
+        {
+            if (item == target) return false;
             FolderRow f = item as FolderRow;
-            if (f == null || string.Equals(Store.ParentOf(f.Path), path, StringComparison.CurrentCultureIgnoreCase) || string.Equals(f.Path, path, StringComparison.CurrentCultureIgnoreCase)) return;
-            MoveFolder(f.Path, Store.Join(path, Store.LeafOf(f.Path)));
+            return f == null || target == null || !Store.Inside(PlaceOf(target, where), f.Path);
+        }
+
+        internal void DropOn(object item, object target, int where)
+        {
+            if (!CanDrop(item, target, where)) return;
+            string path = PlaceOf(target, where), beside = KeyOf(target);
+            FolderRow f = item as FolderRow;
+            Host h = item as Host;
+            if (f != null)
+            {
+                string from = f.Path, to = Store.Join(path, Store.LeafOf(from));
+                bool stays = string.Equals(Store.ParentOf(from), path, StringComparison.CurrentCultureIgnoreCase);
+                if (where == 0 && stays) return;
+                if (!stays && !Relocate(from, to)) return;
+                if (where != 0) Store.Place(path, new List<string> { Store.KeyOf(to) }, beside, where > 0);
+                Store.SaveHosts();
+                return;
+            }
+            List<Host> many = Picks;
+            if (many.Count > 1 && many.Contains(h)) many.Sort(delegate(Host a, Host b) { return list.Items.IndexOf(a).CompareTo(list.Items.IndexOf(b)); });
+            else many = new List<Host> { h };
+            bool changes = many.Exists(delegate(Host x) { return !string.Equals(x.Group, path, StringComparison.CurrentCultureIgnoreCase); });
+            if (where == 0 && !changes) return;
+            if (changes) foreach (Host x in many) x.Group = path;
+            if (where != 0) Store.Place(path, many.ConvertAll<string>(Store.KeyOf), beside, where > 0);
+            if (many.Count > 1 && changes) { MoveTo(many, path); return; }
+            Store.Collapsed.Remove(path);
+            if (many.Count == 1) folder = null;
+            Store.SaveHosts();
+            if (many.Count == 1) list.SelectItem(h);
         }
 
         private void FolderMenu(FolderRow f, Point pt)
@@ -460,6 +498,7 @@ namespace Switchsmith
             {
                 Store.KeepCopy("hosts.json");
                 foreach (Host h in new List<Host>(Store.Hosts)) if (into.Length == 0 || (h.Group.Length > 0 && Store.Inside(h.Group, into))) Forget(h);
+                foreach (string x in new List<string>(Store.Order.Keys)) if (into.Length == 0 || (x.Length > 0 && Store.Inside(x, into))) Store.Order.Remove(x);
                 Store.Folders.RemoveAll(delegate(string x) { return into.Length == 0 || (Store.Inside(x, into) && !string.Equals(x, into, StringComparison.CurrentCultureIgnoreCase)); });
             }
             file.AddTo(into);

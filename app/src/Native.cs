@@ -60,6 +60,14 @@ namespace Switchsmith
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    internal struct WINDOWPOS
+    {
+        public IntPtr Window, After;
+        public int X, Y, Width, Height;
+        public uint Flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     internal struct NCCALCSIZE_PARAMS
     {
         public RECT R0, R1, R2;
@@ -69,7 +77,7 @@ namespace Switchsmith
     internal static class Native
     {
         public const int WM_NCLBUTTONDOWN = 0xA1, HTCAPTION = 2, WM_DPICHANGED = 0x2E0, WM_NCHITTEST = 0x84, WM_NCCALCSIZE = 0x83;
-        public const int WM_GETMINMAXINFO = 0x24, WM_SETREDRAW = 0x0B, WM_SYSCOMMAND = 0x112;
+        public const int WM_GETMINMAXINFO = 0x24, WM_SETREDRAW = 0x0B, WM_SYSCOMMAND = 0x112, WM_WINDOWPOSCHANGING = 0x46;
         public const int HTLEFT = 10, HTRIGHT = 11, HTTOP = 12, HTTOPLEFT = 13, HTTOPRIGHT = 14, HTBOTTOM = 15, HTBOTTOMLEFT = 16, HTBOTTOMRIGHT = 17, HTCLIENT = 1;
         public const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000, CREATE_UNICODE_ENVIRONMENT = 0x400;
         public static readonly IntPtr PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = new IntPtr(0x00020016);

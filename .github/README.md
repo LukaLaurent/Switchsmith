@@ -39,7 +39,7 @@ even on PCs where Smart App Control blocks unsigned `.exe` files. No console win
   or deploy a template on it. Select several ports with Ctrl or by dragging. **Console** is the terminal.
   It opens by itself on a device whose ports cannot be read.
 - **Folders** organize the list: create them with the folder button, drag switches and folders into them, double-click
-  to open. Selecting a folder lists all its switches on the right, ready to connect, edit or delete. Hold Ctrl or Shift to
+  to open. Drop between two rows to choose the order: a line shows where it goes. Selecting a folder lists all its switches on the right, ready to connect, edit or delete. Hold Ctrl or Shift to
   select several switches, in the list or in a folder, then move or delete them together. Right-click a folder or a switch to export it to a file, or to import a file.
 - An exported list leaves the passwords out unless you include them. Give the file a password to encrypt them
   (AES-256): it is asked when importing. Without one, anyone who opens the file can read them.

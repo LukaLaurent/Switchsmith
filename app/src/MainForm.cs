@@ -106,8 +106,27 @@ namespace Switchsmith
 
         private const int ResizeBorder = 6;
 
+        private void KeepTaskbar(IntPtr param)
+        {
+            WINDOWPOS w = (WINDOWPOS)Marshal.PtrToStructure(param, typeof(WINDOWPOS));
+            if ((w.Flags & 1) != 0 || !Native.IsZoomed(Handle)) return;
+            POINT middle = new POINT();
+            middle.X = w.X + w.Width / 2;
+            middle.Y = w.Y + w.Height / 2;
+            MONITORINFO mi = new MONITORINFO();
+            mi.Size = Marshal.SizeOf(typeof(MONITORINFO));
+            if (!Native.GetMonitorInfo(Native.MonitorFromPoint(middle, 2), ref mi)) return;
+            w.X = mi.Work.Left;
+            w.Y = mi.Work.Top;
+            w.Width = mi.Work.Right - mi.Work.Left;
+            w.Height = mi.Work.Bottom - mi.Work.Top;
+            w.Flags &= ~2u;
+            Marshal.StructureToPtr(w, param, false);
+        }
+
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == Native.WM_WINDOWPOSCHANGING) KeepTaskbar(m.LParam);
             if (m.Msg == Native.WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
             {
                 if (Native.IsZoomed(Handle))

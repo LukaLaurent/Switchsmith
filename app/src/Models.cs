@@ -593,6 +593,7 @@ namespace Switchsmith
         public static Settings Settings = new Settings();
         public static readonly List<Host> Hosts = new List<Host>();
         public static readonly List<string> Folders = new List<string>();
+        public static readonly Dictionary<string, List<string>> Order = new Dictionary<string, List<string>>(StringComparer.CurrentCultureIgnoreCase);
         public static readonly HashSet<string> Collapsed = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
         public static readonly List<Template> Templates = new List<Template>();
         public static readonly List<HistoryEntry> History = new List<HistoryEntry>();
@@ -608,11 +609,13 @@ namespace Switchsmith
             Hosts.Clear();
             Folders.Clear();
             Collapsed.Clear();
+            Order.Clear();
             JObj saved = Read("hosts.json");
             foreach (JObj o in saved.Objs("hosts")) Hosts.Add(Host.FromJson(o));
             foreach (string f in saved.Strs("folders")) EnsureFolder(f);
             foreach (string f in saved.Strs("collapsed")) Collapsed.Add(f);
             foreach (Host h in Hosts) h.Group = EnsureFolder(h.Group);
+            foreach (JObj o in saved.Objs("order")) Order[o.Str("in")] = o.Strs("items");
             Templates.Clear();
             bool firstTemplates = !File.Exists(FileOf("templates.json"));
             foreach (JObj o in Read("templates.json").Objs("templates")) Templates.Add(Template.FromJson(o));
@@ -726,6 +729,16 @@ namespace Switchsmith
             List<object> closed = new List<object>();
             foreach (string f in Collapsed) if (FindFolder(f) != null) closed.Add(f);
             o["collapsed"] = closed;
+            List<object> order = new List<object>();
+            foreach (string f in new List<string>(Order.Keys))
+            {
+                if (f.Length > 0 && FindFolder(f) == null) { Order.Remove(f); continue; }
+                JObj j = new JObj();
+                j["in"] = f;
+                j["items"] = Keys(f).ConvertAll(delegate(string k) { return (object)k; });
+                order.Add(j);
+            }
+            if (order.Count > 0) o["order"] = order;
             Write("hosts.json", o);
             Action a = HostsChanged;
             if (raise && a != null) a();
@@ -848,12 +861,80 @@ namespace Switchsmith
             return r;
         }
 
+        public static string KeyOf(object item)
+        {
+            Host h = item as Host;
+            return h != null ? h.Id : "/" + LeafOf((string)item);
+        }
+
+        private static int Find(List<string> keys, string key)
+        {
+            return keys.FindIndex(delegate(string k) { return string.Equals(k, key, StringComparison.CurrentCultureIgnoreCase); });
+        }
+
+        public static List<object> Level(string parent)
+        {
+            List<object> r = new List<object>();
+            foreach (string f in FoldersIn(parent)) r.Add(f);
+            List<Host> hosts = Hosts.FindAll(delegate(Host h) { return string.Equals(h.Group, parent, StringComparison.CurrentCultureIgnoreCase); });
+            hosts.Sort(delegate(Host a, Host b) { return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase); });
+            foreach (Host h in hosts) r.Add(h);
+            List<string> order;
+            if (!Order.TryGetValue(parent, out order)) return r;
+            Dictionary<string, object> left = new Dictionary<string, object>(StringComparer.CurrentCultureIgnoreCase);
+            foreach (object o in r) left[KeyOf(o)] = o;
+            List<object> placed = new List<object>();
+            foreach (string k in order)
+            {
+                object o;
+                if (!left.TryGetValue(k, out o)) continue;
+                placed.Add(o);
+                left.Remove(k);
+            }
+            foreach (object o in r) if (left.ContainsKey(KeyOf(o))) placed.Add(o);
+            return placed;
+        }
+
+        public static List<string> Keys(string parent) { return Level(parent).ConvertAll<string>(KeyOf); }
+
+        public static void Place(string parent, List<string> keys, string beside, bool after)
+        {
+            List<string> now = Keys(parent), next = new List<string>();
+            int at = beside == null ? -1 : Find(now, beside);
+            at = at < 0 ? now.Count : after ? at + 1 : at;
+            for (int i = 0; i <= now.Count; i++)
+            {
+                if (i == at) next.AddRange(keys);
+                if (i < now.Count && Find(keys, now[i]) < 0) next.Add(now[i]);
+            }
+            Order[parent] = next;
+        }
+
+        private static void RenameOrder(string path, string target)
+        {
+            List<string> beside;
+            if (Order.TryGetValue(ParentOf(path), out beside))
+            {
+                int i = Find(beside, KeyOf(path));
+                if (i >= 0 && string.Equals(ParentOf(path), ParentOf(target), StringComparison.CurrentCultureIgnoreCase)) beside[i] = KeyOf(target);
+                else if (i >= 0) beside.RemoveAt(i);
+            }
+            foreach (string f in new List<string>(Order.Keys))
+            {
+                if (f.Length == 0 || !Inside(f, path)) continue;
+                List<string> items = Order[f];
+                Order.Remove(f);
+                Order[target + f.Substring(path.Length)] = items;
+            }
+        }
+
         public static bool RenameFolder(string path, string target)
         {
             if (path == target) return true;
             if (Inside(target, path) && !string.Equals(target, path, StringComparison.CurrentCultureIgnoreCase)) return false;
             string clash = FindFolder(target);
             if (clash != null && !string.Equals(clash, path, StringComparison.CurrentCultureIgnoreCase)) return false;
+            RenameOrder(path, target);
             for (int i = 0; i < Folders.Count; i++) if (Inside(Folders[i], path)) Folders[i] = target + Folders[i].Substring(path.Length);
             foreach (Host h in Hosts) if (h.Group.Length > 0 && Inside(h.Group, path)) h.Group = target + h.Group.Substring(path.Length);
             foreach (string c in new List<string>(Collapsed)) if (Inside(c, path)) { Collapsed.Remove(c); Collapsed.Add(target + c.Substring(path.Length)); }
@@ -863,17 +944,30 @@ namespace Switchsmith
         public static void DeleteFolder(string path)
         {
             string parent = ParentOf(path);
+            List<object> inside = Level(path);
+            List<string> beside, moved = new List<string>();
+            bool arranged = Order.TryGetValue(parent, out beside);
+            string key = KeyOf(path);
+            int at = arranged ? Find(beside, key) : -1;
+            string before = at > 0 ? beside[at - 1] : null;
+            if (at >= 0) beside.RemoveAt(at);
+            Order.Remove(path);
             Folders.RemoveAll(delegate(string f) { return string.Equals(f, path, StringComparison.CurrentCultureIgnoreCase); });
             Collapsed.Remove(path);
-            foreach (string child in new List<string>(Folders))
+            foreach (object item in inside)
             {
-                if (!string.Equals(ParentOf(child), path, StringComparison.CurrentCultureIgnoreCase)) continue;
+                string child = item as string;
+                if (child == null) { ((Host)item).Group = parent; moved.Add(KeyOf(item)); continue; }
                 string name = LeafOf(child), target = Join(parent, name);
                 int n = 2;
                 while (FindFolder(target) != null) target = Join(parent, name + " " + n++);
                 RenameFolder(child, target);
+                moved.Add(KeyOf(target));
             }
-            foreach (Host h in Hosts) if (string.Equals(h.Group, path, StringComparison.CurrentCultureIgnoreCase)) h.Group = parent;
+            if (!arranged || at < 0 || moved.Count == 0) return;
+            if (before != null) { Place(parent, moved, before, true); return; }
+            List<string> rest = Keys(parent).FindAll(delegate(string k) { return Find(moved, k) < 0; });
+            Place(parent, moved, rest.Count > 0 ? rest[0] : null, false);
         }
 
         public static string SafeName(string s)

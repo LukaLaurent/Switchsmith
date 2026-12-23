@@ -382,14 +382,46 @@ namespace Switchsmith
             Ok(old.Method == "both" && !old.OnePort && old.Ask.Count == 0, "older template file");
         }
 
+        private static string LevelNames(string parent)
+        {
+            return string.Join(",", Store.Level(parent).ConvertAll<string>(delegate(object o) { return o is Host ? ((Host)o).Name : "[" + Store.LeafOf((string)o) + "]"; }).ToArray());
+        }
+
+        private static void TestOrder()
+        {
+            Store.Hosts.Clear(); Store.Folders.Clear(); Store.Order.Clear();
+            foreach (string n in new[] { "c", "a", "b" }) { Host x = new Host(); x.Name = n; x.Id = "id" + n; Store.Hosts.Add(x); }
+            foreach (string n in new[] { "Z", "Y", "Y/Two", "Y/One" }) Store.EnsureFolder(n);
+            Eq(LevelNames(""), "[Y],[Z],a,b,c", "by name until something is moved");
+            Store.Place("", new List<string> { "idb" }, "/Y", false);
+            Eq(LevelNames(""), "b,[Y],[Z],a,c", "switch above the first folder");
+            Store.Place("", new List<string> { "/Z" }, "idb", false);
+            Eq(LevelNames(""), "[Z],b,[Y],a,c", "folder moved to the top");
+            Store.Place("", new List<string> { "idb", "idc" }, "idc", true);
+            Eq(LevelNames(""), "[Z],[Y],a,b,c", "several placed beside one of them");
+            Store.Place("Y", new List<string> { "/Two" }, "/One", false);
+            Store.RenameFolder("Y", "New");
+            Eq(LevelNames("") + LevelNames("New"), "[Z],[New],a,b,c[Two],[One]", "a renamed folder keeps its place");
+            JObj file = Json.ParseObj(Json.Write(SwitchFile.Write(Store.Hosts, Store.Folders, "")));
+            Store.DeleteFolder("New");
+            Eq(LevelNames(""), "[Z],[Two],[One],a,b,c", "the content takes the place of a deleted folder");
+            Host late = new Host(); late.Name = "0"; Store.Hosts.Add(late);
+            Eq(LevelNames(""), "[Z],[Two],[One],a,b,c,0", "a new switch comes last");
+            Store.RenameFolder("Two", "Z/Two");
+            Eq(LevelNames("") + LevelNames("Z"), "[Z],[One],a,b,c,0[Two]", "a folder leaves its old place");
+            SwitchFile.Read(file).AddTo("In");
+            Eq(LevelNames("In") + LevelNames("In/New"), "[Z],[New],a,b,c[Two],[One]", "an exported list keeps its order");
+        }
+
         private static void TestFolders()
         {
+            Dictionary<string, List<string>> order = new Dictionary<string, List<string>>(Store.Order);
             List<Host> hosts = new List<Host>(Store.Hosts);
             List<string> folders = new List<string>(Store.Folders);
             List<string> closed = new List<string>(Store.Collapsed);
             try
             {
-                Store.Hosts.Clear(); Store.Folders.Clear(); Store.Collapsed.Clear();
+                Store.Hosts.Clear(); Store.Folders.Clear(); Store.Collapsed.Clear(); Store.Order.Clear();
                 Eq(Store.EnsureFolder("Site A/Floor 1"), "Site A/Floor 1", "folder made");
                 Eq(Store.Folders.Count, 2, "parent folder made");
                 Eq(Store.EnsureFolder("site a/floor 1"), "Site A/Floor 1", "folder name case");
@@ -409,11 +441,13 @@ namespace Switchsmith
                 Store.DeleteFolder("Site B");
                 Eq(h.Group, "", "switch at top");
                 Eq(string.Join(",", Store.Folders.ToArray()), "Floor 1", "folders left");
+                TestOrder();
             }
             finally
             {
                 Store.Hosts.Clear(); Store.Hosts.AddRange(hosts);
                 Store.Folders.Clear(); Store.Folders.AddRange(folders);
+                Store.Order.Clear(); foreach (KeyValuePair<string, List<string>> k in order) Store.Order[k.Key] = k.Value;
                 Store.Collapsed.Clear(); foreach (string c in closed) Store.Collapsed.Add(c);
             }
         }
@@ -1183,6 +1217,33 @@ namespace Switchsmith
             Mouse(list, 0x202, Ui.D(120), y, 0);
             Pump(100);
             Say(moved.Group == "Warehouse", "a switch is dragged into a folder");
+            Action<int, int, string> drag = delegate(int a, int b, string shot)
+            {
+                Mouse(list, 0x201, Ui.D(120), a, 1);
+                for (int i = 1; i <= 5; i++) { Mouse(list, 0x200, Ui.D(120), a + (b - a) * i / 5, 1); Pump(20); }
+                if (shot != null) Shot(f, Path.Combine(dir, shot));
+                Mouse(list, 0x202, Ui.D(120), b, 0);
+                Pump(100);
+            };
+            Func<string, Predicate<object>> named = delegate(string n) { return delegate(object o) { FolderRow r = o as FolderRow; return r != null && r.Path == n; }; };
+            drag(RowY(list, delegate(object o) { return o == moved; }), Ui.D(3), "drag-top.png");
+            Say(list.Items[0] == moved && moved.Group == "", "a switch is dragged above the first folder");
+            drag(RowY(list, ware), Ui.D(3), null);
+            Say(ware(list.Items[0]) && list.Items.IndexOf(moved) > 0 && list.SelectedItem == list.Items[0], "a folder is dragged to the top");
+            drag(RowY(list, named("Head office/Floor 2")), RowY(list, named("Head office/Floor 1")) - Ui.D(14), "drag-between.png");
+            Say(list.Items.FindIndex(named("Head office/Floor 2")) < list.Items.FindIndex(named("Head office/Floor 1")), "folders inside a folder change places");
+            drag(RowY(list, named("Head office/Floor 2")), RowY(list, ware), "drag-into.png");
+            Say(Store.FindFolder("Warehouse/Floor 2") != null, "a folder is dragged into another one");
+            drag(RowY(list, named("Warehouse/Floor 2")), RowY(list, named("Head office")) - Ui.D(14), null);
+            Say(Store.FindFolder("Floor 2") != null && list.Items.FindIndex(named("Floor 2")) < list.Items.FindIndex(named("Head office")), "a folder comes back out");
+            drag(RowY(list, named("Head office")), RowY(list, named("Head office/Floor 1")), null);
+            Say(Store.FindFolder("Head office/Floor 1") != null, "a folder does not go inside itself");
+            drag(RowY(list, named("Floor 2")), list.Items.Count * Ui.D(35) + Ui.D(20), null);
+            Say(Store.Level("")[Store.Level("").Count - 1] as string == "Floor 2", "below the last row goes to the end");
+            JObj top = null;
+            foreach (JObj j in Json.ParseObj(File.ReadAllText(Path.Combine(Program.DataDir, "hosts.json"))).Objs("order")) if (j.Str("in") == "") top = j;
+            Say(top != null && string.Join("|", top.Strs("items").ToArray()) == string.Join("|", Store.Keys("").ToArray()), "the order is saved");
+            drag(RowY(list, named("Floor 2")), RowY(list, named("Head office")), null);
 
             Predicate<ItemList> panel = delegate(ItemList l) { return l != list && l.Parent is Card; };
             Click(list, Ui.D(120), RowY(list, delegate(object o) { FolderRow r = o as FolderRow; return r != null && r.Path == "Head office"; }));
@@ -1445,7 +1506,7 @@ namespace Switchsmith
             foreach (Control c in AllControls(f)) if (c.Name == "close") close = c;
             Rectangle inner = f.RectangleToScreen(f.ClientRectangle);
             Rectangle x = close.RectangleToScreen(close.ClientRectangle);
-            bool ok = max ? inner == work : inner.Size == outer && inner.Width < work.Width && inner.Height < work.Height;
+            bool ok = max ? inner == work && new Rectangle(w.Left, w.Top, outer.Width, outer.Height) == work : inner.Size == outer && inner.Width < work.Width && inner.Height < work.Height;
             ok &= Native.IsZoomed(f.Handle) == max && (f.WindowState == FormWindowState.Maximized) == max;
             ok &= inner.Contains(x);
             if (!ok) Console.WriteLine("      outer " + outer + " inner " + inner + " work " + work + " close " + x + " zoomed " + Native.IsZoomed(f.Handle) + " state " + f.WindowState);

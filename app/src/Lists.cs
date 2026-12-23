@@ -26,10 +26,14 @@ namespace Switchsmith
         public int Gap = 2;
         public int PadTop = 0;
         public Func<object, bool> CanDrag;
-        public event Action<object, object> Dropped;
+        public event Action<object, object, int> Dropped;
+        public Func<object, bool> Holds;
+        public Func<object, int> IndentOf;
+        public Func<object, object, int, bool> CanDrop;
         public event Action<Point> BackgroundMenu;
         public object DropTarget;
-        private bool overList;
+        public int DropWhere;
+        private bool overList, atHome;
         private object pressed;
         private Point pressAt = new Point(-1, -1);
         private int pressClicks;
@@ -148,7 +152,7 @@ namespace Switchsmith
             {
                 int t = PadTop;
                 foreach (object o in Items) t += HeightOf(o) + D(Gap);
-                return t;
+                return moving ? t + D(40) : t;
             }
         }
 
@@ -185,6 +189,54 @@ namespace Switchsmith
                 y += h + D(Gap);
             }
             return -1;
+        }
+
+        private void Aim(Point p)
+        {
+            DropTarget = null;
+            DropWhere = 1;
+            atHome = false;
+            overList = p.X >= 0 && p.X < Width && p.Y > -D(30) && p.Y < Height + D(30);
+            if (!overList) return;
+            int at = Math.Max(0, Math.Min(Height - 1, p.Y)), y = PadTop - offset;
+            for (int i = 0; i < Items.Count; i++)
+            {
+                int h = HeightOf(Items[i]) + D(Gap);
+                if (at >= y + h) { y += h; continue; }
+                bool holds = Holds != null && Holds(Items[i]);
+                int edge = holds ? h * 3 / 10 : h / 2;
+                DropTarget = Items[i];
+                DropWhere = at < y + edge ? -1 : at >= y + h - edge ? 1 : 0;
+                if (DropWhere == 1 && holds && i + 1 < Items.Count && IndentOf(Items[i + 1]) > IndentOf(Items[i]))
+                {
+                    DropTarget = Items[i + 1];
+                    DropWhere = -1;
+                }
+                break;
+            }
+            atHome = DropTarget == pressed;
+            if (CanDrop != null && !CanDrop(pressed, DropTarget, DropWhere)) { overList = false; DropTarget = null; }
+        }
+
+        private void PaintDrop(Graphics g, int w)
+        {
+            Palette p = Theme.P;
+            int i = DropTarget == null ? Items.Count - 1 : Items.IndexOf(DropTarget);
+            if (i < 0) return;
+            int top = TopOf(i) - offset, h = HeightOf(Items[i]);
+            if (DropWhere == 0)
+            {
+                Ui.StrokeRound(g, new RectangleF(D(6) + 0.5f, top + 0.5f, w - D(12) - 1, h - 1), 8 * Sc, p.Orange, 1.6f * Sc);
+                return;
+            }
+            int x = DropTarget == null ? D(12) : IndentOf(DropTarget);
+            float r = 3.5f * Sc, y = DropWhere < 0 ? top - D(Gap) / 2f : top + h + D(Gap) / 2f;
+            y = Math.Max(r + 1, Math.Min(Height - r - 1, y));
+            using (SolidBrush b = new SolidBrush(p.Orange))
+            {
+                g.FillEllipse(b, x, y - r, 2 * r, 2 * r);
+                g.FillRectangle(b, x + r, y - Sc, w - D(12) - x - r, 2 * Sc);
+            }
         }
 
         private bool BarVisible { get { return Max > 0; } }
@@ -228,11 +280,9 @@ namespace Switchsmith
                 if (e.Y < D(16)) offset -= D(8);
                 else if (e.Y > Height - D(16)) offset += D(8);
                 Clamp();
-                overList = ClientRectangle.Contains(e.Location);
-                int over = overList ? HitTest(e.Location) : -1;
-                DropTarget = over >= 0 ? Items[over] : null;
+                Aim(e.Location);
                 hover = -1;
-                Cursor = overList ? Cursors.SizeAll : Cursors.No;
+                Cursor = overList || atHome ? Cursors.SizeAll : Cursors.No;
                 Invalidate();
                 return;
             }
@@ -308,16 +358,19 @@ namespace Switchsmith
             dragging = false;
             Capture = false;
             object item = pressed, target = DropTarget;
+            int where = DropWhere;
             bool dropped = moving && overList;
             bool click = item != null && !moving && pressClicks == 1;
             pressed = null;
             DropTarget = null;
             moving = overList = false;
             Cursor = Cursors.Default;
+            Clamp();
+            Invalidate();
             base.OnMouseUp(e);
             bool alone = keepMarks && click;
             keepMarks = false;
-            if (dropped && Dropped != null) Dropped(item, target);
+            if (dropped && Dropped != null) Dropped(item, target, where);
             else if (alone)
             {
                 ClearMarks();
@@ -395,11 +448,11 @@ namespace Switchsmith
                 {
                     Rectangle r = new Rectangle(0, y, w, h);
                     PaintItem(g, r, Items[i], Marked.Count > 1 ? Marked.Contains(Items[i]) : i == selected, i == hover);
-                    if (moving && Items[i] == DropTarget) Ui.StrokeRound(g, new RectangleF(r.X + D(6) + 0.5f, r.Y + 0.5f, r.Width - D(12) - 1, r.Height - 1), 8 * Sc, p.Orange, 1.6f * Sc);
                 }
                 y += h + D(Gap);
                 if (y > Height) break;
             }
+            if (moving && overList) PaintDrop(g, w);
             Rectangle t = Thumb;
             if (!t.IsEmpty) Ui.FillRound(g, t, t.Width / 2f, dragging ? p.Faint : p.Track);
         }

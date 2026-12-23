@@ -64,6 +64,9 @@ namespace Switchsmith
             list.Multi = list.StartFromSelected = true;
             list.Markable = delegate(object o) { return o is Host; };
             list.MarksChanged += OnTreeMarks;
+            list.Holds = delegate(object o) { return o is FolderRow; };
+            list.IndentOf = IndentOf;
+            list.CanDrop = CanDrop;
             list.Dropped += DropOn;
             list.BackgroundMenu += delegate(Point pt) { ListMenu(list, pt); };
             list.Activated += delegate(object o) { Host h = o as Host; if (h != null) Connect(h); else if (o is FolderRow) ToggleFolder((FolderRow)o); };
@@ -228,9 +231,7 @@ namespace Switchsmith
         {
             string q = search.Text.Trim();
             List<object> items = new List<object>();
-            List<Host> hosts = new List<Host>(Store.Hosts);
-            hosts.Sort(delegate(Host a, Host b) { return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase); });
-            AddLevel(items, hosts, "", 0, q);
+            AddLevel(items, "", 0, q);
             list.EmptyTitle = q.Length > 0 ? L.T("noMatch") : null;
             list.EmptyText = null;
             addBtn.Visible = folderBtn.Visible = Store.Hosts.Count > 0 || Store.Folders.Count > 0;

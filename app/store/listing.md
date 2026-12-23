@@ -66,6 +66,8 @@ Works with Catalyst switches running IOS or IOS XE. Cisco and Catalyst are trade
 
 **What's new in this version**
 
+- Drag switches and folders anywhere in the list, to the top too, and your order is kept
+- The taskbar stays visible when the window is maximized
 - Telnet connections for older switches and console servers, with a raw TCP option for serial to network adapters
 - Select several switches with Ctrl or Shift, then move or delete them together
 - Edit and delete buttons beside each switch of a folder
@@ -128,6 +130,8 @@ Fonctionne avec les switchs Catalyst sous IOS ou IOS XE. Cisco et Catalyst sont 
 
 **Nouveautés de cette version**
 
+- Glisse les switchs et les dossiers où tu veux dans la liste, tout en haut aussi, et ton ordre est gardé
+- La barre des tâches reste visible quand la fenêtre est agrandie
 - Des connexions Telnet pour les switchs anciens et les serveurs de console, avec une option TCP brut pour les adaptateurs série vers réseau
 - Sélectionne plusieurs switchs avec Ctrl ou Maj, puis déplace-les ou supprime-les ensemble
 - Boutons modifier et supprimer à côté de chaque switch d'un dossier

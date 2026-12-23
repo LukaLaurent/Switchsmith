@@ -152,6 +152,7 @@ namespace Switchsmith
         }
 
         private readonly List<Host> all = new List<Host>();
+        private readonly List<JObj> order = new List<JObj>();
         private string sealedText = "";
 
         public bool Sealed { get { return sealedText.Length > 0; } }
@@ -174,6 +175,24 @@ namespace Switchsmith
                 list.Add(j);
             }
             o["hosts"] = list;
+            List<object> order = new List<object>();
+            foreach (string f in Store.Order.Keys)
+            {
+                if (f != root && !folders.Contains(f)) continue;
+                List<object> items = new List<object>();
+                foreach (object item in Store.Level(f))
+                {
+                    int at = item is Host ? hosts.IndexOf((Host)item) : -1;
+                    if (at >= 0) items.Add("#" + at);
+                    else if (item is string && folders.Contains((string)item)) items.Add(Store.KeyOf(item));
+                }
+                if (items.Count < 2) continue;
+                JObj j = new JObj();
+                j["in"] = Relative(f, root);
+                j["items"] = items;
+                order.Add(j);
+            }
+            if (order.Count > 0) o["order"] = order;
             if (!secrets) return o;
             List<object> kept = new List<object>();
             for (int i = 0; i < hosts.Count; i++)
@@ -206,6 +225,7 @@ namespace Switchsmith
                 if (h.Name.Trim().Length > 0) f.Hosts.Add(h);
             }
             f.Folders.AddRange(o.Strs("folders"));
+            f.order.AddRange(o.Objs("order"));
             f.sealedText = o.Str("sealed");
             return f;
         }
@@ -236,6 +256,20 @@ namespace Switchsmith
                 int n = 2;
                 while (Store.Hosts.Exists(delegate(Host x) { return x.Group == h.Group && string.Equals(x.Name, h.Name, StringComparison.CurrentCultureIgnoreCase); })) h.Name = name + " " + n++;
                 Store.Hosts.Add(h);
+            }
+            foreach (JObj o in order)
+            {
+                string parent = Store.EnsureFolder(Store.Join(into, o.Str("in")).TrimEnd('/'));
+                List<string> keys = new List<string>();
+                foreach (string k in o.Strs("items"))
+                {
+                    int i;
+                    if (!k.StartsWith("#")) keys.Add(k);
+                    else if (int.TryParse(k.Substring(1), out i) && i >= 0 && i < all.Count) keys.Add(all[i].Id);
+                }
+                List<string> here = Store.Keys(parent);
+                keys.RemoveAll(delegate(string k) { return !here.Exists(delegate(string x) { return string.Equals(x, k, StringComparison.CurrentCultureIgnoreCase); }); });
+                Store.Place(parent, keys, null, true);
             }
         }
     }
