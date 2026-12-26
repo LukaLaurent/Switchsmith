@@ -1045,8 +1045,11 @@ namespace Switchsmith
             m.Padding = new Padding(0, Ui.D(4), 0, Ui.D(4));
             m.ImageScalingSize = new Size(Ui.D(20), Ui.D(20));
             m.Font = Fonts.Body(13.5f * Ui.Sc);
+            if (Made != null) Made(m);
             return m;
         }
+
+        public static Action<ContextMenuStrip> Made;
 
         public static ToolStripMenuItem Item(ContextMenuStrip m, string text, string icon, EventHandler click)
         {

@@ -58,7 +58,7 @@ Organize your switches in folders, back up the ports and VLANs of a switch to a 
 
 Remote computers fit in the same list: Remote Desktop connections open in a tab beside your switches.
 
-Place your switches on a map: choose a floor plan as the background, add a connection or a whole folder, and see at a glance which ones answer, in green, and which do not, in red.
+Place your switches on a map: use the floor plan included or your own picture, add connections and folders, link them with cables, write texts, and check which ones answer, in green, and which do not, in red.
 
 No switch at hand? Add a lab switch: a simulated switch of the brand and model you choose, to learn and try everything safely.
 
@@ -68,7 +68,7 @@ Works with Cisco Catalyst, Alcatel-Lucent OmniSwitch, Aruba, HPE, Huawei, Junipe
 
 **What's new in this version**
 
-- Map: place your connections on a floor plan and see which ones answer, in green or red. Maps can be exported and imported
+- Map: place your connections and folders on a floor plan or your own picture, link them with cables, add texts, and check which ones answer, in green or red. Maps can be exported and imported
 - Works with more brands: Alcatel-Lucent OmniSwitch, Aruba, HPE, Huawei, Juniper, Extreme, Dell and Arista
 - Lab switches of every brand, with stacks and chassis
 - Templates know which brand or model they are made for, and you are warned before using one on another switch
@@ -80,7 +80,7 @@ Works with Cisco Catalyst, Alcatel-Lucent OmniSwitch, Aruba, HPE, Huawei, Junipe
 - SSH, Telnet, serial console and Remote Desktop connections, each in its own tab
 - A visual view of the ports with their state, settings and configuration
 - Folders to organize switches, with export and import
-- Maps with your own background and a ping check of every connection
+- Maps with your own background, cables, texts and a ping check of every connection
 - Back up and import the configuration of ports and VLANs
 - A terminal like PuTTY: copy on select, right-click paste, Tab and ? help
 - Port templates with values asked at each deployment (text, list or number), a live preview, import and export
@@ -113,7 +113,7 @@ Range tes switchs dans des dossiers, sauvegarde les ports et les VLAN d'un switc
 
 Tes ordinateurs distants vont dans la même liste : les connexions Bureau à distance s'ouvrent dans un onglet à côté de tes switchs.
 
-Place tes switchs sur une carte : choisis un plan comme fond, ajoute une connexion ou un dossier entier, et vois d'un coup d'œil ceux qui répondent, en vert, et ceux qui ne répondent pas, en rouge.
+Place tes switchs sur une carte : utilise le plan inclus ou ta propre image, ajoute des connexions et des dossiers, relie-les avec des câbles, écris des textes, et vérifie ceux qui répondent, en vert, et ceux qui ne répondent pas, en rouge.
 
 Pas de switch sous la main ? Ajoute un switch de test : un switch simulé de la marque et du modèle de ton choix, pour apprendre et tout essayer sans risque.
 
@@ -123,7 +123,7 @@ Fonctionne avec les switchs Cisco Catalyst, Alcatel-Lucent OmniSwitch, Aruba, HP
 
 **Nouveautés de cette version**
 
-- Carte : place tes connexions sur un plan et vois celles qui répondent, en vert ou en rouge. Les cartes s'exportent et s'importent
+- Carte : place tes connexions et tes dossiers sur un plan ou ta propre image, relie-les avec des câbles, ajoute des textes, et vérifie ceux qui répondent, en vert ou en rouge. Les cartes s'exportent et s'importent
 - Marche avec plus de marques : Alcatel-Lucent OmniSwitch, Aruba, HPE, Huawei, Juniper, Extreme, Dell et Arista
 - Des switchs de test de toutes ces marques, avec des stacks et des châssis
 - Les modèles savent pour quelle marque ou quel switch ils sont faits, et tu es prévenu avant d'en utiliser un sur un autre switch
@@ -135,7 +135,7 @@ Fonctionne avec les switchs Cisco Catalyst, Alcatel-Lucent OmniSwitch, Aruba, HP
 - Connexions SSH, Telnet, console série et Bureau à distance, chacune dans son onglet
 - Vue visuelle des ports avec leur état, leurs réglages et leur configuration
 - Dossiers pour ranger les switchs, avec export et import
-- Cartes avec ton propre fond et un ping de chaque connexion
+- Cartes avec ton propre fond, des câbles, des textes et un ping de chaque connexion
 - Sauvegarde et import de la configuration des ports et des VLAN
 - Un terminal comme PuTTY : copie à la sélection, collage au clic droit, Tab et aide avec ?
 - Modèles de port avec valeurs demandées au déploiement (texte, liste ou nombre), aperçu en direct, import et export

@@ -40,6 +40,30 @@ namespace Switchsmith
             Mouse(c, 0x202, to.X, to.Y, 0);
         }
 
+        private static ToolStrip OpenMenu()
+        {
+            return menuShown != null && !menuShown.IsDisposed && menuShown.Visible ? menuShown : null;
+        }
+
+        private static ToolStrip menuShown;
+
+        private static string MenuText()
+        {
+            ToolStrip m = OpenMenu();
+            if (m == null) return "no menu";
+            List<string> l = new List<string>();
+            foreach (ToolStripItem i in m.Items) if (!(i is ToolStripSeparator)) l.Add(i.Text);
+            return string.Join("|", l.ToArray());
+        }
+
+        private static void MenuClick(int at)
+        {
+            ToolStrip m = OpenMenu();
+            ToolStripItem i = m.Items[at];
+            ((ContextMenuStrip)m).Close();
+            i.PerformClick();
+        }
+
         private static int ListY(ItemList l, Predicate<object> which)
         {
             int y = 0;
@@ -60,86 +84,125 @@ namespace Switchsmith
                 Store.Hosts.Add(h);
             }
             Store.SaveHosts();
+            ThemedMenu.Made = delegate(ContextMenuStrip x) { menuShown = x; };
             f.SelectTab(5);
             Pump(300);
             MapPage page = f.Map;
             MapCanvas c = page.Canvas;
-            Say(!c.Visible && page.Visible, "an empty map explains what to do");
-            Shot(f, Path.Combine(dir, "map-0-empty.png"));
-            page.UsePicture(Plan(dir));
-            Pump(200);
-            Say(c.Visible && c.World.Width == 1800, "the background is shown");
+            Predicate<object> core1 = delegate(object o) { return o is Host && ((Host)o).Name == "SW-CORE-01"; }, floor = delegate(object o) { return o is Host && ((Host)o).Name == "SW-FLOOR1-A"; };
+            Predicate<object> office = delegate(object o) { return o is FolderRow && ((FolderRow)o).Path == "Head office"; }, ware = delegate(object o) { return o is FolderRow && ((FolderRow)o).Path == "Warehouse"; };
             SiteMap m = Maps.Current;
+            Host core = Store.Hosts[0], pc = Store.Hosts[5], lab = Store.Hosts[6];
             Point centre = new Point(c.Width / 2, c.Height / 2);
+            Say(c.Visible && m.Back == "plan", "a new map shows the floor plan");
+            Pump(300);
+            Shot(f, Path.Combine(dir, "map-0-start.png"));
 
-            Click(page.List, Ui.D(120), ListY(page.List, delegate(object o) { return o is Host && ((Host)o).Name == "SW-CORE-01"; }));
+            Click(page.List, Ui.D(120), ListY(page.List, core1));
             Pump(100);
-            Say(c.Placing.Count == 1, "a click on a connection starts placing it");
-            Mouse(c, 0x200, centre.X, centre.Y, 0);
-            Pump(100);
-            Shot(f, Path.Combine(dir, "map-1-placing.png"));
-            Click(c, c.Width * 82 / 100, c.Height * 30 / 100);
-            Pump(200);
-            Host core = Store.Hosts[0];
-            Say(m.Find(core.Id) != null && c.Placing.Count == 0 && c.Selected.Contains(core.Id), "a click on the map places it");
-
-            FolderRow head = (FolderRow)page.List.Items.Find(delegate(object o) { return o is FolderRow && ((FolderRow)o).Path == "Head office"; });
-            Click(page.List, Ui.D(120), ListY(page.List, delegate(object o) { return o == head; }));
-            Pump(100);
-            Say(c.Placing.Count == 3, "a click on a folder places all of it");
+            Say(c.Placing == core, "a click on a connection starts placing it");
+            Click(c, c.Width * 83 / 100, c.Height * 22 / 100);
+            Pump(150);
+            Say(m.Find(core.Id) != null && !c.Busy && c.Selected.Contains(m.Find(core.Id).Id), "a click on the map places it");
+            Click(page.List, Ui.D(120), ListY(page.List, office));
             Mouse(c, 0x200, centre.X, centre.Y, 0);
             Pump(60);
-            Shot(f, Path.Combine(dir, "map-2-folder.png"));
-            Click(c, c.Width * 30 / 100, c.Height * 27 / 100);
+            Shot(f, Path.Combine(dir, "map-1-placing.png"));
+            Click(c, c.Width * 25 / 100, c.Height * 28 / 100);
             Pump(200);
-            Say(m.Spots.Count == 4 && c.Selected.Count == 3, "the folder is on the map");
+            MapSpot group = m.FindFolder("Head office");
+            Say(group != null && m.Spots.Count == 2 && page.GroupList.Visible && page.GroupList.Items.Count == 3, "a folder is one marker that shows its connections");
+            Shot(f, Path.Combine(dir, "map-2-group.png"));
+            Point to = page.List.PointToClient(c.PointToScreen(new Point(c.Width * 45 / 100, c.Height * 80 / 100)));
+            Drag(page.List, new Point(Ui.D(120), ListY(page.List, ware)), to);
+            Pump(200);
+            MapSpot depot = m.FindFolder("Warehouse");
+            Say(depot != null && m.Spots.Count == 3 && !c.Busy, "a folder can be dragged from the list");
+            Say(MapCheck.Of(core) == Reach.Unknown && !MapCheck.Running && MapCheck.Last == DateTime.MinValue, "nothing is pinged by default");
 
-            int wy = ListY(page.List, delegate(object o) { return o is FolderRow && ((FolderRow)o).Path == "Warehouse"; });
-            Point to = page.List.PointToClient(c.PointToScreen(new Point(c.Width * 36 / 100, c.Height * 78 / 100)));
-            Drag(page.List, new Point(Ui.D(120), wy), to);
-            Pump(200);
-            Say(m.Spots.Count == 6 && c.Placing.Count == 0, "a folder can be dragged from the list, " + m.Spots.Count);
-            Click(page.List, Ui.D(26), wy);
+            c.StartTool(MapTool.Cable, null);
+            Store.Settings.MapCableKind = "fiber";
+            Point a = c.At(m.Find(core.Id)), b = c.At(group), d = c.At(depot);
+            Click(c, a.X, a.Y);
+            Mouse(c, 0x200, centre.X, centre.Y, 0);
             Pump(80);
-            Say(c.Placing.Count == 0 && !page.List.Items.Exists(delegate(object o) { return o is Host && ((Host)o).Name == "SW-LAB"; }), "the arrow closes a folder in the list");
-            Click(page.List, Ui.D(26), wy);
-
-            MapSpot spot = m.Find(core.Id);
-            Point at = c.At(spot);
-            Drag(c, at, new Point(at.X - Ui.D(60), at.Y + Ui.D(50)));
+            Shot(f, Path.Combine(dir, "map-3-cable.png"));
+            Click(c, b.X, b.Y);
+            Say(m.Cables.Count == 1 && m.Cables[0].Kind == "fiber" && c.Tool == MapTool.Cable, "two clicks add a cable");
+            Drag(c, b, d);
+            Say(m.Cables.Count == 2, "a cable can be dragged from one marker to another");
+            m.Cables[1].Kind = "console"; m.Cables[1].Color = "purple";
+            m.Link(depot.Id, m.Find(core.Id).Id, "orange", "group");
+            m.Link(depot.Id, m.Find(core.Id).Id, "green", "wireless");
+            SendMessage(c.Handle, 0x100, (IntPtr)(int)Keys.Escape, IntPtr.Zero);
+            Say(!c.Busy, "Escape leaves the cable tool");
+            Point mid = c.MiddleOf(m.Cables[0]);
+            Click(c, mid.X, mid.Y);
             Pump(100);
-            Say(Math.Abs(c.At(spot).X - at.X + Ui.D(60)) <= Ui.D(1) && Math.Abs(c.At(spot).Y - at.Y - Ui.D(50)) <= Ui.D(1), "a marker can be dragged");
+            Swatches colors = Find<Swatches>(page, delegate(Swatches x) { return x.Visible; });
+            Say(colors != null && c.Selected.Contains(m.Cables[0].Id), "a click selects a cable and shows its settings");
+            Click(colors, Ui.D(26 * 5 + 13), Ui.D(16));
+            Say(m.Cables[0].Color == "red" && Store.Settings.MapCableColor == "red", "the color of a cable can be changed");
+            Shot(f, Path.Combine(dir, "map-4-cables.png"));
+
+            page.AddText("Server room", new PointF(0.85f, 0.32f));
+            page.AddText("Main site", new PointF(0.5f, 0.5f));
+            m.Notes[1].Size = 2; m.Notes[1].Color = "blue";
+            c.Choose(m.Notes[1].Id);
+            Pump(80);
+            Say(m.Notes.Count == 2, "texts are added");
+            Point n = c.MiddleOf(m.Notes[1]);
+            Drag(c, n, new Point(n.X + Ui.D(40), n.Y + Ui.D(6)));
+            Say(Math.Abs(c.MiddleOf(m.Notes[1]).X - n.X - Ui.D(40)) <= Ui.D(1), "a text can be dragged");
+            Shot(f, Path.Combine(dir, "map-5-texts.png"));
+
+            float z = c.Zoom;
+            Click(page.List, Ui.D(120), ListY(page.List, core1));
+            WaitFor(delegate { return !c.Flying; }, 3000);
+            Point near = c.At(m.Find(core.Id));
+            Say(c.Zoom > z * 2 && Math.Abs(near.X - c.Width / 2) < 3 && Math.Abs(near.Y - c.Height / 2) < 3 && c.Selected.Contains(m.Find(core.Id).Id), "a click on a placed connection zooms on it");
+            Shot(f, Path.Combine(dir, "map-6-zoom.png"));
+            c.Fit();
+            Click(page.List, Ui.D(120), ListY(page.List, floor));
+            WaitFor(delegate { return !c.Flying; }, 3000);
+            Pump(100);
+            Say(c.Selected.Contains(group.Id) && page.GroupList.SelectedItem == Store.Hosts[1], "a connection of a placed folder shows its folder");
+            c.Fit();
+
+            Point at = c.At(group);
             Store.Settings.MapLock = true;
-            at = c.At(spot);
             Drag(c, at, new Point(at.X + Ui.D(60), at.Y));
-            Say(c.At(spot) == at, "locked markers stay in place");
+            Say(c.At(group) == at, "locked markers stay in place");
             Store.Settings.MapLock = false;
-            WaitFor(delegate { return !MapCheck.Running; }, 20000);
+            m.Place(pc.Id, 0.6, 0.2);
+            c.Choose(m.Find(pc.Id).Id);
+            SendMessage(c.Handle, 0x100, (IntPtr)(int)Keys.Delete, IntPtr.Zero);
+            Say(m.Find(pc.Id) == null && Store.Hosts.Count == 7, "Delete takes it off the map and keeps the connection");
+
+            Mouse(page.List, 0x204, Ui.D(120), ListY(page.List, core1), 2);
+            Pump(150);
+            Say(MenuText() == L.T("mapShow") + "|" + L.T("mapRemove"), "right click on a placed connection: " + MenuText());
+            MenuClick(1);
+            Pump(150);
+            Say(m.Find(core.Id) == null && m.Cables.Count == 1, "it removes the connection and its cables");
+            Mouse(page.List, 0x204, Ui.D(120), ListY(page.List, core1), 2);
+            Pump(150);
+            Say(MenuText() == L.T("mapAdd"), "right click on another one: " + MenuText());
+            MenuClick(0);
+            Pump(100);
+            Say(c.Placing == core, "it adds the connection");
+            Click(c, c.Width * 83 / 100, c.Height * 22 / 100);
+            m.Link(m.Find(core.Id).Id, group.Id, "blue", "fiber");
+            m.Link(m.Find(core.Id).Id, depot.Id, "orange", "group");
+            m.Cables.RemoveAt(0);
+            m.Link(group.Id, depot.Id, "green", "copper");
+
             page.CheckNow();
             WaitFor(delegate { return !MapCheck.Running; }, 20000);
             Pump(300);
-            Say(MapCheck.Of(core) == Reach.Up && MapCheck.Of(Store.Hosts[3]) == Reach.Down, "reachable in green, others in red");
-            Shot(f, Path.Combine(dir, "map-3-full.png"));
-
-            float z = c.Zoom;
-            c.ZoomBy(1.6f);
-            Pump(60);
-            Point empty = new Point(c.Width / 2, c.Height - Ui.D(20));
-            Drag(c, empty, new Point(empty.X + Ui.D(80), empty.Y - Ui.D(40)));
-            Say(c.Zoom > z * 1.5f, "zoom and move");
-            Shot(f, Path.Combine(dir, "map-4-zoom.png"));
-            c.Fit();
-            Say(Math.Abs(c.Zoom - z) < 0.001f, "the whole map fits again");
-
-            c.Choose(new[] { Store.Hosts[4].Id });
-            Mouse(c, 0x100, 0, 0, 0);
-            SendMessage(c.Handle, 0x100, (IntPtr)(int)Keys.Delete, IntPtr.Zero);
-            Pump(100);
-            Say(m.Find(Store.Hosts[4].Id) == null && Store.Hosts.Count == 7, "Delete takes it off the map and keeps the connection");
-            Click(page.List, Ui.D(120), ListY(page.List, delegate(object o) { return o is Host && ((Host)o).Name == "SW-WAREHOUSE"; }));
-            SendMessage(c.Handle, 0x100, (IntPtr)(int)Keys.Escape, IntPtr.Zero);
-            Say(c.Placing.Count == 0 && m.Spots.Count == 5, "Escape stops placing");
-            m.Place(Store.Hosts[4].Id, 0.3, 0.75);
+            Say(MapCheck.Of(core) == Reach.Up && MapCheck.Of(group.Hosts) == Reach.Down, "Check now shows green and red");
+            c.Choose(group.Id);
+            Shot(f, Path.Combine(dir, "map-7-checked.png"));
 
             foreach (string lang in new[] { "en", "fr" })
             {
@@ -148,41 +211,52 @@ namespace Switchsmith
                 f.Rebuild();
                 Pump(300);
                 page = f.Map;
+                page.Canvas.Choose(group.Id);
+                Shot(f, Path.Combine(dir, "map-8-" + lang + ".png"));
                 page.ShowOptions(true);
-                page.Canvas.Choose(new[] { lang == "en" ? core.Id : Store.Hosts[3].Id });
-                Pump(300);
-                Shot(f, Path.Combine(dir, "map-5-settings-" + lang + ".png"));
-                ScrollPanel sp = Find<ScrollPanel>(page, delegate(ScrollPanel x) { return x.Visible; });
-                sp.ScrollTo(sp.Max);
-                Store.Settings.MapAddress = true;
-                Pump(150);
-                Shot(f, Path.Combine(dir, "map-6-settings-end-" + lang + ".png"));
-                Store.Settings.MapAddress = false;
-                sp.ScrollTo(0);
-                page.ShowOptions(false);
+                page.Canvas.Choose(m.Cables[0].Id);
+                Pump(200);
+                Shot(f, Path.Combine(dir, "map-9-settings-" + lang + ".png"));
+                page.Canvas.Choose(m.Notes[1].Id);
                 Pump(100);
-                Shot(f, Path.Combine(dir, "map-7-" + lang + ".png"));
+                Shot(f, Path.Combine(dir, "map-10-text-" + lang + ".png"));
+                page.Canvas.StartTool(MapTool.Cable, null);
+                Pump(100);
+                Shot(f, Path.Combine(dir, "map-11-tool-" + lang + ".png"));
+                page.Canvas.Stop();
+                page.ShowOptions(false);
+                page.Canvas.StartTool(MapTool.Text, null);
+                Pump(100);
+                Shot(f, Path.Combine(dir, "map-12-texttool-" + lang + ".png"));
+                page.Canvas.Stop();
             }
-            page.Canvas.Choose(new string[0]);
+            page.UsePicture(Plan(dir));
+            Pump(200);
+            Say(m.Back == "picture" && page.Canvas.World.Width == 1800, "my own picture replaces the floor plan");
+            Shot(f, Path.Combine(dir, "map-13-picture.png"));
+            m.Back = "grid";
+            page.Open(m);
+            Shot(f, Path.Combine(dir, "map-14-grid.png"));
+            m.Back = "plan";
+            page.Open(m);
             if (f.Width == 1280)
             {
                 L.Lang = Store.Settings.Language = "en";
-                Maps.Current.Name = "Head office";
+                m.Name = "Head office";
+                m.Notes[1].X = 0.83; m.Notes[1].Y = 0.5;
                 Theme.Apply("light", "light");
                 f.Rebuild();
                 Pump(400);
                 page = f.Map;
+                page.Canvas.Choose(group.Id);
                 Shot(f, Path.Combine(dir, "map-site.png"));
             }
-            Host lab = Store.Hosts[6];
-            Point lp = page.Canvas.At(m.Find(lab.Id));
-            Mouse(page.Canvas, 0x201, lp.X, lp.Y, 1);
-            Mouse(page.Canvas, 0x202, lp.X, lp.Y, 0);
-            Mouse(page.Canvas, 0x203, lp.X, lp.Y, 1);
-            Mouse(page.Canvas, 0x202, lp.X, lp.Y, 0);
+            page.Canvas.Choose(depot.Id);
+            Pump(200);
+            Click(page.GroupList, page.GroupList.Width - Ui.D(20), Ui.D(20));
             WaitFor(delegate { return Sessions.For(lab.Id) != null && Sessions.For(lab.Id).Visual && Sessions.StatusOf(lab.Id).Count > 0; }, 20000);
             Idle(lab);
-            Say(f.Tab == 0 && Sessions.For(lab.Id).State == SessionState.Connected, "a double click connects");
+            Say(f.Tab == 0 && Sessions.For(lab.Id).State == SessionState.Connected, "the play button of a folder connects");
 
             int forms = Application.OpenForms.Count;
             f.Close();

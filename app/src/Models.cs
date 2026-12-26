@@ -489,7 +489,9 @@ namespace Switchsmith
         public bool Maximized;
         public int SidebarW = 280;
         public int MapSize = 1, MapEvery = 30, MapWait = 1000;
-        public bool MapNames = true, MapAddress, MapLock, MapAuto = true, MapPort;
+        public bool MapNames = true, MapAddress, MapLock, MapPing, MapPort;
+        public string MapCableColor = "teal", MapCableKind = "copper", MapTextColor = "auto";
+        public int MapTextSize = 1;
 
         public JObj ToJson()
         {
@@ -501,7 +503,9 @@ namespace Switchsmith
             o["defaultUser"] = DefaultUser; o["lineDelay"] = LineDelay;
             o["windowW"] = WindowW; o["windowH"] = WindowH; o["maximized"] = Maximized; o["sidebarW"] = SidebarW;
             o["mapSize"] = MapSize; o["mapEvery"] = MapEvery; o["mapWait"] = MapWait; o["mapNames"] = MapNames;
-            o["mapAddress"] = MapAddress; o["mapLock"] = MapLock; o["mapAuto"] = MapAuto; o["mapPort"] = MapPort;
+            o["mapAddress"] = MapAddress; o["mapLock"] = MapLock; o["mapPing"] = MapPing;
+            o["mapCableColor"] = MapCableColor; o["mapCableKind"] = MapCableKind; o["mapTextColor"] = MapTextColor; o["mapTextSize"] = MapTextSize;
+            o["mapPort"] = MapPort;
             return o;
         }
 
@@ -528,7 +532,10 @@ namespace Switchsmith
             s.MapSize = Math.Max(0, Math.Min(2, o.Int("mapSize", 1)));
             s.MapEvery = Math.Max(10, Math.Min(300, o.Int("mapEvery", 30))); s.MapWait = Math.Max(500, Math.Min(3000, o.Int("mapWait", 1000)));
             s.MapNames = o.Bool("mapNames", true); s.MapAddress = o.Bool("mapAddress", false); s.MapLock = o.Bool("mapLock", false);
-            s.MapAuto = o.Bool("mapAuto", true); s.MapPort = o.Bool("mapPort", false);
+            s.MapPing = o.Bool("mapPing", false);
+            s.MapCableColor = MapStyle.Color(o.Str("mapCableColor"), "teal"); s.MapCableKind = MapStyle.Kind(o.Str("mapCableKind"));
+            s.MapTextColor = MapStyle.Color(o.Str("mapTextColor"), "auto"); s.MapTextSize = Math.Max(0, Math.Min(2, o.Int("mapTextSize", 1)));
+            s.MapPort = o.Bool("mapPort", false);
             return s;
         }
     }
@@ -984,6 +991,7 @@ namespace Switchsmith
             for (int i = 0; i < Folders.Count; i++) if (Inside(Folders[i], path)) Folders[i] = target + Folders[i].Substring(path.Length);
             foreach (Host h in Hosts) if (h.Group.Length > 0 && Inside(h.Group, path)) h.Group = target + h.Group.Substring(path.Length);
             foreach (string c in new List<string>(Collapsed)) if (Inside(c, path)) { Collapsed.Remove(c); Collapsed.Add(target + c.Substring(path.Length)); }
+            Maps.FolderRenamed(path, target);
             return true;
         }
 

@@ -51,13 +51,17 @@ even on PCs where Smart App Control blocks unsigned `.exe` files. No console win
 
 ## Map
 
-- Choose a floor plan or any picture as the background, or keep the plain grid. You can have several maps.
-- Click a connection on the left, then the map, to place it. Click a folder to place everything in it. Dragging works too.
+- A map starts with a simple floor plan. Choose your own picture as the background, or a plain grid. You can have several maps.
+- Click a connection on the left, then the map, to place it. Dragging works too. A folder becomes one marker: click it to see its
+  connections and open them.
+- Click a placed connection in the list to zoom on it. Right-click one to add it to the map or remove it.
+- Link markers with **cables** (copper, fiber, link aggregation, wireless or console) in the color you want, and add **texts**.
 - Click a marker to connect, edit or remove it, double-click to connect. Hold Ctrl to select several and move them together.
-- Each connection with an address gets a ping while the tab is open: **green** answers, **red** does not. Serial connections stay grey,
-  and lab switches are always green. Some switches block ping: turn on **Try the port too** in the map settings.
+- **Check now** pings the connections of the map: **green** answers, **red** does not. A folder is red when one of its connections
+  does not answer. Turn on **Check automatically** in the map settings to repeat it while the tab is open. Some switches block ping:
+  turn on **Try the port too**. Serial connections are not checked.
 - The settings button at the top right has the background, marker size, names, addresses, position lock and how often to check.
-- Export a map to a file with its background and connections, and import it on another PC. Passwords are never included.
+- Export a map to a file with its background, cables, texts and connections, and import it on another PC. Passwords are never included.
 
 ## Tested switches
 

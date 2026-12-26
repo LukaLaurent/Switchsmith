@@ -13,8 +13,69 @@ namespace Switchsmith
 {
     internal sealed class MapSpot
     {
-        public string Host = "";
+        public string Id = Guid.NewGuid().ToString("N");
+        public string Host = "", Folder = "";
         public double X, Y;
+        public bool IsFolder { get { return Folder.Length > 0; } }
+        public bool Known { get { return IsFolder ? Store.FindFolder(Folder) != null : Store.FindHost(Host) != null; } }
+
+        public string Title
+        {
+            get
+            {
+                if (IsFolder) return Store.LeafOf(Folder);
+                Host h = Store.FindHost(Host);
+                return h == null ? "" : h.Name;
+            }
+        }
+
+        public List<Host> Hosts
+        {
+            get
+            {
+                if (IsFolder) return Maps.Inside(Folder);
+                Host h = Store.FindHost(Host);
+                return h == null ? new List<Host>() : new List<Host> { h };
+            }
+        }
+    }
+
+    internal sealed class MapNote
+    {
+        public string Id = Guid.NewGuid().ToString("N");
+        public string Text = "", Color = "auto";
+        public int Size = 1;
+        public double X, Y;
+    }
+
+    internal sealed class MapCable
+    {
+        public string Id = Guid.NewGuid().ToString("N");
+        public string From = "", To = "", Color = "teal", Kind = "copper";
+    }
+
+    internal static class MapStyle
+    {
+        public static readonly string[] Colors = { "teal", "blue", "green", "yellow", "orange", "red", "purple", "grey" };
+        public static readonly string[] Kinds = { "copper", "fiber", "group", "wireless", "console" };
+
+        public static Color Of(string name)
+        {
+            switch (name)
+            {
+                case "blue": return Theme.C(0x3B82F6);
+                case "green": return Theme.C(0x2F9E63);
+                case "yellow": return Theme.C(0xDDAA0C);
+                case "orange": return Theme.C(0xF28C28);
+                case "red": return Theme.C(0xDC4A4A);
+                case "purple": return Theme.C(0x8B5CF6);
+                case "grey": return Theme.C(0x8A929C);
+                default: return Theme.C(0x3E8F98);
+            }
+        }
+
+        public static string Color(string name, string other) { return Array.IndexOf(Colors, name) >= 0 ? name : other; }
+        public static string Kind(string name) { return Array.IndexOf(Kinds, name) >= 0 ? name : "copper"; }
     }
 
     internal sealed class SiteMap
@@ -22,46 +83,123 @@ namespace Switchsmith
         public string Id = Guid.NewGuid().ToString("N");
         public string Name = "";
         public string Picture = "";
+        public string Back = "plan";
         public readonly List<MapSpot> Spots = new List<MapSpot>();
+        public readonly List<MapNote> Notes = new List<MapNote>();
+        public readonly List<MapCable> Cables = new List<MapCable>();
 
         public string PicturePath { get { return Picture.Length == 0 ? "" : Path.Combine(Maps.Folder, Picture); } }
 
         public MapSpot Find(string host)
         {
-            return Spots.Find(delegate(MapSpot s) { return s.Host == host; });
+            return Spots.Find(delegate(MapSpot s) { return s.Host.Length > 0 && s.Host == host; });
         }
 
-        public void Place(string host, double x, double y)
+        public MapSpot FindFolder(string path)
+        {
+            return Spots.Find(delegate(MapSpot s) { return s.IsFolder && string.Equals(s.Folder, path, StringComparison.CurrentCultureIgnoreCase); });
+        }
+
+        public MapSpot SpotOf(string id) { return Spots.Find(delegate(MapSpot s) { return s.Id == id; }); }
+        public MapNote NoteOf(string id) { return Notes.Find(delegate(MapNote n) { return n.Id == id; }); }
+        public MapCable CableOf(string id) { return Cables.Find(delegate(MapCable c) { return c.Id == id; }); }
+
+        public MapSpot GroupOf(Host h)
+        {
+            MapSpot best = null;
+            foreach (MapSpot s in Spots) if (s.IsFolder && h.Group.Length > 0 && Store.Inside(h.Group, s.Folder) && (best == null || s.Folder.Length > best.Folder.Length)) best = s;
+            return best;
+        }
+
+        public static double Clamp(double v) { return Math.Max(0, Math.Min(1, v)); }
+
+        public MapSpot Place(string host, double x, double y)
         {
             MapSpot s = Find(host);
             if (s == null) Spots.Add(s = new MapSpot { Host = host });
-            s.X = Math.Max(0, Math.Min(1, x));
-            s.Y = Math.Max(0, Math.Min(1, y));
+            s.X = Clamp(x);
+            s.Y = Clamp(y);
+            return s;
         }
 
-        public void PlaceGroup(List<Host> hosts, double x, double y, double stepX, double stepY)
+        public MapSpot PlaceFolder(string path, double x, double y)
         {
-            int cols = (int)Math.Ceiling(Math.Sqrt(hosts.Count)), rows = (int)Math.Ceiling(hosts.Count / (double)Math.Max(1, cols));
-            if (cols > 1) stepX = Math.Min(stepX, 0.92 / (cols - 1));
-            if (rows > 1) stepY = Math.Min(stepY, 0.92 / (rows - 1));
-            double w = stepX * (cols - 1), h = stepY * (rows - 1);
-            double left = hosts.Count == 1 ? x : Math.Max(0.04, Math.Min(0.96 - w, x - w / 2)), top = hosts.Count == 1 ? y : Math.Max(0.04, Math.Min(0.96 - h, y - h / 2));
-            for (int i = 0; i < hosts.Count; i++) Place(hosts[i].Id, left + stepX * (i % cols), top + stepY * (i / cols));
+            MapSpot s = FindFolder(path);
+            if (s == null) Spots.Add(s = new MapSpot { Folder = path });
+            s.X = Clamp(x);
+            s.Y = Clamp(y);
+            return s;
+        }
+
+        public MapCable Link(string from, string to, string color, string kind)
+        {
+            if (from == to || SpotOf(from) == null || SpotOf(to) == null) return null;
+            MapCable c = new MapCable { From = from, To = to, Color = MapStyle.Color(color, "teal"), Kind = MapStyle.Kind(kind) };
+            Cables.Add(c);
+            return c;
+        }
+
+        public void Remove(ICollection<string> ids)
+        {
+            Spots.RemoveAll(delegate(MapSpot s) { return ids.Contains(s.Id); });
+            Notes.RemoveAll(delegate(MapNote n) { return ids.Contains(n.Id); });
+            Cables.RemoveAll(delegate(MapCable c) { return ids.Contains(c.Id); });
+            DropLooseCables();
+        }
+
+        public void DropLooseCables()
+        {
+            Cables.RemoveAll(delegate(MapCable c) { return SpotOf(c.From) == null || SpotOf(c.To) == null; });
         }
 
         public JObj ToJson()
         {
             JObj o = new JObj();
-            o["id"] = Id; o["name"] = Name; o["picture"] = Picture;
+            o["id"] = Id; o["name"] = Name; o["picture"] = Picture; o["back"] = Back;
             List<object> l = new List<object>();
             foreach (MapSpot s in Spots)
             {
                 JObj j = new JObj();
-                j["host"] = s.Host; j["x"] = s.X; j["y"] = s.Y;
+                j["id"] = s.Id;
+                if (s.IsFolder) j["folder"] = s.Folder; else j["host"] = s.Host;
+                j["x"] = s.X; j["y"] = s.Y;
                 l.Add(j);
             }
             o["spots"] = l;
+            o["cables"] = Cables.ConvertAll(delegate(MapCable c)
+            {
+                JObj j = new JObj();
+                j["id"] = c.Id; j["from"] = c.From; j["to"] = c.To; j["color"] = c.Color; j["kind"] = c.Kind;
+                return (object)j;
+            });
+            o["texts"] = NotesJson();
             return o;
+        }
+
+        public List<object> NotesJson()
+        {
+            return Notes.ConvertAll(delegate(MapNote n)
+            {
+                JObj j = new JObj();
+                j["text"] = n.Text; j["x"] = n.X; j["y"] = n.Y; j["color"] = n.Color; j["size"] = n.Size;
+                return (object)j;
+            });
+        }
+
+        public void ReadNotes(JObj o)
+        {
+            foreach (JObj j in o.Objs("texts"))
+            {
+                string text = j.Str("text").Trim();
+                if (text.Length == 0) continue;
+                Notes.Add(new MapNote { Text = text.Length > 200 ? text.Substring(0, 200) : text, X = Clamp(Maps.Number(j, "x")), Y = Clamp(Maps.Number(j, "y")), Color = MapStyle.Color(j.Str("color"), "auto"), Size = Math.Max(0, Math.Min(2, j.Int("size", 1))) });
+            }
+        }
+
+        public static string BackOf(JObj o, bool picture)
+        {
+            string b = o.Str("back");
+            return b == "grid" || b == "plan" ? b : picture ? "picture" : "plan";
         }
 
         public static SiteMap FromJson(JObj o)
@@ -71,7 +209,16 @@ namespace Switchsmith
             if (id.Length > 0) m.Id = id;
             m.Name = o.Str("name", L.T("tabMap"));
             m.Picture = Path.GetFileName(o.Str("picture"));
-            foreach (JObj j in o.Objs("spots")) m.Place(j.Str("host"), Maps.Number(j, "x"), Maps.Number(j, "y"));
+            m.Back = BackOf(o, m.Picture.Length > 0);
+            foreach (JObj j in o.Objs("spots"))
+            {
+                string folder = j.Str("folder"), host = j.Str("host"), key = j.Str("id");
+                if (folder.Length == 0 && host.Length == 0) continue;
+                MapSpot s = folder.Length > 0 ? m.PlaceFolder(folder, Maps.Number(j, "x"), Maps.Number(j, "y")) : m.Place(host, Maps.Number(j, "x"), Maps.Number(j, "y"));
+                if (key.Length > 0) s.Id = key;
+            }
+            foreach (JObj j in o.Objs("cables")) m.Link(j.Str("from"), j.Str("to"), j.Str("color"), j.Str("kind"));
+            m.ReadNotes(o);
             return m;
         }
     }
@@ -124,11 +271,26 @@ namespace Switchsmith
             List<object> l = new List<object>();
             foreach (SiteMap m in All)
             {
-                m.Spots.RemoveAll(delegate(MapSpot s) { return Store.FindHost(s.Host) == null; });
+                m.Spots.RemoveAll(delegate(MapSpot s) { return !s.Known; });
+                m.DropLooseCables();
                 l.Add(m.ToJson());
             }
             o["maps"] = l;
             Store.Write("maps.json", o);
+        }
+
+        public static List<Host> Inside(string path)
+        {
+            return Store.Hosts.FindAll(delegate(Host h) { return h.Group.Length > 0 && Store.Inside(h.Group, path); });
+        }
+
+        public static void FolderRenamed(string path, string target)
+        {
+            bool changed = false;
+            foreach (SiteMap m in All)
+                foreach (MapSpot s in m.Spots)
+                    if (s.IsFolder && Store.Inside(s.Folder, path)) { s.Folder = target + s.Folder.Substring(path.Length); changed = true; }
+            if (changed) Save();
         }
 
         public static string FreeName(string name)
@@ -149,6 +311,7 @@ namespace Switchsmith
         {
             string path = m.PicturePath;
             m.Picture = "";
+            if (m.Back == "picture") m.Back = "plan";
             try { if (path.Length > 0 && File.Exists(path)) File.Delete(path); }
             catch (Exception ex) { Log.Warn("Map picture: " + ex.Message); }
         }
@@ -174,6 +337,7 @@ namespace Switchsmith
             File.WriteAllBytes(Path.Combine(Folder, name), kept);
             DropPicture(m);
             m.Picture = name;
+            m.Back = "picture";
         }
 
         public static Bitmap Copy(Image im, int w, int h)
@@ -194,14 +358,25 @@ namespace Switchsmith
         {
             List<Host> hosts = new List<Host>();
             List<object> spots = new List<object>();
+            List<string> ids = new List<string>();
             foreach (MapSpot s in m.Spots)
             {
-                Host h = Store.FindHost(s.Host);
-                if (h == null) continue;
+                if (!s.Known) continue;
+                foreach (Host h in s.Hosts) if (!hosts.Contains(h)) hosts.Add(h);
                 JObj j = new JObj();
-                j["at"] = hosts.Count; j["x"] = s.X; j["y"] = s.Y;
+                if (s.IsFolder) j["folder"] = s.Folder;
+                else j["at"] = hosts.IndexOf(s.Hosts[0]);
+                j["x"] = s.X; j["y"] = s.Y;
                 spots.Add(j);
-                hosts.Add(h);
+                ids.Add(s.Id);
+            }
+            List<object> cables = new List<object>();
+            foreach (MapCable c in m.Cables)
+            {
+                if (!ids.Contains(c.From) || !ids.Contains(c.To)) continue;
+                JObj j = new JObj();
+                j["from"] = ids.IndexOf(c.From); j["to"] = ids.IndexOf(c.To); j["color"] = c.Color; j["kind"] = c.Kind;
+                cables.Add(j);
             }
             JObj o = new JObj();
             o["app"] = "Switchsmith";
@@ -210,7 +385,10 @@ namespace Switchsmith
             o["name"] = m.Name;
             o["hosts"] = SwitchFile.Write(hosts, new List<string>(), "")["hosts"];
             o["spots"] = spots;
-            if (m.Picture.Length > 0 && File.Exists(m.PicturePath)) o["picture"] = Convert.ToBase64String(File.ReadAllBytes(m.PicturePath));
+            o["cables"] = cables;
+            o["texts"] = m.NotesJson();
+            o["back"] = m.Back;
+            if (m.Back == "picture" && m.Picture.Length > 0 && File.Exists(m.PicturePath)) o["picture"] = Convert.ToBase64String(File.ReadAllBytes(m.PicturePath));
             return o;
         }
 
@@ -229,6 +407,7 @@ namespace Switchsmith
             SiteMap m = new SiteMap { Name = FreeName(o.Str("name", L.T("tabMap"))) };
             string picture = o.Str("picture");
             if (picture.Length > 0) SetPicture(m, Convert.FromBase64String(picture));
+            m.Back = SiteMap.BackOf(o, m.Picture.Length > 0);
             List<string> ids = new List<string>();
             foreach (JObj j in o.Objs("hosts"))
             {
@@ -243,14 +422,23 @@ namespace Switchsmith
                 ids.Add(h.Id);
                 added++;
             }
+            List<string> spots = new List<string>();
             foreach (JObj j in o.Objs("spots"))
             {
                 int at = j.Int("at", -1);
-                if (at >= 0 && at < ids.Count) m.Place(ids[at], Number(j, "x"), Number(j, "y"));
+                string folder = j.Str("folder");
+                MapSpot s = folder.Length > 0 ? m.PlaceFolder(Store.EnsureFolder(folder), Number(j, "x"), Number(j, "y")) : at >= 0 && at < ids.Count ? m.Place(ids[at], Number(j, "x"), Number(j, "y")) : null;
+                spots.Add(s == null ? "" : s.Id);
             }
+            foreach (JObj j in o.Objs("cables"))
+            {
+                int from = j.Int("from", -1), to = j.Int("to", -1);
+                if (from >= 0 && to >= 0 && from < spots.Count && to < spots.Count) m.Link(spots[from], spots[to], j.Str("color"), j.Str("kind"));
+            }
+            m.ReadNotes(o);
             All.Add(m);
             Current = m;
-            if (added > 0) Store.SaveHosts();
+            if (added > 0 || m.Spots.Exists(delegate(MapSpot s) { return s.IsFolder; })) Store.SaveHosts();
             Save();
             return m;
         }
@@ -277,10 +465,21 @@ namespace Switchsmith
 
         public static Reach Of(Host h)
         {
-            if (h.Kind == "demo") return Reach.Up;
             if (!Checkable(h)) return Reach.None;
             Reach r;
             lock (gate) return states.TryGetValue(h.Id, out r) ? r : Reach.Unknown;
+        }
+
+        public static Reach Of(List<Host> hosts)
+        {
+            bool up = false;
+            foreach (Host h in hosts)
+            {
+                Reach r = Of(h);
+                if (r == Reach.Down) return r;
+                if (r == Reach.Up) up = true;
+            }
+            return up ? Reach.Up : Reach.Unknown;
         }
 
         public static long DelayOf(Host h)
@@ -298,6 +497,7 @@ namespace Switchsmith
             {
                 if (left > 0) return false;
                 left = workers;
+                foreach (Host h in hosts) if (h.Kind == "demo") states[h.Id] = Reach.Up;
             }
             Last = DateTime.Now;
             for (int i = 0; i < workers; i++)

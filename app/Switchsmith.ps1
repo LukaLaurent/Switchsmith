@@ -3375,8 +3375,11 @@ namespace Switchsmith
             m.Padding = new Padding(0, Ui.D(4), 0, Ui.D(4));
             m.ImageScalingSize = new Size(Ui.D(20), Ui.D(20));
             m.Font = Fonts.Body(13.5f * Ui.Sc);
+            if (Made != null) Made(m);
             return m;
         }
+
+        public static Action<ContextMenuStrip> Made;
 
         public static ToolStripMenuItem Item(ContextMenuStrip m, string text, string icon, EventHandler click)
         {
@@ -10959,25 +10962,19 @@ namespace Switchsmith
             { "mapZoomOut", new[] { "Zoom out", "Dézoomer" } },
             { "mapFit", new[] { "Show the whole map", "Voir toute la carte" } },
             { "mapOptions", new[] { "Map settings", "Réglages de la carte" } },
-            { "mapEmpty", new[] { "Your map is empty", "Ta carte est vide" } },
-            { "mapEmptyText", new[] { "Choose a floor plan or a picture, then click a connection or a folder on the left to place it. A background is optional.", "Choisis un plan ou une image, puis clique sur une connexion ou un dossier à gauche pour le placer. Le fond est facultatif." } },
             { "mapPicture", new[] { "Choose a background", "Choisir un fond" } },
-            { "mapNoPicture", new[] { "Remove the background", "Retirer le fond" } },
             { "mapPictures", new[] { "Pictures", "Images" } },
             { "mapBadPicture", new[] { "This file could not be opened as a picture.", "Ce fichier n'a pas pu être ouvert comme image." } },
             { "mapChecking", new[] { "Checking...", "Vérification..." } },
-            { "mapNotChecked", new[] { "Not checked yet", "Pas encore vérifié" } },
             { "mapUp", new[] { "{0} online", "{0} joignables" } },
             { "mapUpDown", new[] { "{0} online, {1} offline", "{0} joignables, {1} injoignables" } },
             { "mapUpOne", new[] { "reachable", "joignable" } },
             { "mapUpMs", new[] { "reachable, {0} ms", "joignable, {0} ms" } },
             { "mapDownOne", new[] { "not reachable", "injoignable" } },
-            { "mapNone", new[] { "no address to check", "pas d'adresse à vérifier" } },
-            { "mapLab", new[] { "Lab switch, always reachable", "Switch de test, toujours joignable" } },
+            { "mapLab", new[] { "Lab switch", "Switch de test" } },
             { "mapPlaceOne", new[] { "Click on the map to place {0}", "Clique sur la carte pour placer {0}" } },
-            { "mapPlaceMany", new[] { "Click on the map to place {0} connections", "Clique sur la carte pour placer {0} connexions" } },
-            { "mapSelected", new[] { "{0} connections", "{0} connexions" } },
-            { "mapSelectedText", new[] { "Drag one to move them all", "Glisse l'une d'elles pour toutes les déplacer" } },
+            { "mapSelected", new[] { "{0} items", "{0} éléments" } },
+            { "mapSelectedText", new[] { "Drag one to move them all", "Glisse l'un d'eux pour tous les déplacer" } },
             { "mapRemove", new[] { "Remove from the map", "Retirer de la carte" } },
             { "mapNew", new[] { "New map", "Nouvelle carte" } },
             { "mapName", new[] { "Name of the map", "Nom de la carte" } },
@@ -11010,6 +11007,26 @@ namespace Switchsmith
             { "mapWait", new[] { "Wait for an answer", "Attendre une réponse" } },
             { "mapPort", new[] { "Try the port too", "Essayer aussi le port" } },
             { "mapPortHint", new[] { "If the ping fails, tries the SSH, Telnet or Remote Desktop port.", "Si le ping échoue, essaie le port SSH, Telnet ou Bureau à distance." } },
+            { "mapStart", new[] { "Click a connection or a folder on the left to place it", "Clique sur une connexion ou un dossier à gauche pour le placer" } },
+            { "mapCable", new[] { "Add a cable", "Ajouter un câble" } },
+            { "mapCableFrom", new[] { "Add a cable from here", "Ajouter un câble depuis ici" } },
+            { "mapCableFirst", new[] { "Click the first item to link", "Clique sur le premier élément à relier" } },
+            { "mapCableSecond", new[] { "Click what to link to {0}", "Clique sur l'élément à relier à {0}" } },
+            { "cable_copper", new[] { "Copper cable", "Câble cuivre" } },
+            { "cable_fiber", new[] { "Fiber", "Fibre" } },
+            { "cable_group", new[] { "Link aggregation", "Agrégat de liens" } },
+            { "cable_wireless", new[] { "Wireless", "Sans fil" } },
+            { "cable_console", new[] { "Console cable", "Câble console" } },
+            { "mapText", new[] { "Add a text", "Ajouter un texte" } },
+            { "mapTextLabel", new[] { "Text", "Texte" } },
+            { "mapTextHint", new[] { "Click where the text goes", "Clique à l'endroit du texte" } },
+            { "mapEditText", new[] { "Edit the text", "Modifier le texte" } },
+            { "mapShow", new[] { "Show on the map", "Voir sur la carte" } },
+            { "mapAdd", new[] { "Add to the map", "Ajouter à la carte" } },
+            { "mapGroupEmpty", new[] { "This folder is empty", "Ce dossier est vide" } },
+            { "mapBackPlan", new[] { "Floor plan", "Plan" } },
+            { "mapBackGrid", new[] { "Grid", "Grille" } },
+            { "mapBackPicture", new[] { "My picture", "Mon image" } },
             { "tabAbout", new[] { "About", "À propos" } },
             { "tabConnection", new[] { "Connection", "Connexion" } },
             { "tabPorts", new[] { "Ports", "Ports" } },
@@ -11475,7 +11492,7 @@ namespace Switchsmith
             { "updateText", new[] { "A new version of Switchsmith is ready in the Microsoft Store.", "Une nouvelle version de Switchsmith est prête dans le Microsoft Store." } },
             { "updateNow", new[] { "Update", "Mettre à jour" } },
             { "oneConnection", new[] { "1 connection", "1 connexion" } },
-            { "manyConnections", new[] { "{0} connections", "{0} connexions" } },
+            { "manyConnections", new[] { "{0} items", "{0} éléments" } },
             { "exportedWithPasswords", new[] { "List exported ({0}), with passwords", "Liste exportée ({0}), avec les mots de passe" } },
             { "kindRdp", new[] { "Remote desktop", "Bureau à distance" } },
             { "deleteRdp", new[] { "Delete this connection?", "Supprimer cette connexion ?" } },
@@ -12862,22 +12879,96 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.IO;
 using System.Windows.Forms;
 
 namespace Switchsmith
 {
+    internal enum MapTool { None, Cable, Text }
+
+    internal static class MapPlan
+    {
+        public static void Draw(Graphics g, RectangleF area, float k)
+        {
+            Palette p = Theme.P;
+            GraphicsState was = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TranslateTransform(area.X, area.Y);
+            g.ScaleTransform(k, k);
+            Color wall = p.Dark ? Theme.C(0x5B6673) : Theme.C(0x9AA3AE), thing = p.Dark ? Theme.C(0x39424D) : Theme.C(0xDDE1E6), room = p.Dark ? Theme.C(0x242A31) : Theme.C(0xFFFFFF);
+            using (SolidBrush b = new SolidBrush(room)) g.FillRectangle(b, 60, 60, 1480, 780);
+            using (Pen thick = new Pen(wall, 10))
+            using (Pen thin = new Pen(wall, 6))
+            using (Pen door = new Pen(wall, 2.5f))
+            using (Pen line = new Pen(thing, 3))
+            using (SolidBrush b = new SolidBrush(thing))
+            {
+                g.DrawRectangle(thick, 60, 60, 1480, 780);
+                foreach (int x in new[] { 430, 800, 1170 }) g.DrawLine(thin, x, 60, x, 390);
+                foreach (int x in new[] { 620, 1000, 1300 }) g.DrawLine(thin, x, 510, x, 840);
+                int[] top = { 60, 430, 800, 1170, 1540 }, low = { 60, 620, 1000, 1300, 1540 };
+                for (int i = 0; i < 4; i++)
+                {
+                    Wall(g, thin, door, top[i], top[i + 1], 390, true);
+                    Wall(g, thin, door, low[i], low[i + 1], 510, false);
+                }
+                for (int i = 0; i < 3; i++) Desk(g, b, 110 + i * 105, 120);
+                for (int i = 0; i < 3; i++) Desk(g, b, 480 + i * 105, 120);
+                for (int i = 0; i < 3; i++) Desk(g, b, 480 + i * 105, 250);
+                Round(g, b, 890, 160, 190, 110, 20);
+                for (int i = 0; i < 4; i++) { Round(g, b, 900 + i * 45, 128, 30, 20, 8); Round(g, b, 900 + i * 45, 282, 30, 20, 8); }
+                for (int i = 0; i < 4; i++)
+                {
+                    Round(g, b, 1230 + i * 70, 110, 50, 120, 5);
+                    using (Pen slot = new Pen(room, 3)) for (int y = 126; y < 222; y += 16) g.DrawLine(slot, 1238 + i * 70, y, 1272 + i * 70, y);
+                }
+                for (int i = 0; i < 4; i++) { Desk(g, b, 110 + i * 120, 600); Desk(g, b, 110 + i * 120, 730); }
+                for (int i = 0; i < 3; i++) { Round(g, b, 680 + i * 95, 610, 60, 60, 30); Round(g, b, 680 + i * 95, 720, 60, 60, 30); }
+                for (int i = 0; i < 3; i++) Round(g, b, 1050 + i * 70, 600, 42, 190, 5);
+                for (int i = 0; i < 9; i++) g.DrawLine(line, 1370 + i * 15, 590, 1370 + i * 15, 790);
+                g.DrawRectangle(line, 1360, 590, 140, 200);
+            }
+            g.Restore(was);
+        }
+
+        private static void Wall(Graphics g, Pen wall, Pen door, int from, int to, int y, bool up)
+        {
+            int gap = to - 110;
+            g.DrawLine(wall, from, y, gap, y);
+            g.DrawLine(wall, to - 40, y, to, y);
+            int end = up ? y - 70 : y + 70;
+            g.DrawLine(door, gap, y, gap, end);
+            g.DrawArc(door, gap - 70, y - 70, 140, 140, up ? 270 : 0, 90);
+        }
+
+        private static void Desk(Graphics g, Brush b, int x, int y)
+        {
+            Round(g, b, x, y, 80, 40, 6);
+            Round(g, b, x + 26, y + 48, 28, 24, 10);
+        }
+
+        private static void Round(Graphics g, Brush b, float x, float y, float w, float h, float r)
+        {
+            using (GraphicsPath p = Icons.Rounded(new RectangleF(x, y, w, h), r)) g.FillPath(b, p);
+        }
+    }
+
     internal sealed class MapCanvas : Control
     {
-        public event Action SelectionChanged, ViewChanged, Placed, Moved, DeletePressed;
-        public event Action<Host> Opened;
-        public event Action<Host, Point> MenuRequested;
+        public event Action SelectionChanged, ViewChanged, Changed, ToolChanged, DeletePressed;
+        public event Action<PointF> TextWanted;
+        public event Action<object> Opened;
+        public event Action<object, Point> MenuRequested;
         public readonly HashSet<string> Selected = new HashSet<string>();
-        public List<Host> Placing = new List<Host>();
+        public object Placing { get; private set; }
+        public MapTool Tool { get; private set; }
+        public MapSpot CableFrom { get; private set; }
         private readonly List<Bitmap> sizes = new List<Bitmap>();
+        private readonly Timer flight = new Timer { Interval = 15 };
         private SiteMap map;
-        private float zoom = 1f, left, top;
+        private float zoom = 1f, left, top, zoomA, zoomB;
+        private PointF flyA, flyB;
+        private DateTime flyStart;
         private bool fitted = true;
         private Point ghost = new Point(-1, -1), pressAt, last;
         private bool pressed, panning, dragging;
@@ -12887,22 +12978,27 @@ namespace Switchsmith
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             BackColor = Theme.P.Surface;
+            flight.Tick += delegate { Fly(); };
         }
 
         private static int D(float v) { return Ui.D(v); }
 
         public Size World { get { return sizes.Count > 0 ? sizes[0].Size : new Size(1600, 900); } }
         public float Zoom { get { return zoom; } }
+        public bool Flying { get { return flight.Enabled; } }
+        public bool Busy { get { return Placing != null || Tool != MapTool.None; } }
 
         public void Show(SiteMap m)
         {
             map = m;
             Selected.Clear();
-            Placing.Clear();
+            Placing = null;
+            CableFrom = null;
+            Tool = MapTool.None;
             Drop();
             try
             {
-                if (m.Picture.Length > 0 && File.Exists(m.PicturePath))
+                if (m.Back == "picture" && m.Picture.Length > 0 && File.Exists(m.PicturePath))
                     using (MemoryStream ms = new MemoryStream(File.ReadAllBytes(m.PicturePath)))
                     using (Image im = Image.FromStream(ms))
                     {
@@ -12917,6 +13013,7 @@ namespace Switchsmith
             }
             catch (Exception ex) { Log.Error("Map picture: " + ex.Message); Drop(); }
             Fit();
+            Raise(ToolChanged);
             Raise(SelectionChanged);
         }
 
@@ -12928,7 +13025,7 @@ namespace Switchsmith
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) Drop();
+            if (disposing) { flight.Dispose(); Drop(); }
             base.Dispose(disposing);
         }
 
@@ -12939,15 +13036,16 @@ namespace Switchsmith
             get
             {
                 Size w = World;
-                return Math.Max(0.02f, Math.Min((Width - D(32)) / (float)w.Width, (Height - D(32)) / (float)w.Height));
+                return Math.Max(0.02f, Math.Min((Width - D(80)) / (float)w.Width, (Height - D(32)) / (float)w.Height));
             }
         }
 
         public void Fit()
         {
+            flight.Stop();
             fitted = true;
             zoom = FitZoom;
-            left = (Width - World.Width * zoom) / 2f;
+            left = D(64) + (Width - D(80) - World.Width * zoom) / 2f;
             top = (Height - World.Height * zoom) / 2f;
             Invalidate();
             Raise(ViewChanged);
@@ -12957,6 +13055,7 @@ namespace Switchsmith
 
         private void ZoomAt(float factor, Point at)
         {
+            flight.Stop();
             float to = Math.Max(FitZoom * 0.5f, Math.Min(Math.Max(4f, FitZoom * 8f), zoom * factor));
             left = at.X - (at.X - left) * to / zoom;
             top = at.Y - (at.Y - top) * to / zoom;
@@ -12974,69 +13073,162 @@ namespace Switchsmith
             top = Math.Max(m - h, Math.Min(Height - m, top));
         }
 
-        public void Reveal(string host)
+        public void FlyTo(MapSpot s)
         {
-            MapSpot s = map.Find(host);
-            if (s == null) return;
-            Point p = At(s);
-            if (!new Rectangle(D(40), D(60), Width - D(80), Height - D(120)).Contains(p))
-            {
-                left += Width / 2 - p.X;
-                top += Height / 2 - p.Y;
-                fitted = false;
-                Hold();
-            }
+            flyA = ToMap(new Point(Width / 2, Height / 2));
+            flyB = new PointF((float)s.X, (float)s.Y);
+            zoomA = zoom;
+            zoomB = Math.Max(zoom, FitZoom * 2.4f);
+            flyStart = DateTime.Now;
+            fitted = false;
+            flight.Start();
+        }
+
+        private void Fly()
+        {
+            float t = Math.Min(1f, (float)(DateTime.Now - flyStart).TotalMilliseconds / 260f);
+            float e = 1f - (1f - t) * (1f - t) * (1f - t);
+            zoom = zoomA + (zoomB - zoomA) * e;
+            left = Width / 2f - (flyA.X + (flyB.X - flyA.X) * e) * World.Width * zoom;
+            top = Height / 2f - (flyA.Y + (flyB.Y - flyA.Y) * e) * World.Height * zoom;
+            if (t >= 1f) flight.Stop();
             Invalidate();
             Raise(ViewChanged);
         }
 
-        public Point At(MapSpot s)
+        public Point At(double x, double y)
         {
-            return new Point((int)Math.Round(left + s.X * World.Width * zoom), (int)Math.Round(top + s.Y * World.Height * zoom));
+            return new Point((int)Math.Round(left + x * World.Width * zoom), (int)Math.Round(top + y * World.Height * zoom));
         }
 
-        private PointF ToMap(Point p)
+        public Point At(MapSpot s) { return At(s.X, s.Y); }
+
+        public PointF ToMap(Point p)
         {
             return new PointF((p.X - left) / (World.Width * zoom), (p.Y - top) / (World.Height * zoom));
         }
 
         public int Radius { get { return D(Store.Settings.MapSize == 0 ? 13 : Store.Settings.MapSize == 2 ? 23 : 17); } }
 
-        public MapSpot HitTest(Point p)
+        private Font FontOf(MapNote n)
+        {
+            float px = World.Height * zoom * (n.Size == 0 ? 0.026f : n.Size == 2 ? 0.066f : 0.041f);
+            return Fonts.Strong((float)Math.Round(Math.Max(6f, Math.Min(300f, px))));
+        }
+
+        private Rectangle BoundsOf(MapNote n)
+        {
+            Size s = Ui.Measure(n.Text, FontOf(n));
+            Point c = At(n.X, n.Y);
+            return new Rectangle(c.X - s.Width / 2 - D(4), c.Y - s.Height / 2 - D(2), s.Width + D(8), s.Height + D(4));
+        }
+
+        private bool Ends(MapCable c, out PointF a, out PointF b)
+        {
+            a = b = PointF.Empty;
+            MapSpot from = map.SpotOf(c.From), to = map.SpotOf(c.To);
+            if (from == null || to == null || !from.Known || !to.Known) return false;
+            List<MapCable> same = map.Cables.FindAll(delegate(MapCable o) { return o.From == c.From && o.To == c.To || o.From == c.To && o.To == c.From; });
+            float shift = (same.IndexOf(c) - (same.Count - 1) / 2f) * D(11);
+            a = At(from);
+            b = At(to);
+            float dx = b.X - a.X, dy = b.Y - a.Y, len = (float)Math.Sqrt(dx * dx + dy * dy);
+            if (len < 1) return true;
+            if (string.CompareOrdinal(c.From, c.To) > 0) shift = -shift;
+            float ox = -dy / len * shift, oy = dx / len * shift;
+            a = new PointF(a.X + ox, a.Y + oy);
+            b = new PointF(b.X + ox, b.Y + oy);
+            return true;
+        }
+
+        public Point MiddleOf(MapCable c)
+        {
+            PointF a, b;
+            Ends(c, out a, out b);
+            return new Point((int)((a.X + b.X) / 2), (int)((a.Y + b.Y) / 2));
+        }
+
+        public Point MiddleOf(MapNote n) { return At(n.X, n.Y); }
+
+        public MapSpot SpotAt(Point p)
         {
             if (map == null) return null;
             int r = Radius + D(3);
             for (int i = map.Spots.Count - 1; i >= 0; i--)
             {
-                if (Store.FindHost(map.Spots[i].Host) == null) continue;
+                if (!map.Spots[i].Known) continue;
                 Point c = At(map.Spots[i]);
                 if ((c.X - p.X) * (c.X - p.X) + (c.Y - p.Y) * (c.Y - p.Y) <= r * r) return map.Spots[i];
             }
             return null;
         }
 
-        public void Choose(IEnumerable<string> hosts)
+        public object HitTest(Point p)
+        {
+            if (map == null) return null;
+            MapSpot s = SpotAt(p);
+            if (s != null) return s;
+            for (int i = map.Notes.Count - 1; i >= 0; i--) if (BoundsOf(map.Notes[i]).Contains(p)) return map.Notes[i];
+            MapCable best = null;
+            float near = D(7);
+            foreach (MapCable c in map.Cables)
+            {
+                PointF a, b;
+                if (!Ends(c, out a, out b)) continue;
+                float dx = b.X - a.X, dy = b.Y - a.Y, len = dx * dx + dy * dy;
+                float t = len < 1 ? 0 : Math.Max(0, Math.Min(1, ((p.X - a.X) * dx + (p.Y - a.Y) * dy) / len));
+                float ex = p.X - a.X - t * dx, ey = p.Y - a.Y - t * dy, d = (float)Math.Sqrt(ex * ex + ey * ey);
+                if (d <= near) { near = d; best = c; }
+            }
+            return best;
+        }
+
+        public static string IdOf(object o)
+        {
+            MapSpot s = o as MapSpot;
+            if (s != null) return s.Id;
+            MapNote n = o as MapNote;
+            if (n != null) return n.Id;
+            MapCable c = o as MapCable;
+            return c == null ? null : c.Id;
+        }
+
+        public void Choose(params string[] ids)
         {
             Selected.Clear();
-            foreach (string h in hosts) Selected.Add(h);
+            foreach (string id in ids) Selected.Add(id);
             Invalidate();
             Raise(SelectionChanged);
         }
 
-        public void StartPlacing(List<Host> hosts)
+        public void StartPlacing(object item)
         {
-            Placing = hosts;
-            ghost = new Point(-1, -1);
-            Choose(new string[0]);
+            Stop();
+            Placing = item;
+            Choose();
             Focus();
         }
 
-        public void StopPlacing()
+        public void StartTool(MapTool tool, MapSpot from)
         {
-            if (Placing.Count == 0) return;
-            Placing = new List<Host>();
+            Stop();
+            Tool = tool;
+            CableFrom = from;
+            Raise(ToolChanged);
+            Choose();
+            Focus();
+        }
+
+        public void Stop()
+        {
+            if (!Busy) return;
+            Placing = null;
+            CableFrom = null;
+            Tool = MapTool.None;
+            ghost = new Point(-1, -1);
             Cursor = Cursors.Default;
             Invalidate();
+            Raise(ToolChanged);
             Raise(SelectionChanged);
         }
 
@@ -13046,18 +13238,31 @@ namespace Switchsmith
             Invalidate();
         }
 
+        private static bool Outside(PointF at) { return at.X < 0 || at.Y < 0 || at.X > 1 || at.Y > 1; }
+
         public void PlaceAt(Point p)
         {
-            if (Placing.Count == 0) return;
             PointF at = ToMap(p);
-            if (at.X < 0 || at.Y < 0 || at.X > 1 || at.Y > 1) return;
-            List<Host> hosts = Placing;
-            Placing = new List<Host>();
-            int names = Store.Settings.MapNames ? D(130) : Radius * 3;
-            map.PlaceGroup(hosts, at.X, at.Y, names / (World.Width * zoom), (Radius * 2 + D(44)) / (World.Height * zoom));
-            Cursor = Cursors.Default;
-            Choose(hosts.ConvertAll(delegate(Host h) { return h.Id; }));
-            Raise(Placed);
+            if (Placing == null || Outside(at)) return;
+            Host h = Placing as Host;
+            MapSpot s = h != null ? map.Place(h.Id, at.X, at.Y) : map.PlaceFolder((string)Placing, at.X, at.Y);
+            Stop();
+            Choose(s.Id);
+            Raise(Changed);
+        }
+
+        private void CableAt(MapSpot s)
+        {
+            if (s == null) { CableFrom = null; }
+            else if (CableFrom == null) CableFrom = s;
+            else if (CableFrom != s)
+            {
+                map.Link(CableFrom.Id, s.Id, Store.Settings.MapCableColor, Store.Settings.MapCableKind);
+                CableFrom = null;
+                Raise(Changed);
+            }
+            Raise(ToolChanged);
+            Invalidate();
         }
 
         protected override void OnResize(EventArgs e)
@@ -13078,37 +13283,48 @@ namespace Switchsmith
         {
             base.OnMouseDown(e);
             Focus();
+            flight.Stop();
             if (map == null) return;
-            MapSpot s = HitTest(e.Location);
-            if (Placing.Count > 0)
+            if (Busy)
             {
-                if (e.Button == MouseButtons.Left) PlaceAt(e.Location);
-                else StopPlacing();
+                if (e.Button == MouseButtons.Right) { Stop(); return; }
+                if (e.Button != MouseButtons.Left) return;
+                if (Placing != null) PlaceAt(e.Location);
+                else if (Tool == MapTool.Cable) { ghost = e.Location; CableAt(SpotAt(e.Location)); }
+                else
+                {
+                    PointF at = ToMap(e.Location);
+                    Action<PointF> t = TextWanted;
+                    if (!Outside(at) && t != null) t(at);
+                }
                 return;
             }
-            if (s != null && !Selected.Contains(s.Host) && (ModifierKeys & Keys.Control) == 0) Choose(new[] { s.Host });
-            else if (s != null && e.Button == MouseButtons.Left && (ModifierKeys & Keys.Control) != 0)
+            object hit = HitTest(e.Location);
+            string id = IdOf(hit);
+            bool ctrl = (ModifierKeys & Keys.Control) != 0;
+            if (hit != null && ctrl && e.Button == MouseButtons.Left)
             {
                 List<string> l = new List<string>(Selected);
-                if (!l.Remove(s.Host)) l.Add(s.Host);
-                Choose(l);
+                if (!l.Remove(id)) l.Add(id);
+                Choose(l.ToArray());
                 return;
             }
+            if (hit != null && !Selected.Contains(id)) Choose(id);
             if (e.Button == MouseButtons.Right)
             {
-                Action<Host, Point> m = MenuRequested;
-                if (m != null) m(s == null ? null : Store.FindHost(s.Host), e.Location);
+                Action<object, Point> m = MenuRequested;
+                if (m != null) m(hit, e.Location);
                 return;
             }
             if (e.Button != MouseButtons.Left) return;
-            if (e.Clicks == 2 && s != null)
+            if (e.Clicks == 2 && hit != null)
             {
-                Action<Host> o = Opened;
-                if (o != null) o(Store.FindHost(s.Host));
+                Action<object> o = Opened;
+                if (o != null) o(hit);
                 return;
             }
             pressed = true;
-            panning = s == null;
+            panning = hit == null || hit is MapCable;
             pressAt = last = e.Location;
             Capture = true;
         }
@@ -13117,12 +13333,11 @@ namespace Switchsmith
         {
             base.OnMouseMove(e);
             if (map == null) return;
-            if (Placing.Count > 0) { Cursor = Cursors.Cross; Ghost(e.Location); return; }
+            if (Busy) { Cursor = Tool == MapTool.Text ? Cursors.IBeam : Cursors.Cross; Ghost(e.Location); return; }
             if (!pressed)
             {
-                MapSpot s = HitTest(e.Location);
-                string id = s == null ? null : s.Host;
-                Cursor = s != null ? Cursors.Hand : Cursors.Default;
+                string id = IdOf(HitTest(e.Location));
+                Cursor = id != null ? Cursors.Hand : Cursors.Default;
                 if (id != hover) { hover = id; Invalidate(); }
                 return;
             }
@@ -13139,31 +13354,37 @@ namespace Switchsmith
                 fitted = false;
                 Hold();
             }
-            else
-            {
-                double mx = dx / (World.Width * zoom), my = dy / (World.Height * zoom);
-                foreach (MapSpot s in map.Spots)
-                {
-                    if (!Selected.Contains(s.Host)) continue;
-                    mx = Math.Max(-s.X, Math.Min(1 - s.X, mx));
-                    my = Math.Max(-s.Y, Math.Min(1 - s.Y, my));
-                }
-                foreach (MapSpot s in map.Spots) if (Selected.Contains(s.Host)) { s.X += mx; s.Y += my; }
-            }
+            else Shift(dx / (World.Width * zoom), dy / (World.Height * zoom));
             Invalidate();
             Raise(ViewChanged);
+        }
+
+        private void Shift(double mx, double my)
+        {
+            List<MapSpot> spots = map.Spots.FindAll(delegate(MapSpot s) { return Selected.Contains(s.Id); });
+            List<MapNote> notes = map.Notes.FindAll(delegate(MapNote n) { return Selected.Contains(n.Id); });
+            foreach (MapSpot s in spots) { mx = Math.Max(-s.X, Math.Min(1 - s.X, mx)); my = Math.Max(-s.Y, Math.Min(1 - s.Y, my)); }
+            foreach (MapNote n in notes) { mx = Math.Max(-n.X, Math.Min(1 - n.X, mx)); my = Math.Max(-n.Y, Math.Min(1 - n.Y, my)); }
+            foreach (MapSpot s in spots) { s.X += mx; s.Y += my; }
+            foreach (MapNote n in notes) { n.X += mx; n.Y += my; }
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
             Capture = false;
+            if (Tool == MapTool.Cable && CableFrom != null && e.Button == MouseButtons.Left)
+            {
+                MapSpot s = SpotAt(e.Location);
+                if (s != null && s != CableFrom) CableAt(s);
+            }
             if (!pressed) return;
             bool moved = dragging;
             pressed = dragging = false;
             Cursor = Cursors.Default;
-            if (panning && !moved && Selected.Count > 0) Choose(new string[0]);
-            if (!panning && moved) Raise(Moved);
+            if (panning && !moved && HitTest(e.Location) == null && Selected.Count > 0) Choose();
+            if (!panning && moved) Raise(Changed);
+            Invalidate();
         }
 
         protected override void OnMouseLeave(EventArgs e)
@@ -13177,42 +13398,51 @@ namespace Switchsmith
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            if (e.KeyCode == Keys.Escape) { if (Placing.Count > 0) StopPlacing(); else Choose(new string[0]); }
+            if (e.KeyCode == Keys.Escape) { if (Busy) Stop(); else Choose(); }
             else if (e.KeyCode == Keys.Delete && Selected.Count > 0) Raise(DeletePressed);
-            else if (e.KeyData == (Keys.Control | Keys.A)) Choose(map.Spots.ConvertAll(delegate(MapSpot s) { return s.Host; }));
+            else if (e.KeyData == (Keys.Control | Keys.A) && !Busy)
+            {
+                List<string> all = map.Spots.ConvertAll(delegate(MapSpot s) { return s.Id; });
+                all.AddRange(map.Notes.ConvertAll(delegate(MapNote n) { return n.Id; }));
+                Choose(all.ToArray());
+            }
         }
 
         public static Color ColorOf(Reach r)
         {
-            return r == Reach.Up ? Theme.P.Success : r == Reach.Down ? Theme.P.Danger : Theme.P.Muted;
+            return r == Reach.Up ? Theme.P.Success : r == Reach.Down ? Theme.P.Danger : r == Reach.Unknown ? Theme.P.Teal : Theme.P.Muted;
         }
 
-        private void Marker(Graphics g, Point c, Host h, bool sel, bool over, bool faint, bool names)
+        private void Marker(Graphics g, Point c, object item, bool sel, bool over, bool faint, bool names)
         {
             Palette p = Theme.P;
             int r = Radius;
-            Reach state = MapCheck.Of(h);
+            Host h = item as Host;
+            string folder = item as string;
+            List<Host> inside = folder == null ? null : Maps.Inside(folder);
+            Reach state = h != null ? MapCheck.Of(h) : MapCheck.Of(inside);
             Color col = faint ? p.Orange : ColorOf(state);
             if (!names || faint)
             {
-            if (sel || over)
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(sel ? 110 : 60, p.Orange))) g.FillEllipse(b, c.X - r - D(5), c.Y - r - D(5), 2 * (r + D(5)), 2 * (r + D(5)));
-            using (SolidBrush b = new SolidBrush(p.Surface)) g.FillEllipse(b, c.X - r, c.Y - r, 2 * r, 2 * r);
-            using (Pen pen = new Pen(col, 2.6f * Ui.Sc)) g.DrawEllipse(pen, c.X - r + 1, c.Y - r + 1, 2 * r - 2, 2 * r - 2);
-            Icons.Draw(g, SwitchesPage.KindIcon(h), new RectangleF(c.X - r, c.Y - r, 2 * r, 2 * r), col, r * 1.15f, false);
-            if (!faint && (state == Reach.Up || state == Reach.Down))
-            {
-                float b = Math.Max(D(12), r * 0.8f);
-                RectangleF br = new RectangleF(c.X + r * 0.45f, c.Y - r * 1.1f, b, b);
-                using (SolidBrush s = new SolidBrush(col)) g.FillEllipse(s, br);
-                Icons.Draw(g, state == Reach.Up ? "check" : "close", br, p.Surface, b * 0.8f, true);
-            }
+                RectangleF box = new RectangleF(c.X - r, c.Y - r, 2 * r, 2 * r), ring = RectangleF.Inflate(box, D(5), D(5));
+                float corner = folder != null ? r * 0.55f : r;
+                if (sel || over) Ui.FillRound(g, ring, corner + D(5), Color.FromArgb(sel ? 110 : 60, p.Orange));
+                Ui.FillRound(g, box, corner, p.Surface);
+                Ui.StrokeRound(g, RectangleF.Inflate(box, -1, -1), corner - 1, col, 2.6f * Ui.Sc);
+                Icons.Draw(g, h != null ? SwitchesPage.KindIcon(h) : "folder", box, col, r * 1.15f, folder != null);
+                if (!faint && (state == Reach.Up || state == Reach.Down))
+                {
+                    float b = Math.Max(D(12), r * 0.8f);
+                    RectangleF br = new RectangleF(c.X + r * 0.45f, c.Y - r * 1.1f, b, b);
+                    using (SolidBrush s = new SolidBrush(col)) g.FillEllipse(s, br);
+                    Icons.Draw(g, state == Reach.Up ? "check" : "close", br, p.Surface, b * 0.8f, true);
+                }
             }
             if (!names) return;
             int y = c.Y + r + D(5);
             Settings set = Store.Settings;
-            if (set.MapNames) y = Plate(g, h.Name, Fonts.Strong(12.5f * Ui.Sc), c.X, y, p.Text) + D(2);
-            if (set.MapAddress && h.Kind != "demo") Plate(g, h.Target, Fonts.Body(11.5f * Ui.Sc), c.X, y, p.Muted);
+            if (set.MapNames || folder != null) y = Plate(g, h != null ? h.Name : Store.LeafOf(folder) + " (" + inside.Count + ")", Fonts.Strong(12.5f * Ui.Sc), c.X, y, p.Text) + D(2);
+            if (h != null && set.MapAddress && h.Kind != "demo") Plate(g, h.Target, Fonts.Body(11.5f * Ui.Sc), c.X, y, p.Muted);
         }
 
         private static int Plate(Graphics g, string text, Font f, int x, int y, Color c)
@@ -13224,12 +13454,62 @@ namespace Switchsmith
             return y + h;
         }
 
+        private void Line(Graphics g, PointF a, PointF b, string color, string kind, bool sel, bool over)
+        {
+            Color c = MapStyle.Of(color), edge = sizes.Count > 0 ? Color.White : Theme.P.Surface;
+            float w = 3.4f * Ui.Sc;
+            if (sel || over) Stroke(g, a, b, Color.FromArgb(sel ? 120 : 70, Theme.P.Orange), w + D(9), null);
+            if (kind == "group")
+            {
+                Stroke(g, a, b, edge, w * 3.4f, null);
+                Stroke(g, a, b, c, w * 2.6f, null);
+                Stroke(g, a, b, edge, w * 0.9f, null);
+                return;
+            }
+            Stroke(g, a, b, edge, w + D(3), null);
+            if (kind == "wireless") Stroke(g, a, b, c, w * 1.25f, new[] { 0.01f, 2f });
+            else if (kind == "console") Stroke(g, a, b, c, w, new[] { 3f, 2.2f });
+            else Stroke(g, a, b, c, kind == "fiber" ? w * 1.5f : w, null);
+            if (kind == "fiber") Stroke(g, a, b, Color.White, w * 0.45f, null);
+        }
+
+        private static void Stroke(Graphics g, PointF a, PointF b, Color c, float w, float[] dash)
+        {
+            using (Pen pen = new Pen(c, w) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                if (dash != null) { pen.DashPattern = dash; if (dash[0] < 1) pen.DashCap = DashCap.Round; }
+                g.DrawLine(pen, a, b);
+            }
+        }
+
+        private void Note(Graphics g, MapNote n)
+        {
+            Palette p = Theme.P;
+            Rectangle r = BoundsOf(n);
+            if (r.Right < 0 || r.Bottom < 0 || r.X > Width || r.Y > Height) return;
+            bool sel = Selected.Contains(n.Id);
+            if (sel || n.Id == hover)
+            {
+                RectangleF ring = RectangleF.Inflate(r, D(4), D(3));
+                Ui.FillRound(g, ring, 7 * Ui.Sc, Color.FromArgb(sel ? 60 : 30, p.Orange));
+                if (sel) Ui.StrokeRound(g, ring, 7 * Ui.Sc, p.Orange, 1.5f * Ui.Sc);
+            }
+            bool paper = sizes.Count > 0;
+            Color c = n.Color == "auto" ? paper ? Theme.Charcoal : p.Text : MapStyle.Of(n.Color), halo = paper ? Color.White : p.Surface;
+            Font f = FontOf(n);
+            int o = Math.Max(1, D(1));
+            for (int x = -1; x <= 1; x++)
+                for (int y = -1; y <= 1; y++)
+                    if (x != 0 || y != 0) Ui.Text(g, n.Text, f, new Rectangle(r.X + x * o, r.Y + y * o, r.Width, r.Height), halo, Ui.Center);
+            Ui.Text(g, n.Text, f, r, c, Ui.Center);
+        }
+
         public void PaintBehind(Graphics g, Control c)
         {
-            System.Drawing.Drawing2D.GraphicsState was = g.Save();
-            g.TranslateTransform(-c.Left, -c.Top);
-            Draw(g);
-            g.Restore(was);
+            left -= c.Left;
+            top -= c.Top;
+            try { Draw(g); }
+            finally { left += c.Left; top += c.Top; }
         }
 
         protected override void OnPaint(PaintEventArgs e) { Draw(e.Graphics); }
@@ -13245,7 +13525,7 @@ namespace Switchsmith
             {
                 int k = 0;
                 while (k + 1 < sizes.Count && sizes[k + 1].Width >= area.Width) k++;
-                g.InterpolationMode = pressed ? InterpolationMode.Low : InterpolationMode.HighQualityBilinear;
+                g.InterpolationMode = pressed || Flying ? InterpolationMode.Low : InterpolationMode.HighQualityBilinear;
                 g.PixelOffsetMode = PixelOffsetMode.Half;
                 g.DrawImage(sizes[k], area);
                 g.PixelOffsetMode = PixelOffsetMode.Default;
@@ -13253,39 +13533,41 @@ namespace Switchsmith
             else
             {
                 using (SolidBrush b = new SolidBrush(p.Surface)) g.FillRectangle(b, area);
-                float step = 50 * zoom;
-                while (step < D(18)) step *= 2;
-                using (SolidBrush b = new SolidBrush(p.Border))
-                    for (float x = left + step; x < area.Right - 2 && x < Width; x += step)
-                    {
-                        if (x < 0) continue;
-                        for (float y = top + step; y < area.Bottom - 2 && y < Height; y += step) if (y >= 0) g.FillRectangle(b, x, y, D(2), D(2));
-                    }
+                if (map.Back != "grid") MapPlan.Draw(g, area, zoom);
+                else Dots(g, area);
             }
             using (Pen pen = new Pen(p.Border)) g.DrawRectangle(pen, area.X, area.Y, area.Width, area.Height);
             Icons.Smooth(g);
+            foreach (MapCable c in map.Cables)
+            {
+                PointF a, b;
+                if (Ends(c, out a, out b)) Line(g, a, b, c.Color, c.Kind, Selected.Contains(c.Id), c.Id == hover);
+            }
+            if (CableFrom != null && ghost.X >= 0) Line(g, At(CableFrom), ghost, Store.Settings.MapCableColor, Store.Settings.MapCableKind, false, false);
+            foreach (MapNote n in map.Notes) Note(g, n);
+            MapSpot under = Tool == MapTool.Cable && ghost.X >= 0 ? SpotAt(ghost) : null;
             for (int turn = 0; turn < 4; turn++)
                 foreach (MapSpot s in map.Spots)
                 {
-                    bool sel = Selected.Contains(s.Host);
-                    if (sel != (turn > 1)) continue;
-                    Host h = Store.FindHost(s.Host);
+                    bool sel = Selected.Contains(s.Id) || s == CableFrom;
+                    if (sel != (turn > 1) || !s.Known) continue;
                     Point c = At(s);
-                    if (h == null || c.X < -D(100) || c.Y < -D(60) || c.X > Width + D(100) || c.Y > Height + D(60)) continue;
-                    Marker(g, c, h, sel, s.Host == hover, false, turn % 2 == 0);
+                    if (c.X < -D(100) || c.Y < -D(60) || c.X > Width + D(100) || c.Y > Height + D(60)) continue;
+                    Marker(g, c, s.IsFolder ? (object)s.Folder : Store.FindHost(s.Host), sel, s.Id == hover || s == under, false, turn % 2 == 0);
                 }
-            if (Placing.Count > 0 && ghost.X >= 0)
-            {
-                Marker(g, ghost, Placing[0], false, true, true, true);
-                if (Placing.Count > 1)
+            if (Placing != null && ghost.X >= 0) Marker(g, ghost, Placing, false, true, true, true);
+        }
+
+        private void Dots(Graphics g, RectangleF area)
+        {
+            float step = 50 * zoom;
+            while (step < D(18)) step *= 2;
+            using (SolidBrush b = new SolidBrush(Theme.P.Border))
+                for (float x = left + step; x < area.Right - 2 && x < Width; x += step)
                 {
-                    string n = Placing.Count.ToString();
-                    int r = Radius, b = D(22);
-                    RectangleF br = new RectangleF(ghost.X + r * 0.4f, ghost.Y - r - D(6), Math.Max(b, Ui.Measure(n, Fonts.Strong(12f * Ui.Sc)).Width + D(12)), b);
-                    Ui.FillRound(g, br, b / 2f, p.Orange);
-                    Ui.Text(g, n, Fonts.Strong(12f * Ui.Sc), Rectangle.Round(br), Theme.Charcoal, Ui.Center);
+                    if (x < 0) continue;
+                    for (float y = top + step; y < area.Bottom - 2 && y < Height; y += step) if (y >= 0) g.FillRectangle(b, x, y, D(2), D(2));
                 }
-            }
         }
     }
 }
@@ -13316,16 +13598,22 @@ namespace Switchsmith
         private readonly Card hint;
         private readonly Label hintText;
         private readonly Btn hintStop;
-        private readonly EmptyState empty;
+        private readonly Card strip, style, group;
+        private readonly Btn toolCable, toolText, toolPicture;
+        private readonly Dropdown kinds;
+        private readonly Segmented textSize;
+        private readonly Swatches cableColors, textColors;
+        private readonly Btn styleEdit, styleRemove, groupRemove;
+        private readonly Label groupName;
+        public readonly ItemList GroupList;
+        private Segmented backs;
         private readonly Card panel;
         private readonly ScrollPanel options;
-        private readonly Btn dropPicture;
         private readonly Timer timer;
         private readonly HashSet<string> closed = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
         private readonly Dictionary<string, FolderRow> folders = new Dictionary<string, FolderRow>(StringComparer.CurrentCultureIgnoreCase);
         private static bool tuning;
         private bool filling;
-        private bool? blankShown;
 
         public MapPage(MainForm main)
         {
@@ -13340,7 +13628,8 @@ namespace Switchsmith
             List.HeightOf = delegate { return D(34); };
             List.PaintItem = PaintRow;
             List.ItemClicked += Clicked;
-            List.CanDrag = delegate(object o) { return o is FolderRow || Maps.Current.Find(((Host)o).Id) == null; };
+            List.CanDrag = delegate(object o) { return SpotOf(o) == null; };
+            List.ContextRequested += ListMenu;
             List.DraggedOut += DraggedOut;
             Controls.Add(List);
 
@@ -13367,12 +13656,13 @@ namespace Switchsmith
             Controls.Add(frame);
             Canvas = new MapCanvas();
             frame.Controls.Add(Canvas);
-            Canvas.SelectionChanged += delegate { RefreshSpot(); RefreshHint(); List.Invalidate(); };
-            Canvas.ViewChanged += PlaceSpot;
-            Canvas.Placed += delegate { Maps.Save(); RefreshAll(); CheckSoon(); };
-            Canvas.Moved += Maps.Save;
+            Canvas.SelectionChanged += delegate { RefreshCards(); List.Invalidate(); };
+            Canvas.ViewChanged += PlaceCards;
+            Canvas.Changed += delegate { Maps.Save(); RefreshAll(); CheckSoon(); };
+            Canvas.ToolChanged += RefreshCards;
+            Canvas.TextWanted += NewText;
             Canvas.DeletePressed += RemoveSelected;
-            Canvas.Opened += Open;
+            Canvas.Opened += OpenItem;
             Canvas.MenuRequested += SpotMenu;
 
             spot = new Card();
@@ -13397,11 +13687,55 @@ namespace Switchsmith
             hintText.TextAlign = ContentAlignment.MiddleLeft;
             hintText.AutoEllipsis = true;
             hint.Controls.Add(hintText);
-            hintStop = new Btn(null, "close", BtnKind.Ghost, delegate { Canvas.StopPlacing(); }).Small();
+            hintStop = new Btn(null, "close", BtnKind.Ghost, delegate { Canvas.Stop(); }).Small();
             hint.Controls.Add(hintStop);
             Canvas.Controls.Add(hint);
-            empty = new EmptyState(L.T("mapEmpty"), L.T("mapEmptyText"), L.T("mapPicture"), "image", delegate { ChoosePicture(); });
-            frame.Controls.Add(empty);
+
+            strip = Floating();
+            strip.Visible = true;
+            toolCable = new Btn(null, "cable", BtnKind.Ghost, delegate { Toggle(MapTool.Cable); }) { Tip = L.T("mapCable") };
+            toolText = new Btn(null, "text_fields", BtnKind.Ghost, delegate { Toggle(MapTool.Text); }) { Tip = L.T("mapText") };
+            toolPicture = new Btn(null, "image", BtnKind.Ghost, delegate { ChoosePicture(); }) { Tip = L.T("mapPicture") };
+            foreach (Btn b in new[] { toolCable, toolText, toolPicture }) strip.Controls.Add(b);
+
+            style = Floating();
+            kinds = new Dropdown();
+            foreach (string k in MapStyle.Kinds) kinds.Items.Add(new DropItem(L.T("cable_" + k), k));
+            kinds.Changed += delegate { if (!filling) Restyle(); };
+            textSize = new Segmented(new[] { L.T("mapSmall"), L.T("mapMedium"), L.T("mapLarge") }, 1);
+            textSize.Changed += delegate { if (!filling) Restyle(); };
+            cableColors = new Swatches(MapStyle.Colors);
+            List<string> inks = new List<string>(MapStyle.Colors);
+            inks.Insert(0, "auto");
+            textColors = new Swatches(inks.ToArray());
+            cableColors.Changed += Restyle;
+            textColors.Changed += Restyle;
+            styleEdit = new Btn(null, "edit", BtnKind.Ghost, delegate { EditText(Note); }).Small();
+            styleEdit.Tip = L.T("mapEditText");
+            styleRemove = new Btn(null, "delete", BtnKind.Ghost, delegate { RemoveSelected(); }).Small();
+            styleRemove.Tip = L.T("mapRemove");
+            foreach (Control c in new Control[] { kinds, textSize, cableColors, textColors, styleEdit, styleRemove }) style.Controls.Add(c);
+
+            group = Floating();
+            groupName = Ui.Label("", Fonts.Strong(14f * Ui.Sc), Theme.P.Text);
+            groupName.AutoSize = false;
+            groupName.AutoEllipsis = true;
+            groupName.TextAlign = ContentAlignment.MiddleLeft;
+            group.Controls.Add(groupName);
+            groupRemove = new Btn(null, "delete", BtnKind.Ghost, delegate { RemoveSelected(); }).Small();
+            groupRemove.Tip = L.T("mapRemove");
+            group.Controls.Add(groupRemove);
+            GroupList = new ItemList();
+            GroupList.BackColor = Theme.P.Surface;
+            GroupList.Gap = 1;
+            GroupList.EmptyNova = false;
+            GroupList.EmptyTitle = L.T("mapGroupEmpty");
+            GroupList.HeightOf = delegate { return D(44); };
+            GroupList.PaintItem = PaintInside;
+            GroupList.ItemClicked += delegate(object o, Point pt) { if (pt.X > GroupList.Width - D(44)) Open((Host)o); };
+            GroupList.Activated += delegate(object o) { Open(o as Host); };
+            GroupList.ContextRequested += delegate(object o, Point pt) { HostMenu((Host)o, GroupList, pt); };
+            group.Controls.Add(GroupList);
 
             panel = new Card();
             panel.Title = L.T("mapOptions");
@@ -13410,7 +13744,6 @@ namespace Switchsmith
             options = new ScrollPanel();
             options.BackColor = options.Content.BackColor = Theme.P.Surface;
             panel.Controls.Add(options);
-            dropPicture = new Btn(L.T("mapNoPicture"), "delete", BtnKind.Secondary, delegate { Maps.DropPicture(Maps.Current); Maps.Save(); Open(Maps.Current); }).Small();
             BuildOptions();
 
             timer = new Timer();
@@ -13429,26 +13762,60 @@ namespace Switchsmith
 
         private static int D(float v) { return Ui.D(v); }
 
+        private static Card Floating(MapCanvas canvas)
+        {
+            Card c = new Card { Visible = false };
+            c.Behind = delegate(Graphics g) { canvas.PaintBehind(g, c); };
+            canvas.Controls.Add(c);
+            return c;
+        }
+
+        private Card Floating() { return Floating(Canvas); }
+
+        private string OneId
+        {
+            get
+            {
+                if (Canvas.Selected.Count == 1) foreach (string id in Canvas.Selected) return id;
+                return "";
+            }
+        }
+
+        private MapSpot Spot { get { return Maps.Current.SpotOf(OneId); } }
+        private MapNote Note { get { return Maps.Current.NoteOf(OneId); } }
+        private MapCable Cable { get { return Maps.Current.CableOf(OneId); } }
+
         private Host One
         {
             get
             {
-                if (Canvas.Selected.Count != 1) return null;
-                foreach (string id in Canvas.Selected) return Store.FindHost(id);
-                return null;
+                MapSpot s = Spot;
+                return s == null || s.IsFolder ? null : Store.FindHost(s.Host);
             }
+        }
+
+        private static MapSpot SpotOf(object row)
+        {
+            FolderRow f = row as FolderRow;
+            return f != null ? Maps.Current.FindFolder(f.Path) : Maps.Current.Find(((Host)row).Id);
+        }
+
+        private static object Thing(object row)
+        {
+            FolderRow f = row as FolderRow;
+            return f != null ? (object)f.Path : row;
         }
 
         public void Shown()
         {
             RefreshAll();
-            if (Store.Settings.MapAuto) CheckNow();
+            CheckSoon();
         }
 
         private void HostsChanged()
         {
             if (IsDisposed) return;
-            Canvas.Selected.RemoveWhere(delegate(string id) { return Store.FindHost(id) == null; });
+            Canvas.Selected.RemoveWhere(delegate(string id) { MapSpot s = Maps.Current.SpotOf(id); return s != null && !s.Known; });
             RefreshAll();
         }
 
@@ -13477,9 +13844,8 @@ namespace Switchsmith
         {
             FillList();
             RefreshState();
-            RefreshSpot();
-            RefreshHint();
-            dropPicture.Enabled = Maps.Current.Picture.Length > 0;
+            RefreshCards();
+            backs.SelectedIndex = BackIndex;
             Canvas.Invalidate();
         }
 
@@ -13489,10 +13855,7 @@ namespace Switchsmith
             {
                 List<Host> l = new List<Host>();
                 foreach (MapSpot s in Maps.Current.Spots)
-                {
-                    Host h = Store.FindHost(s.Host);
-                    if (h != null) l.Add(h);
-                }
+                    foreach (Host h in s.Hosts) if (!l.Contains(h)) l.Add(h);
                 return l;
             }
         }
@@ -13507,74 +13870,240 @@ namespace Switchsmith
                 if (r == Reach.Up) up++;
                 else if (r == Reach.Down) down++;
             }
-            state.Text = placed.Count == 0 ? "" : MapCheck.Running && up + down == 0 ? L.T("mapChecking") : up + down == 0 ? L.T("mapNotChecked") : L.F(down == 0 ? "mapUp" : "mapUpDown", up, down);
+            state.Text = placed.Count == 0 ? "" : MapCheck.Running && up + down == 0 ? L.T("mapChecking") : up + down == 0 ? "" : L.F(down == 0 ? "mapUp" : "mapUpDown", up, down);
             Tips.Set(state, state.Text);
             check.Enabled = placed.Count > 0;
         }
 
         private void RefreshHint()
         {
-            int n = Canvas.Placing.Count;
-            hint.Visible = n > 0;
-            bool blank = n == 0 && Maps.Current.Picture.Length == 0 && Placed.Count == 0;
-            if (blankShown != blank) { blankShown = blank; empty.Visible = blank; Canvas.Visible = !blank; }
-            if (n > 0) hintText.Text = n == 1 ? L.F("mapPlaceOne", Canvas.Placing[0].Name) : L.F("mapPlaceMany", n);
+            string text = "";
+            string folder = Canvas.Placing as string;
+            Host h = Canvas.Placing as Host;
+            if (Canvas.Placing != null) text = L.F("mapPlaceOne", h != null ? h.Name : Store.LeafOf(folder));
+            else if (Canvas.Tool == MapTool.Text) text = L.T("mapTextHint");
+            else if (Canvas.Tool == MapTool.Cable) text = Canvas.CableFrom == null ? L.T("mapCableFirst") : L.F("mapCableSecond", Canvas.CableFrom.Title);
+            else if (Store.Hosts.Count > 0 && Placed.Count == 0 && !Maps.Current.Spots.Exists(delegate(MapSpot s) { return s.Known; })) text = L.T("mapStart");
+            hint.Visible = text.Length > 0;
+            hintStop.Visible = Canvas.Busy;
+            hintText.Text = text;
+        }
+
+        private void RefreshCards()
+        {
+            RefreshHint();
+            MapSpot s = Spot;
+            MapNote n = Note;
+            MapCable c = Cable;
+            bool busy = Canvas.Busy;
+            bool cable = Canvas.Tool == MapTool.Cable || !busy && c != null, text = Canvas.Tool == MapTool.Text || !busy && n != null;
+            Look(toolCable, Canvas.Tool == MapTool.Cable);
+            Look(toolText, Canvas.Tool == MapTool.Text);
+            style.Visible = cable || text;
+            if (style.Visible)
+            {
+                filling = true;
+                Settings set = Store.Settings;
+                kinds.Visible = cableColors.Visible = cable;
+                textSize.Visible = textColors.Visible = text;
+                kinds.SelectValue(busy || c == null ? set.MapCableKind : c.Kind);
+                cableColors.Value = busy || c == null ? set.MapCableColor : c.Color;
+                textSize.SelectedIndex = busy || n == null ? set.MapTextSize : n.Size;
+                textColors.Value = busy || n == null ? set.MapTextColor : n.Color;
+                textColors.Auto = Maps.Current.Back == "picture" ? Theme.Charcoal : Theme.P.Text;
+                styleEdit.Visible = !busy && text;
+                styleRemove.Visible = !busy;
+                filling = false;
+            }
+            group.Visible = !busy && s != null && s.IsFolder;
+            if (group.Visible)
+            {
+                groupName.Text = s.Title;
+                List<Host> inside = s.Hosts;
+                inside.Sort(delegate(Host a, Host b) { return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase); });
+                GroupList.SetItems(inside, GroupList.SelectedItem);
+            }
+            RefreshSpot();
             Lay();
+        }
+
+        private static void Look(Btn b, bool on)
+        {
+            b.Kind = on ? BtnKind.Secondary : BtnKind.Ghost;
+            b.Invalidate();
+        }
+
+        private void Restyle()
+        {
+            Settings set = Store.Settings;
+            MapNote n = Note;
+            MapCable c = Cable;
+            if (Canvas.Tool == MapTool.Cable || !Canvas.Busy && c != null)
+            {
+                set.MapCableKind = kinds.Value as string;
+                set.MapCableColor = cableColors.Value;
+                if (!Canvas.Busy) { c.Kind = set.MapCableKind; c.Color = set.MapCableColor; Maps.Save(); }
+            }
+            else
+            {
+                set.MapTextSize = textSize.SelectedIndex;
+                set.MapTextColor = textColors.Value;
+                if (!Canvas.Busy && n != null) { n.Size = set.MapTextSize; n.Color = set.MapTextColor; Maps.Save(); }
+            }
+            Store.SaveSettings();
+            Canvas.Invalidate();
+            PlaceCards();
+        }
+
+        private void Toggle(MapTool tool)
+        {
+            if (Canvas.Tool == tool) Canvas.Stop();
+            else Canvas.StartTool(tool, null);
+        }
+
+        private void NewText(PointF at)
+        {
+            string text = Dialogs.Input(main, L.T("mapText"), L.T("mapTextLabel"), "", "text_fields");
+            if (string.IsNullOrEmpty(text)) return;
+            AddText(text, at);
+        }
+
+        public void AddText(string text, PointF at)
+        {
+            MapNote n = new MapNote { Text = text, X = at.X, Y = at.Y, Color = Store.Settings.MapTextColor, Size = Store.Settings.MapTextSize };
+            Maps.Current.Notes.Add(n);
+            Maps.Save();
+            Canvas.Stop();
+            Canvas.Choose(n.Id);
+        }
+
+        private void EditText(MapNote n)
+        {
+            if (n == null) return;
+            string text = Dialogs.Input(main, L.T("mapEditText"), L.T("mapTextLabel"), n.Text, "text_fields");
+            if (string.IsNullOrEmpty(text)) return;
+            n.Text = text;
+            Maps.Save();
+            Canvas.Invalidate();
+            PlaceCards();
         }
 
         private void RefreshSpot()
         {
             int n = Canvas.Selected.Count;
             Host h = One;
-            spot.Visible = n > 0 && Canvas.Placing.Count == 0;
-            if (n == 0) return;
+            spot.Visible = !Canvas.Busy && (h != null || n > 1);
+            if (!spot.Visible) return;
             spotOpen.Visible = spotEdit.Visible = h != null;
             spotName.Text = h != null ? h.Name : L.F("mapSelected", n);
             if (h != null)
             {
-                Session s = Sessions.For(h.Id);
-                bool open = s != null && s.State != SessionState.Closed;
-                string text = L.T(open ? h.IsRdp ? "openSwitch" : "openTerminal" : "connect");
+                string text = OpenText(h);
                 if (spotOpen.Text != text) spotOpen.SetText(text);
-                Reach r = MapCheck.Of(h);
-                long ms = MapCheck.DelayOf(h);
-                spotState.Text = h.Kind == "demo" ? L.T("mapLab") : h.Target + ", " + (r == Reach.Up ? ms >= 0 ? L.F("mapUpMs", ms) : L.T("mapUpOne") : L.T(r == Reach.Down ? "mapDownOne" : r == Reach.None ? "mapNone" : "mapNotChecked"));
-                spotState.ForeColor = r == Reach.Down ? Theme.P.Danger : Theme.P.Muted;
+                spotState.Text = StateText(h);
+                spotState.ForeColor = MapCheck.Of(h) == Reach.Down ? Theme.P.Danger : Theme.P.Muted;
             }
             else { spotState.Text = L.T("mapSelectedText"); spotState.ForeColor = Theme.P.Muted; }
-            PlaceSpot();
+            PlaceCards();
         }
 
-        private void PlaceSpot()
+        private static string OpenText(Host h)
         {
-            if (!spot.Visible) return;
-            Host one = One;
-            int buttons = one == null ? spotRemove.Width : spotOpen.Width + spotEdit.Width + spotRemove.Width + D(8);
-            int text = Math.Max(Ui.Measure(spotName.Text, spotName.Font).Width, Ui.Measure(spotState.Text, spotState.Font).Width) + D(8);
-            int room = Math.Min(D(520), Canvas.Width - D(24));
-            bool wide = room - buttons - D(44) >= D(150);
-            int w = wide ? Math.Min(room, text + buttons + D(44)) : room, h = D(wide ? 62 : 102);
+            Session s = Sessions.For(h.Id);
+            bool open = s != null && s.State != SessionState.Closed;
+            return L.T(open ? h.IsRdp ? "openSwitch" : "openTerminal" : "connect");
+        }
+
+        private static string StateText(Host h)
+        {
+            if (h.Kind == "demo") return L.T("mapLab");
+            Reach r = MapCheck.Of(h);
+            long ms = MapCheck.DelayOf(h);
+            return r == Reach.Down ? h.Target + ", " + L.T("mapDownOne") : r == Reach.Up ? h.Target + ", " + (ms >= 0 ? L.F("mapUpMs", ms) : L.T("mapUpOne")) : h.Target;
+        }
+
+        private void PaintInside(Graphics g, Rectangle r, object item, bool sel, bool hover)
+        {
+            Palette p = Theme.P;
+            Host h = (Host)item;
+            ItemList.Row(g, r, sel, hover);
+            Reach state = MapCheck.Of(h);
+            Icons.Draw(g, SwitchesPage.KindIcon(h), new RectangleF(r.X + D(12), r.Y, D(20), r.Height), MapCanvas.ColorOf(state), 18 * Ui.Sc, false);
+            int x = r.X + D(42), w = r.Right - x - D(40);
+            Ui.Text(g, h.Name, Fonts.Strong(13f * Ui.Sc), new Rectangle(x, r.Y + D(4), w, D(19)), p.Text, Ui.Left);
+            Ui.Text(g, StateText(h), Fonts.Body(12f * Ui.Sc), new Rectangle(x, r.Y + D(22), w, D(18)), state == Reach.Down ? p.Danger : p.Muted, Ui.Left);
+            Icons.Draw(g, "play_arrow", new RectangleF(r.Right - D(34), r.Y, D(22), r.Height), p.Orange, 20 * Ui.Sc, true);
+        }
+
+        private Rectangle DockAt(int w, int h, Point avoid)
+        {
             Rectangle at = new Rectangle((Canvas.Width - w) / 2, Canvas.Height - h - D(12), w, h);
-            MapSpot s = one == null ? null : Maps.Current.Find(one.Id);
-            if (s != null)
+            Rectangle marker = new Rectangle(avoid, Size.Empty);
+            marker.Inflate(D(60), Canvas.Radius + D(30));
+            if (avoid.X >= 0 && marker.IntersectsWith(at)) at.Y = hint.Visible ? hint.Bottom + D(8) : D(12);
+            return at;
+        }
+
+        private void PlaceCards()
+        {
+            Point none = new Point(-1, -1);
+            int room = Math.Min(D(560), Canvas.Width - D(24));
+            if (spot.Visible)
             {
-                Rectangle marker = new Rectangle(Canvas.At(s), Size.Empty);
-                marker.Inflate(D(60), Canvas.Radius + D(30));
-                if (marker.IntersectsWith(at)) at.Y = D(12);
+                Host one = One;
+                int buttons = one == null ? spotRemove.Width : spotOpen.Width + spotEdit.Width + spotRemove.Width + D(8);
+                int text = Math.Max(Ui.Measure(spotName.Text, spotName.Font).Width, Ui.Measure(spotState.Text, spotState.Font).Width) + D(8);
+                bool wide = room - buttons - D(44) >= D(150);
+                int w = wide ? Math.Min(room, text + buttons + D(44)) : room, h = D(wide ? 62 : 102);
+                spot.Bounds = DockAt(w, h, one == null ? none : Canvas.At(Spot));
+                int tw = wide ? w - buttons - D(44) : w - D(32);
+                spotName.Bounds = new Rectangle(D(16), D(10), tw, D(21));
+                spotState.Bounds = new Rectangle(D(16), D(31), tw, D(20));
+                int x = wide ? w - buttons - D(12) : D(14), y = wide ? (h - spotRemove.Height) / 2 : D(58);
+                if (one != null)
+                {
+                    spotOpen.Location = new Point(x, y);
+                    spotEdit.Location = new Point(spotOpen.Right + D(6), y);
+                    x = spotEdit.Right + D(2);
+                }
+                spotRemove.Location = new Point(x, y);
+                spot.Invalidate();
             }
-            spot.Bounds = at;
-            int tw = wide ? w - buttons - D(44) : w - D(32);
-            spotName.Bounds = new Rectangle(D(16), D(10), tw, D(21));
-            spotState.Bounds = new Rectangle(D(16), D(31), tw, D(20));
-            int x = wide ? w - buttons - D(12) : D(14), y = wide ? (h - spotRemove.Height) / 2 : D(58);
-            if (one != null)
+            if (style.Visible)
             {
-                spotOpen.Location = new Point(x, y);
-                spotEdit.Location = new Point(spotOpen.Right + D(6), y);
-                x = spotEdit.Right + D(2);
+                bool cable = kinds.Visible;
+                Control first = cable ? (Control)kinds : textSize, second = cable ? cableColors : textColors;
+                kinds.Size = new Size(D(190), D(38));
+                int buttons = (styleEdit.Visible ? styleEdit.Width : 0) + (styleRemove.Visible ? styleRemove.Width : 0);
+                int all = first.Width + second.Width + buttons + D(12 + 14 + 12) + (buttons > 0 ? D(10) : 0);
+                bool wide = all <= room;
+                int w = wide ? all : Math.Max(first.Width + buttons + D(34), second.Width + D(24)), h = D(wide ? 58 : 100);
+                Point avoid = Canvas.Busy ? none : Cable != null ? Canvas.MiddleOf(Cable) : Note != null ? Canvas.MiddleOf(Note) : none;
+                style.Bounds = DockAt(w, h, avoid);
+                int row = D(58);
+                first.Location = new Point(D(12), (row - first.Height) / 2);
+                second.Location = wide ? new Point(first.Right + D(14), (row - second.Height) / 2) : new Point(D(12), D(56));
+                int x = w - D(10);
+                if (styleRemove.Visible) { x -= styleRemove.Width; styleRemove.Location = new Point(x, (row - styleRemove.Height) / 2); }
+                if (styleEdit.Visible) { x -= styleEdit.Width; styleEdit.Location = new Point(x, (row - styleEdit.Height) / 2); }
+                style.Invalidate();
             }
-            spotRemove.Location = new Point(x, y);
-            spot.Invalidate();
+            if (group.Visible)
+            {
+                int w = Math.Min(D(280), Canvas.Width - D(84)), most = Canvas.Height - D(24) - D(60);
+                int rows = GroupList.Items.Count == 0 ? D(96) : Math.Min(most, GroupList.Total + D(2));
+                MapSpot s = Spot;
+                Point c = Canvas.At(s);
+                int gap = Math.Max(Canvas.Radius + D(16), Math.Min(D(170), Ui.Measure(s.Title + " (" + GroupList.Items.Count + ")", Fonts.Strong(12.5f * Ui.Sc)).Width + D(14)) / 2 + D(8)), x = c.X + gap + w + D(12) <= Canvas.Width || c.X < Canvas.Width / 2 ? c.X + gap : c.X - gap - w;
+                int h = rows + D(60);
+                group.Bounds = new Rectangle(Math.Max(D(64), Math.Min(Canvas.Width - w - D(12), x)), Math.Max(D(12), Math.Min(Canvas.Height - h - D(12), c.Y - D(40))), w, h);
+                groupName.Bounds = new Rectangle(D(18), D(8), w - D(70), D(36));
+                groupRemove.Location = new Point(w - groupRemove.Width - D(10), D(10));
+                GroupList.Bounds = new Rectangle(D(6), D(48), w - D(12), rows);
+                group.Invalidate();
+            }
+            strip.Invalidate();
+            if (hint.Visible) hint.Invalidate();
         }
 
         private int AddLevel(List<object> items, string parent, int depth, string q)
@@ -13616,38 +14145,32 @@ namespace Switchsmith
             List.SetItems(items, null);
         }
 
-        private static List<Host> Inside(string path)
-        {
-            return Store.Hosts.FindAll(delegate(Host h) { return Store.Inside(h.Group, path); });
-        }
-
         private void PaintRow(Graphics g, Rectangle r, object item, bool sel, bool hover)
         {
             Palette p = Theme.P;
             FolderRow f = item as FolderRow;
             Host h = item as Host;
-            ItemList.Row(g, r, h != null && Canvas.Selected.Contains(h.Id), hover);
+            MapSpot spotted = SpotOf(item), around = h != null && spotted == null ? Maps.Current.GroupOf(h) : null;
+            ItemList.Row(g, r, spotted != null && Canvas.Selected.Contains(spotted.Id), hover);
             if (f != null)
             {
                 int x = r.X + D(12) + Math.Min(f.Depth, 6) * D(14);
                 Icons.Draw(g, f.Open ? "expand_more" : "chevron_right", new RectangleF(x, r.Y, D(18), r.Height), p.Muted, 17 * Ui.Sc, false);
                 Icons.Draw(g, f.Open ? "folder_open" : "folder", new RectangleF(x + D(19), r.Y, D(20), r.Height), p.Teal, 18 * Ui.Sc, true);
-                int on = 0;
-                List<Host> all = Inside(f.Path);
-                foreach (Host i in all) if (Maps.Current.Find(i.Id) != null) on++;
-                string n = on + "/" + all.Count;
+                string n = Maps.Inside(f.Path).Count.ToString();
                 Font small = Fonts.Body(12f * Ui.Sc);
                 int nw = Ui.Measure(n, small).Width;
-                Ui.Text(g, Store.LeafOf(f.Path), Fonts.Strong(13.5f * Ui.Sc), new Rectangle(x + D(46), r.Y, r.Right - x - D(46) - nw - D(26), r.Height), p.Text, Ui.Left);
-                Ui.Text(g, n, small, new Rectangle(r.Right - D(16) - nw, r.Y, nw + D(2), r.Height), p.Muted, Ui.Left);
+                Ui.Text(g, Store.LeafOf(f.Path), Fonts.Strong(13.5f * Ui.Sc), new Rectangle(x + D(46), r.Y, r.Right - x - D(46) - nw - D(54), r.Height), p.Text, Ui.Left);
+                if (spotted != null || hover) Icons.Draw(g, spotted != null ? "check" : "add", new RectangleF(r.Right - D(36), r.Y, D(20), r.Height), spotted != null ? p.Muted : p.Orange, 18 * Ui.Sc, false);
+                Ui.Text(g, n, small, new Rectangle(r.Right - D(44) - nw, r.Y, nw + D(2), r.Height), p.Muted, Ui.Left);
                 return;
             }
-            bool placed = Maps.Current.Find(h.Id) != null;
+            bool placed = spotted != null || around != null;
             int depth = h.Group.Length == 0 ? 0 : Math.Min(h.Group.Split('/').Length, 7);
             int ix = r.X + D(14) + depth * D(14) + (depth > 0 ? D(3) : 0);
             Icons.Draw(g, SwitchesPage.KindIcon(h), new RectangleF(ix, r.Y, D(20), r.Height), placed ? MapCanvas.ColorOf(MapCheck.Of(h)) : p.Muted, 18 * Ui.Sc, false);
             Ui.Text(g, h.Name, Fonts.Strong(13.5f * Ui.Sc), new Rectangle(ix + D(29), r.Y, r.Right - ix - D(29) - D(44), r.Height), placed ? p.Text : p.Muted, Ui.Left);
-            if (placed || hover) Icons.Draw(g, placed ? "check" : "add", new RectangleF(r.Right - D(36), r.Y, D(20), r.Height), placed ? p.Muted : p.Orange, 18 * Ui.Sc, false);
+            if (placed || hover) Icons.Draw(g, around != null ? "folder" : placed ? "check" : "add", new RectangleF(r.Right - D(36), r.Y, D(20), r.Height), placed ? p.Muted : p.Orange, 18 * Ui.Sc, false);
         }
 
         private void Clicked(object item, Point pt)
@@ -13663,28 +14186,53 @@ namespace Switchsmith
                     return;
                 }
             }
-            List<Host> all = f != null ? Inside(f.Path) : new List<Host> { (Host)item };
-            List<Host> free = all.FindAll(delegate(Host h) { return Maps.Current.Find(h.Id) == null; });
-            if (free.Count > 0) { Canvas.StartPlacing(free); return; }
-            Canvas.StopPlacing();
-            Canvas.Choose(all.ConvertAll(delegate(Host h) { return h.Id; }));
-            if (all.Count == 1) Canvas.Reveal(all[0].Id);
+            Show(item);
+        }
+
+        private void Show(object item)
+        {
+            MapSpot s = SpotOf(item);
+            Host h = item as Host;
+            MapSpot around = s == null && h != null ? Maps.Current.GroupOf(h) : null;
+            if (s == null && around == null) { Canvas.StartPlacing(Thing(item)); return; }
+            Canvas.Stop();
+            GroupList.SelectItem(null);
+            Canvas.Choose((s ?? around).Id);
+            if (around != null) GroupList.SelectItem(h);
+            Canvas.FlyTo(s ?? around);
+        }
+
+        private void ListMenu(object item, Point pt)
+        {
+            MapSpot s = SpotOf(item);
+            Host h = item as Host;
+            ContextMenuStrip m = ThemedMenu.Make();
+            if (s != null || h != null && Maps.Current.GroupOf(h) != null) ThemedMenu.Item(m, L.T("mapShow"), "map", delegate { Show(item); });
+            if (s == null) ThemedMenu.Item(m, L.T("mapAdd"), "add", delegate { Canvas.StartPlacing(Thing(item)); });
+            else ThemedMenu.Item(m, L.T("mapRemove"), "delete", delegate { Remove(new List<string> { s.Id }); });
+            m.Closed += delegate { BeginInvoke((Action)m.Dispose); };
+            m.Show(List, pt);
         }
 
         private void DraggedOut(object item, Point screen, bool dropped)
         {
-            FolderRow f = item as FolderRow;
-            if (Canvas.Placing.Count == 0)
+            if (Canvas.Placing == null)
             {
-                List<Host> free = (f != null ? Inside(f.Path) : new List<Host> { (Host)item }).FindAll(delegate(Host h) { return Maps.Current.Find(h.Id) == null; });
-                if (free.Count == 0) return;
-                Canvas.StartPlacing(free);
+                if (SpotOf(item) != null) return;
+                Canvas.StartPlacing(Thing(item));
             }
             Point p = Canvas.PointToClient(screen);
             bool over = Canvas.ClientRectangle.Contains(p);
             Canvas.Ghost(over ? p : new Point(-1, -1));
             if (dropped && over) Canvas.PlaceAt(p);
-            if (dropped) Canvas.StopPlacing();
+            if (dropped) Canvas.Stop();
+        }
+
+        private void OpenItem(object item)
+        {
+            MapSpot s = item as MapSpot;
+            if (item is MapNote) EditText((MapNote)item);
+            else if (s != null && !s.IsFolder) Open(Store.FindHost(s.Host));
         }
 
         private void Open(Host h)
@@ -13696,33 +14244,67 @@ namespace Switchsmith
 
         private void Edit(Host h) { if (h != null) main.Switches.EditHost(h); }
 
-        private void RemoveSelected()
+        private void RemoveSelected() { Remove(new List<string>(Canvas.Selected)); }
+
+        private void Remove(List<string> ids)
         {
-            if (Canvas.Selected.Count == 0) return;
-            HashSet<string> gone = new HashSet<string>(Canvas.Selected);
-            Maps.Current.Spots.RemoveAll(delegate(MapSpot s) { return gone.Contains(s.Host); });
+            if (ids.Count == 0) return;
+            Maps.Current.Remove(ids);
             Maps.Save();
-            Canvas.Choose(new string[0]);
+            Canvas.Choose();
             RefreshAll();
         }
 
-        private void SpotMenu(Host h, Point pt)
+        private void HostMenu(Host h, Control over, Point pt)
         {
             ContextMenuStrip m = ThemedMenu.Make();
-            if (h != null && Canvas.Selected.Count < 2)
+            ThemedMenu.Item(m, OpenText(h), "play_arrow", delegate { Open(h); });
+            ThemedMenu.Item(m, L.T("edit"), "edit", delegate { Edit(h); });
+            m.Closed += delegate { BeginInvoke((Action)m.Dispose); };
+            m.Show(over, pt);
+        }
+
+        private void SpotMenu(object item, Point pt)
+        {
+            ContextMenuStrip m = ThemedMenu.Make();
+            MapSpot s = item as MapSpot;
+            MapNote n = item as MapNote;
+            Host h = s == null || s.IsFolder ? null : Store.FindHost(s.Host);
+            bool one = Canvas.Selected.Count < 2;
+            if (h != null && one)
             {
-                ThemedMenu.Item(m, spotOpen.Text, "play_arrow", delegate { Open(h); });
+                ThemedMenu.Item(m, OpenText(h), "play_arrow", delegate { Open(h); });
                 ThemedMenu.Item(m, L.T("edit"), "edit", delegate { Edit(h); });
-                m.Items.Add(new ToolStripSeparator());
             }
-            if (h != null) ThemedMenu.Item(m, L.T("mapRemove"), "delete", delegate { RemoveSelected(); });
+            if (n != null && one) ThemedMenu.Item(m, L.T("mapEditText"), "edit", delegate { EditText(n); });
+            if (s != null && one) ThemedMenu.Item(m, L.T("mapCableFrom"), "cable", delegate { Canvas.StartTool(MapTool.Cable, s); });
+            if (item != null)
+            {
+                if (one && !(item is MapCable)) m.Items.Add(new ToolStripSeparator());
+                ThemedMenu.Item(m, L.T("mapRemove"), "delete", delegate { RemoveSelected(); });
+            }
             else
             {
+                PointF at = Canvas.ToMap(pt);
+                ThemedMenu.Item(m, L.T("mapCable"), "cable", delegate { Canvas.StartTool(MapTool.Cable, null); });
+                ThemedMenu.Item(m, L.T("mapText"), "text_fields", delegate { NewText(new PointF((float)SiteMap.Clamp(at.X), (float)SiteMap.Clamp(at.Y))); });
+                m.Items.Add(new ToolStripSeparator());
                 ThemedMenu.Item(m, L.T("mapPicture"), "image", delegate { ChoosePicture(); });
                 ThemedMenu.Item(m, L.T("mapFit"), "fit_screen", delegate { Canvas.Fit(); });
             }
             m.Closed += delegate { BeginInvoke((Action)m.Dispose); };
             m.Show(Canvas, pt);
+        }
+
+        private static int BackIndex { get { return Maps.Current.Back == "grid" ? 1 : Maps.Current.Back == "picture" ? 2 : 0; } }
+
+        private void UseBack(int i)
+        {
+            SiteMap m = Maps.Current;
+            if (i == 2 && m.Picture.Length == 0) { ChoosePicture(); backs.SelectedIndex = BackIndex; return; }
+            m.Back = i == 1 ? "grid" : i == 2 ? "picture" : "plan";
+            Maps.Save();
+            Open(m);
         }
 
         private void MapMenu()
@@ -13826,20 +14408,20 @@ namespace Switchsmith
             }
         }
 
-        private void CheckSoon() { if (Store.Settings.MapAuto) CheckNow(); }
+        private void CheckSoon() { if (Store.Settings.MapPing) CheckNow(); }
 
         public void CheckNow()
         {
             MapCheck.Start(Placed, Store.Settings.MapWait, Store.Settings.MapPort, delegate
             {
-                Sessions.Post(delegate { if (IsDisposed) return; RefreshState(); RefreshSpot(); Canvas.Invalidate(); List.Invalidate(); });
+                Sessions.Post(delegate { if (IsDisposed) return; RefreshState(); RefreshSpot(); Canvas.Invalidate(); List.Invalidate(); GroupList.Invalidate(); });
             });
             RefreshState();
         }
 
         private void Tick()
         {
-            if (!Visible || Parent == null || main.WindowState == FormWindowState.Minimized || !Store.Settings.MapAuto) return;
+            if (!Visible || Parent == null || main.WindowState == FormWindowState.Minimized || !Store.Settings.MapPing) return;
             if ((DateTime.Now - MapCheck.Last).TotalSeconds >= Store.Settings.MapEvery) CheckNow();
         }
 
@@ -13850,23 +14432,25 @@ namespace Switchsmith
             int w = D(300) - D(40), y = 0;
             y = Head(c, L.T("mapBackground"), y, w);
             Btn choose = new Btn(L.T("mapPicture"), "image", BtnKind.Secondary, delegate { ChoosePicture(); }).Small();
-            choose.Location = new Point(0, y);
+            backs = new Segmented(new[] { L.T("mapBackPlan"), L.T("mapBackGrid"), L.T("mapBackPicture") }, BackIndex);
+            backs.Stretch = true;
+            backs.Bounds = new Rectangle(0, y, w, backs.Height);
+            backs.Changed += delegate { UseBack(backs.SelectedIndex); };
+            c.Controls.Add(backs);
+            choose.Location = new Point(0, backs.Bottom + D(10));
             c.Controls.Add(choose);
-            y = choose.Bottom + D(8);
-            dropPicture.Location = new Point(0, y);
-            c.Controls.Add(dropPicture);
-            y = dropPicture.Bottom + D(22);
+            y = choose.Bottom + D(22);
             y = Head(c, L.T("mapMarkers"), y, w);
             y = Pick(c, L.T("mapSize"), new[] { L.T("mapSmall"), L.T("mapMedium"), L.T("mapLarge") }, s.MapSize, y, w, delegate(int i) { s.MapSize = i; });
             y = Flip(c, L.T("mapNames"), null, s.MapNames, y, w, delegate(bool v) { s.MapNames = v; });
             y = Flip(c, L.T("mapAddresses"), null, s.MapAddress, y, w, delegate(bool v) { s.MapAddress = v; });
             y = Flip(c, L.T("mapLock"), L.T("mapLockHint"), s.MapLock, y, w, delegate(bool v) { s.MapLock = v; }) + D(10);
             y = Head(c, L.T("mapPing"), y, w);
-            y = Flip(c, L.T("mapAuto"), L.T("mapAutoHint"), s.MapAuto, y, w, delegate(bool v) { s.MapAuto = v; if (v) CheckNow(); });
+            y = Flip(c, L.T("mapAuto"), L.T("mapAutoHint"), s.MapPing, y, w, delegate(bool v) { s.MapPing = v; if (v) CheckNow(); });
             int[] every = { 10, 30, 60, 300 }, wait = { 500, 1000, 3000 };
             y = Pick(c, L.T("mapEvery"), new[] { "10 s", "30 s", "1 min", "5 min" }, Math.Max(0, Array.IndexOf(every, s.MapEvery)), y, w, delegate(int i) { s.MapEvery = every[i]; });
             y = Pick(c, L.T("mapWait"), new[] { "0.5 s", "1 s", "3 s" }, Math.Max(0, Array.IndexOf(wait, s.MapWait)), y, w, delegate(int i) { s.MapWait = wait[i]; });
-            y = Flip(c, L.T("mapPort"), L.T("mapPortHint"), s.MapPort, y, w, delegate(bool v) { s.MapPort = v; CheckNow(); });
+            y = Flip(c, L.T("mapPort"), L.T("mapPortHint"), s.MapPort, y, w, delegate(bool v) { s.MapPort = v; CheckSoon(); });
             options.SetContentHeight(y);
         }
 
@@ -13882,7 +14466,7 @@ namespace Switchsmith
         {
             Toggle t = new Toggle(value);
             t.Location = new Point(w - t.Width, y);
-            t.Changed += delegate { set(t.Checked); Store.SaveSettings(); Canvas.Invalidate(); PlaceSpot(); };
+            t.Changed += delegate { set(t.Checked); Store.SaveSettings(); Canvas.Invalidate(); PlaceCards(); };
             c.Controls.Add(t);
             Label l = Ui.Label(text, Fonts.Strong(13.5f * Ui.Sc), Theme.P.Text);
             l.AutoSize = false;
@@ -13909,7 +14493,7 @@ namespace Switchsmith
             Segmented s = new Segmented(items, at);
             s.Stretch = true;
             s.Bounds = new Rectangle(0, y + D(24), w, s.Height);
-            s.Changed += delegate { set(s.SelectedIndex); Store.SaveSettings(); Canvas.Invalidate(); PlaceSpot(); };
+            s.Changed += delegate { set(s.SelectedIndex); Store.SaveSettings(); Canvas.Invalidate(); PlaceCards(); };
             c.Controls.Add(s);
             return s.Bottom + D(16);
         }
@@ -13928,7 +14512,7 @@ namespace Switchsmith
 
         private void Lay()
         {
-            if (options == null || empty == null || Width < 100) return;
+            if (options == null || Width < 100) return;
             int m = D(18), side = D(264), bar = D(40), y = D(18);
             search.Bounds = new Rectangle(m, y, side, bar);
             List.Bounds = new Rectangle(m, y + bar + D(12), side, Height - y - bar - D(12) - m);
@@ -13952,21 +14536,24 @@ namespace Switchsmith
             panel.Bounds = new Rectangle(right - D(300), top, D(300), Height - top - m);
             options.Bounds = new Rectangle(D(20), D(58), D(300) - D(26), Math.Max(10, panel.Height - D(58) - D(14)));
             frame.Bounds = new Rectangle(x, top, right - x - (tuning ? pw + D(14) : 0), Height - top - m);
-            empty.Bounds = new Rectangle(D(10), D(10), frame.Width - D(20), frame.Height - D(20));
             Rectangle inner = new Rectangle(1, 1, frame.Width - 3, frame.Height - 3);
             if (Canvas.Bounds != inner)
             {
                 Canvas.Bounds = inner;
                 using (System.Drawing.Drawing2D.GraphicsPath p = Icons.Rounded(new RectangleF(0, 0, inner.Width, inner.Height), 13 * Ui.Sc)) Canvas.Region = new Region(p);
             }
+            int bw = toolCable.Width, by = D(6);
+            foreach (Btn b in new[] { toolCable, toolText, toolPicture }) { b.Location = new Point(D(5), by); by = b.Bottom + D(2); }
+            strip.Bounds = new Rectangle(D(12), D(12), bw + D(11), by + D(5));
             if (hint.Visible)
             {
-                int hw = Math.Min(Canvas.Width - D(24), Ui.Measure(hintText.Text, hintText.Font).Width + D(82));
-                hint.Bounds = new Rectangle((Canvas.Width - hw) / 2, D(12), hw, D(46));
-                hintText.Bounds = new Rectangle(D(18), D(6), hw - D(66), D(34));
+                int stop = hintStop.Visible ? D(46) : 0, left = strip.Right + D(8);
+                int hw = Math.Min(Canvas.Width - left - D(12), Ui.Measure(hintText.Text, hintText.Font).Width + D(40) + stop);
+                hint.Bounds = new Rectangle(Math.Max(left, (Canvas.Width - hw) / 2), D(12), hw, D(46));
+                hintText.Bounds = new Rectangle(D(18), D(6), hw - D(20) - stop, D(34));
                 hintStop.Location = new Point(hw - hintStop.Width - D(8), (D(46) - hintStop.Height) / 2);
             }
-            PlaceSpot();
+            PlaceCards();
         }
     }
 }
@@ -14014,6 +14601,30 @@ namespace Switchsmith
             Mouse(c, 0x202, to.X, to.Y, 0);
         }
 
+        private static ToolStrip OpenMenu()
+        {
+            return menuShown != null && !menuShown.IsDisposed && menuShown.Visible ? menuShown : null;
+        }
+
+        private static ToolStrip menuShown;
+
+        private static string MenuText()
+        {
+            ToolStrip m = OpenMenu();
+            if (m == null) return "no menu";
+            List<string> l = new List<string>();
+            foreach (ToolStripItem i in m.Items) if (!(i is ToolStripSeparator)) l.Add(i.Text);
+            return string.Join("|", l.ToArray());
+        }
+
+        private static void MenuClick(int at)
+        {
+            ToolStrip m = OpenMenu();
+            ToolStripItem i = m.Items[at];
+            ((ContextMenuStrip)m).Close();
+            i.PerformClick();
+        }
+
         private static int ListY(ItemList l, Predicate<object> which)
         {
             int y = 0;
@@ -14034,86 +14645,125 @@ namespace Switchsmith
                 Store.Hosts.Add(h);
             }
             Store.SaveHosts();
+            ThemedMenu.Made = delegate(ContextMenuStrip x) { menuShown = x; };
             f.SelectTab(5);
             Pump(300);
             MapPage page = f.Map;
             MapCanvas c = page.Canvas;
-            Say(!c.Visible && page.Visible, "an empty map explains what to do");
-            Shot(f, Path.Combine(dir, "map-0-empty.png"));
-            page.UsePicture(Plan(dir));
-            Pump(200);
-            Say(c.Visible && c.World.Width == 1800, "the background is shown");
+            Predicate<object> core1 = delegate(object o) { return o is Host && ((Host)o).Name == "SW-CORE-01"; }, floor = delegate(object o) { return o is Host && ((Host)o).Name == "SW-FLOOR1-A"; };
+            Predicate<object> office = delegate(object o) { return o is FolderRow && ((FolderRow)o).Path == "Head office"; }, ware = delegate(object o) { return o is FolderRow && ((FolderRow)o).Path == "Warehouse"; };
             SiteMap m = Maps.Current;
+            Host core = Store.Hosts[0], pc = Store.Hosts[5], lab = Store.Hosts[6];
             Point centre = new Point(c.Width / 2, c.Height / 2);
+            Say(c.Visible && m.Back == "plan", "a new map shows the floor plan");
+            Pump(300);
+            Shot(f, Path.Combine(dir, "map-0-start.png"));
 
-            Click(page.List, Ui.D(120), ListY(page.List, delegate(object o) { return o is Host && ((Host)o).Name == "SW-CORE-01"; }));
+            Click(page.List, Ui.D(120), ListY(page.List, core1));
             Pump(100);
-            Say(c.Placing.Count == 1, "a click on a connection starts placing it");
-            Mouse(c, 0x200, centre.X, centre.Y, 0);
-            Pump(100);
-            Shot(f, Path.Combine(dir, "map-1-placing.png"));
-            Click(c, c.Width * 82 / 100, c.Height * 30 / 100);
-            Pump(200);
-            Host core = Store.Hosts[0];
-            Say(m.Find(core.Id) != null && c.Placing.Count == 0 && c.Selected.Contains(core.Id), "a click on the map places it");
-
-            FolderRow head = (FolderRow)page.List.Items.Find(delegate(object o) { return o is FolderRow && ((FolderRow)o).Path == "Head office"; });
-            Click(page.List, Ui.D(120), ListY(page.List, delegate(object o) { return o == head; }));
-            Pump(100);
-            Say(c.Placing.Count == 3, "a click on a folder places all of it");
+            Say(c.Placing == core, "a click on a connection starts placing it");
+            Click(c, c.Width * 83 / 100, c.Height * 22 / 100);
+            Pump(150);
+            Say(m.Find(core.Id) != null && !c.Busy && c.Selected.Contains(m.Find(core.Id).Id), "a click on the map places it");
+            Click(page.List, Ui.D(120), ListY(page.List, office));
             Mouse(c, 0x200, centre.X, centre.Y, 0);
             Pump(60);
-            Shot(f, Path.Combine(dir, "map-2-folder.png"));
-            Click(c, c.Width * 30 / 100, c.Height * 27 / 100);
+            Shot(f, Path.Combine(dir, "map-1-placing.png"));
+            Click(c, c.Width * 25 / 100, c.Height * 28 / 100);
             Pump(200);
-            Say(m.Spots.Count == 4 && c.Selected.Count == 3, "the folder is on the map");
+            MapSpot group = m.FindFolder("Head office");
+            Say(group != null && m.Spots.Count == 2 && page.GroupList.Visible && page.GroupList.Items.Count == 3, "a folder is one marker that shows its connections");
+            Shot(f, Path.Combine(dir, "map-2-group.png"));
+            Point to = page.List.PointToClient(c.PointToScreen(new Point(c.Width * 45 / 100, c.Height * 80 / 100)));
+            Drag(page.List, new Point(Ui.D(120), ListY(page.List, ware)), to);
+            Pump(200);
+            MapSpot depot = m.FindFolder("Warehouse");
+            Say(depot != null && m.Spots.Count == 3 && !c.Busy, "a folder can be dragged from the list");
+            Say(MapCheck.Of(core) == Reach.Unknown && !MapCheck.Running && MapCheck.Last == DateTime.MinValue, "nothing is pinged by default");
 
-            int wy = ListY(page.List, delegate(object o) { return o is FolderRow && ((FolderRow)o).Path == "Warehouse"; });
-            Point to = page.List.PointToClient(c.PointToScreen(new Point(c.Width * 36 / 100, c.Height * 78 / 100)));
-            Drag(page.List, new Point(Ui.D(120), wy), to);
-            Pump(200);
-            Say(m.Spots.Count == 6 && c.Placing.Count == 0, "a folder can be dragged from the list, " + m.Spots.Count);
-            Click(page.List, Ui.D(26), wy);
+            c.StartTool(MapTool.Cable, null);
+            Store.Settings.MapCableKind = "fiber";
+            Point a = c.At(m.Find(core.Id)), b = c.At(group), d = c.At(depot);
+            Click(c, a.X, a.Y);
+            Mouse(c, 0x200, centre.X, centre.Y, 0);
             Pump(80);
-            Say(c.Placing.Count == 0 && !page.List.Items.Exists(delegate(object o) { return o is Host && ((Host)o).Name == "SW-LAB"; }), "the arrow closes a folder in the list");
-            Click(page.List, Ui.D(26), wy);
-
-            MapSpot spot = m.Find(core.Id);
-            Point at = c.At(spot);
-            Drag(c, at, new Point(at.X - Ui.D(60), at.Y + Ui.D(50)));
+            Shot(f, Path.Combine(dir, "map-3-cable.png"));
+            Click(c, b.X, b.Y);
+            Say(m.Cables.Count == 1 && m.Cables[0].Kind == "fiber" && c.Tool == MapTool.Cable, "two clicks add a cable");
+            Drag(c, b, d);
+            Say(m.Cables.Count == 2, "a cable can be dragged from one marker to another");
+            m.Cables[1].Kind = "console"; m.Cables[1].Color = "purple";
+            m.Link(depot.Id, m.Find(core.Id).Id, "orange", "group");
+            m.Link(depot.Id, m.Find(core.Id).Id, "green", "wireless");
+            SendMessage(c.Handle, 0x100, (IntPtr)(int)Keys.Escape, IntPtr.Zero);
+            Say(!c.Busy, "Escape leaves the cable tool");
+            Point mid = c.MiddleOf(m.Cables[0]);
+            Click(c, mid.X, mid.Y);
             Pump(100);
-            Say(Math.Abs(c.At(spot).X - at.X + Ui.D(60)) <= Ui.D(1) && Math.Abs(c.At(spot).Y - at.Y - Ui.D(50)) <= Ui.D(1), "a marker can be dragged");
+            Swatches colors = Find<Swatches>(page, delegate(Swatches x) { return x.Visible; });
+            Say(colors != null && c.Selected.Contains(m.Cables[0].Id), "a click selects a cable and shows its settings");
+            Click(colors, Ui.D(26 * 5 + 13), Ui.D(16));
+            Say(m.Cables[0].Color == "red" && Store.Settings.MapCableColor == "red", "the color of a cable can be changed");
+            Shot(f, Path.Combine(dir, "map-4-cables.png"));
+
+            page.AddText("Server room", new PointF(0.85f, 0.32f));
+            page.AddText("Main site", new PointF(0.5f, 0.5f));
+            m.Notes[1].Size = 2; m.Notes[1].Color = "blue";
+            c.Choose(m.Notes[1].Id);
+            Pump(80);
+            Say(m.Notes.Count == 2, "texts are added");
+            Point n = c.MiddleOf(m.Notes[1]);
+            Drag(c, n, new Point(n.X + Ui.D(40), n.Y + Ui.D(6)));
+            Say(Math.Abs(c.MiddleOf(m.Notes[1]).X - n.X - Ui.D(40)) <= Ui.D(1), "a text can be dragged");
+            Shot(f, Path.Combine(dir, "map-5-texts.png"));
+
+            float z = c.Zoom;
+            Click(page.List, Ui.D(120), ListY(page.List, core1));
+            WaitFor(delegate { return !c.Flying; }, 3000);
+            Point near = c.At(m.Find(core.Id));
+            Say(c.Zoom > z * 2 && Math.Abs(near.X - c.Width / 2) < 3 && Math.Abs(near.Y - c.Height / 2) < 3 && c.Selected.Contains(m.Find(core.Id).Id), "a click on a placed connection zooms on it");
+            Shot(f, Path.Combine(dir, "map-6-zoom.png"));
+            c.Fit();
+            Click(page.List, Ui.D(120), ListY(page.List, floor));
+            WaitFor(delegate { return !c.Flying; }, 3000);
+            Pump(100);
+            Say(c.Selected.Contains(group.Id) && page.GroupList.SelectedItem == Store.Hosts[1], "a connection of a placed folder shows its folder");
+            c.Fit();
+
+            Point at = c.At(group);
             Store.Settings.MapLock = true;
-            at = c.At(spot);
             Drag(c, at, new Point(at.X + Ui.D(60), at.Y));
-            Say(c.At(spot) == at, "locked markers stay in place");
+            Say(c.At(group) == at, "locked markers stay in place");
             Store.Settings.MapLock = false;
-            WaitFor(delegate { return !MapCheck.Running; }, 20000);
+            m.Place(pc.Id, 0.6, 0.2);
+            c.Choose(m.Find(pc.Id).Id);
+            SendMessage(c.Handle, 0x100, (IntPtr)(int)Keys.Delete, IntPtr.Zero);
+            Say(m.Find(pc.Id) == null && Store.Hosts.Count == 7, "Delete takes it off the map and keeps the connection");
+
+            Mouse(page.List, 0x204, Ui.D(120), ListY(page.List, core1), 2);
+            Pump(150);
+            Say(MenuText() == L.T("mapShow") + "|" + L.T("mapRemove"), "right click on a placed connection: " + MenuText());
+            MenuClick(1);
+            Pump(150);
+            Say(m.Find(core.Id) == null && m.Cables.Count == 1, "it removes the connection and its cables");
+            Mouse(page.List, 0x204, Ui.D(120), ListY(page.List, core1), 2);
+            Pump(150);
+            Say(MenuText() == L.T("mapAdd"), "right click on another one: " + MenuText());
+            MenuClick(0);
+            Pump(100);
+            Say(c.Placing == core, "it adds the connection");
+            Click(c, c.Width * 83 / 100, c.Height * 22 / 100);
+            m.Link(m.Find(core.Id).Id, group.Id, "blue", "fiber");
+            m.Link(m.Find(core.Id).Id, depot.Id, "orange", "group");
+            m.Cables.RemoveAt(0);
+            m.Link(group.Id, depot.Id, "green", "copper");
+
             page.CheckNow();
             WaitFor(delegate { return !MapCheck.Running; }, 20000);
             Pump(300);
-            Say(MapCheck.Of(core) == Reach.Up && MapCheck.Of(Store.Hosts[3]) == Reach.Down, "reachable in green, others in red");
-            Shot(f, Path.Combine(dir, "map-3-full.png"));
-
-            float z = c.Zoom;
-            c.ZoomBy(1.6f);
-            Pump(60);
-            Point empty = new Point(c.Width / 2, c.Height - Ui.D(20));
-            Drag(c, empty, new Point(empty.X + Ui.D(80), empty.Y - Ui.D(40)));
-            Say(c.Zoom > z * 1.5f, "zoom and move");
-            Shot(f, Path.Combine(dir, "map-4-zoom.png"));
-            c.Fit();
-            Say(Math.Abs(c.Zoom - z) < 0.001f, "the whole map fits again");
-
-            c.Choose(new[] { Store.Hosts[4].Id });
-            Mouse(c, 0x100, 0, 0, 0);
-            SendMessage(c.Handle, 0x100, (IntPtr)(int)Keys.Delete, IntPtr.Zero);
-            Pump(100);
-            Say(m.Find(Store.Hosts[4].Id) == null && Store.Hosts.Count == 7, "Delete takes it off the map and keeps the connection");
-            Click(page.List, Ui.D(120), ListY(page.List, delegate(object o) { return o is Host && ((Host)o).Name == "SW-WAREHOUSE"; }));
-            SendMessage(c.Handle, 0x100, (IntPtr)(int)Keys.Escape, IntPtr.Zero);
-            Say(c.Placing.Count == 0 && m.Spots.Count == 5, "Escape stops placing");
-            m.Place(Store.Hosts[4].Id, 0.3, 0.75);
+            Say(MapCheck.Of(core) == Reach.Up && MapCheck.Of(group.Hosts) == Reach.Down, "Check now shows green and red");
+            c.Choose(group.Id);
+            Shot(f, Path.Combine(dir, "map-7-checked.png"));
 
             foreach (string lang in new[] { "en", "fr" })
             {
@@ -14122,41 +14772,52 @@ namespace Switchsmith
                 f.Rebuild();
                 Pump(300);
                 page = f.Map;
+                page.Canvas.Choose(group.Id);
+                Shot(f, Path.Combine(dir, "map-8-" + lang + ".png"));
                 page.ShowOptions(true);
-                page.Canvas.Choose(new[] { lang == "en" ? core.Id : Store.Hosts[3].Id });
-                Pump(300);
-                Shot(f, Path.Combine(dir, "map-5-settings-" + lang + ".png"));
-                ScrollPanel sp = Find<ScrollPanel>(page, delegate(ScrollPanel x) { return x.Visible; });
-                sp.ScrollTo(sp.Max);
-                Store.Settings.MapAddress = true;
-                Pump(150);
-                Shot(f, Path.Combine(dir, "map-6-settings-end-" + lang + ".png"));
-                Store.Settings.MapAddress = false;
-                sp.ScrollTo(0);
-                page.ShowOptions(false);
+                page.Canvas.Choose(m.Cables[0].Id);
+                Pump(200);
+                Shot(f, Path.Combine(dir, "map-9-settings-" + lang + ".png"));
+                page.Canvas.Choose(m.Notes[1].Id);
                 Pump(100);
-                Shot(f, Path.Combine(dir, "map-7-" + lang + ".png"));
+                Shot(f, Path.Combine(dir, "map-10-text-" + lang + ".png"));
+                page.Canvas.StartTool(MapTool.Cable, null);
+                Pump(100);
+                Shot(f, Path.Combine(dir, "map-11-tool-" + lang + ".png"));
+                page.Canvas.Stop();
+                page.ShowOptions(false);
+                page.Canvas.StartTool(MapTool.Text, null);
+                Pump(100);
+                Shot(f, Path.Combine(dir, "map-12-texttool-" + lang + ".png"));
+                page.Canvas.Stop();
             }
-            page.Canvas.Choose(new string[0]);
+            page.UsePicture(Plan(dir));
+            Pump(200);
+            Say(m.Back == "picture" && page.Canvas.World.Width == 1800, "my own picture replaces the floor plan");
+            Shot(f, Path.Combine(dir, "map-13-picture.png"));
+            m.Back = "grid";
+            page.Open(m);
+            Shot(f, Path.Combine(dir, "map-14-grid.png"));
+            m.Back = "plan";
+            page.Open(m);
             if (f.Width == 1280)
             {
                 L.Lang = Store.Settings.Language = "en";
-                Maps.Current.Name = "Head office";
+                m.Name = "Head office";
+                m.Notes[1].X = 0.83; m.Notes[1].Y = 0.5;
                 Theme.Apply("light", "light");
                 f.Rebuild();
                 Pump(400);
                 page = f.Map;
+                page.Canvas.Choose(group.Id);
                 Shot(f, Path.Combine(dir, "map-site.png"));
             }
-            Host lab = Store.Hosts[6];
-            Point lp = page.Canvas.At(m.Find(lab.Id));
-            Mouse(page.Canvas, 0x201, lp.X, lp.Y, 1);
-            Mouse(page.Canvas, 0x202, lp.X, lp.Y, 0);
-            Mouse(page.Canvas, 0x203, lp.X, lp.Y, 1);
-            Mouse(page.Canvas, 0x202, lp.X, lp.Y, 0);
+            page.Canvas.Choose(depot.Id);
+            Pump(200);
+            Click(page.GroupList, page.GroupList.Width - Ui.D(20), Ui.D(20));
             WaitFor(delegate { return Sessions.For(lab.Id) != null && Sessions.For(lab.Id).Visual && Sessions.StatusOf(lab.Id).Count > 0; }, 20000);
             Idle(lab);
-            Say(f.Tab == 0 && Sessions.For(lab.Id).State == SessionState.Connected, "a double click connects");
+            Say(f.Tab == 0 && Sessions.For(lab.Id).State == SessionState.Connected, "the play button of a folder connects");
 
             int forms = Application.OpenForms.Count;
             f.Close();
@@ -14189,8 +14850,69 @@ namespace Switchsmith
 {
     internal sealed class MapSpot
     {
-        public string Host = "";
+        public string Id = Guid.NewGuid().ToString("N");
+        public string Host = "", Folder = "";
         public double X, Y;
+        public bool IsFolder { get { return Folder.Length > 0; } }
+        public bool Known { get { return IsFolder ? Store.FindFolder(Folder) != null : Store.FindHost(Host) != null; } }
+
+        public string Title
+        {
+            get
+            {
+                if (IsFolder) return Store.LeafOf(Folder);
+                Host h = Store.FindHost(Host);
+                return h == null ? "" : h.Name;
+            }
+        }
+
+        public List<Host> Hosts
+        {
+            get
+            {
+                if (IsFolder) return Maps.Inside(Folder);
+                Host h = Store.FindHost(Host);
+                return h == null ? new List<Host>() : new List<Host> { h };
+            }
+        }
+    }
+
+    internal sealed class MapNote
+    {
+        public string Id = Guid.NewGuid().ToString("N");
+        public string Text = "", Color = "auto";
+        public int Size = 1;
+        public double X, Y;
+    }
+
+    internal sealed class MapCable
+    {
+        public string Id = Guid.NewGuid().ToString("N");
+        public string From = "", To = "", Color = "teal", Kind = "copper";
+    }
+
+    internal static class MapStyle
+    {
+        public static readonly string[] Colors = { "teal", "blue", "green", "yellow", "orange", "red", "purple", "grey" };
+        public static readonly string[] Kinds = { "copper", "fiber", "group", "wireless", "console" };
+
+        public static Color Of(string name)
+        {
+            switch (name)
+            {
+                case "blue": return Theme.C(0x3B82F6);
+                case "green": return Theme.C(0x2F9E63);
+                case "yellow": return Theme.C(0xDDAA0C);
+                case "orange": return Theme.C(0xF28C28);
+                case "red": return Theme.C(0xDC4A4A);
+                case "purple": return Theme.C(0x8B5CF6);
+                case "grey": return Theme.C(0x8A929C);
+                default: return Theme.C(0x3E8F98);
+            }
+        }
+
+        public static string Color(string name, string other) { return Array.IndexOf(Colors, name) >= 0 ? name : other; }
+        public static string Kind(string name) { return Array.IndexOf(Kinds, name) >= 0 ? name : "copper"; }
     }
 
     internal sealed class SiteMap
@@ -14198,46 +14920,123 @@ namespace Switchsmith
         public string Id = Guid.NewGuid().ToString("N");
         public string Name = "";
         public string Picture = "";
+        public string Back = "plan";
         public readonly List<MapSpot> Spots = new List<MapSpot>();
+        public readonly List<MapNote> Notes = new List<MapNote>();
+        public readonly List<MapCable> Cables = new List<MapCable>();
 
         public string PicturePath { get { return Picture.Length == 0 ? "" : Path.Combine(Maps.Folder, Picture); } }
 
         public MapSpot Find(string host)
         {
-            return Spots.Find(delegate(MapSpot s) { return s.Host == host; });
+            return Spots.Find(delegate(MapSpot s) { return s.Host.Length > 0 && s.Host == host; });
         }
 
-        public void Place(string host, double x, double y)
+        public MapSpot FindFolder(string path)
+        {
+            return Spots.Find(delegate(MapSpot s) { return s.IsFolder && string.Equals(s.Folder, path, StringComparison.CurrentCultureIgnoreCase); });
+        }
+
+        public MapSpot SpotOf(string id) { return Spots.Find(delegate(MapSpot s) { return s.Id == id; }); }
+        public MapNote NoteOf(string id) { return Notes.Find(delegate(MapNote n) { return n.Id == id; }); }
+        public MapCable CableOf(string id) { return Cables.Find(delegate(MapCable c) { return c.Id == id; }); }
+
+        public MapSpot GroupOf(Host h)
+        {
+            MapSpot best = null;
+            foreach (MapSpot s in Spots) if (s.IsFolder && h.Group.Length > 0 && Store.Inside(h.Group, s.Folder) && (best == null || s.Folder.Length > best.Folder.Length)) best = s;
+            return best;
+        }
+
+        public static double Clamp(double v) { return Math.Max(0, Math.Min(1, v)); }
+
+        public MapSpot Place(string host, double x, double y)
         {
             MapSpot s = Find(host);
             if (s == null) Spots.Add(s = new MapSpot { Host = host });
-            s.X = Math.Max(0, Math.Min(1, x));
-            s.Y = Math.Max(0, Math.Min(1, y));
+            s.X = Clamp(x);
+            s.Y = Clamp(y);
+            return s;
         }
 
-        public void PlaceGroup(List<Host> hosts, double x, double y, double stepX, double stepY)
+        public MapSpot PlaceFolder(string path, double x, double y)
         {
-            int cols = (int)Math.Ceiling(Math.Sqrt(hosts.Count)), rows = (int)Math.Ceiling(hosts.Count / (double)Math.Max(1, cols));
-            if (cols > 1) stepX = Math.Min(stepX, 0.92 / (cols - 1));
-            if (rows > 1) stepY = Math.Min(stepY, 0.92 / (rows - 1));
-            double w = stepX * (cols - 1), h = stepY * (rows - 1);
-            double left = hosts.Count == 1 ? x : Math.Max(0.04, Math.Min(0.96 - w, x - w / 2)), top = hosts.Count == 1 ? y : Math.Max(0.04, Math.Min(0.96 - h, y - h / 2));
-            for (int i = 0; i < hosts.Count; i++) Place(hosts[i].Id, left + stepX * (i % cols), top + stepY * (i / cols));
+            MapSpot s = FindFolder(path);
+            if (s == null) Spots.Add(s = new MapSpot { Folder = path });
+            s.X = Clamp(x);
+            s.Y = Clamp(y);
+            return s;
+        }
+
+        public MapCable Link(string from, string to, string color, string kind)
+        {
+            if (from == to || SpotOf(from) == null || SpotOf(to) == null) return null;
+            MapCable c = new MapCable { From = from, To = to, Color = MapStyle.Color(color, "teal"), Kind = MapStyle.Kind(kind) };
+            Cables.Add(c);
+            return c;
+        }
+
+        public void Remove(ICollection<string> ids)
+        {
+            Spots.RemoveAll(delegate(MapSpot s) { return ids.Contains(s.Id); });
+            Notes.RemoveAll(delegate(MapNote n) { return ids.Contains(n.Id); });
+            Cables.RemoveAll(delegate(MapCable c) { return ids.Contains(c.Id); });
+            DropLooseCables();
+        }
+
+        public void DropLooseCables()
+        {
+            Cables.RemoveAll(delegate(MapCable c) { return SpotOf(c.From) == null || SpotOf(c.To) == null; });
         }
 
         public JObj ToJson()
         {
             JObj o = new JObj();
-            o["id"] = Id; o["name"] = Name; o["picture"] = Picture;
+            o["id"] = Id; o["name"] = Name; o["picture"] = Picture; o["back"] = Back;
             List<object> l = new List<object>();
             foreach (MapSpot s in Spots)
             {
                 JObj j = new JObj();
-                j["host"] = s.Host; j["x"] = s.X; j["y"] = s.Y;
+                j["id"] = s.Id;
+                if (s.IsFolder) j["folder"] = s.Folder; else j["host"] = s.Host;
+                j["x"] = s.X; j["y"] = s.Y;
                 l.Add(j);
             }
             o["spots"] = l;
+            o["cables"] = Cables.ConvertAll(delegate(MapCable c)
+            {
+                JObj j = new JObj();
+                j["id"] = c.Id; j["from"] = c.From; j["to"] = c.To; j["color"] = c.Color; j["kind"] = c.Kind;
+                return (object)j;
+            });
+            o["texts"] = NotesJson();
             return o;
+        }
+
+        public List<object> NotesJson()
+        {
+            return Notes.ConvertAll(delegate(MapNote n)
+            {
+                JObj j = new JObj();
+                j["text"] = n.Text; j["x"] = n.X; j["y"] = n.Y; j["color"] = n.Color; j["size"] = n.Size;
+                return (object)j;
+            });
+        }
+
+        public void ReadNotes(JObj o)
+        {
+            foreach (JObj j in o.Objs("texts"))
+            {
+                string text = j.Str("text").Trim();
+                if (text.Length == 0) continue;
+                Notes.Add(new MapNote { Text = text.Length > 200 ? text.Substring(0, 200) : text, X = Clamp(Maps.Number(j, "x")), Y = Clamp(Maps.Number(j, "y")), Color = MapStyle.Color(j.Str("color"), "auto"), Size = Math.Max(0, Math.Min(2, j.Int("size", 1))) });
+            }
+        }
+
+        public static string BackOf(JObj o, bool picture)
+        {
+            string b = o.Str("back");
+            return b == "grid" || b == "plan" ? b : picture ? "picture" : "plan";
         }
 
         public static SiteMap FromJson(JObj o)
@@ -14247,7 +15046,16 @@ namespace Switchsmith
             if (id.Length > 0) m.Id = id;
             m.Name = o.Str("name", L.T("tabMap"));
             m.Picture = Path.GetFileName(o.Str("picture"));
-            foreach (JObj j in o.Objs("spots")) m.Place(j.Str("host"), Maps.Number(j, "x"), Maps.Number(j, "y"));
+            m.Back = BackOf(o, m.Picture.Length > 0);
+            foreach (JObj j in o.Objs("spots"))
+            {
+                string folder = j.Str("folder"), host = j.Str("host"), key = j.Str("id");
+                if (folder.Length == 0 && host.Length == 0) continue;
+                MapSpot s = folder.Length > 0 ? m.PlaceFolder(folder, Maps.Number(j, "x"), Maps.Number(j, "y")) : m.Place(host, Maps.Number(j, "x"), Maps.Number(j, "y"));
+                if (key.Length > 0) s.Id = key;
+            }
+            foreach (JObj j in o.Objs("cables")) m.Link(j.Str("from"), j.Str("to"), j.Str("color"), j.Str("kind"));
+            m.ReadNotes(o);
             return m;
         }
     }
@@ -14300,11 +15108,26 @@ namespace Switchsmith
             List<object> l = new List<object>();
             foreach (SiteMap m in All)
             {
-                m.Spots.RemoveAll(delegate(MapSpot s) { return Store.FindHost(s.Host) == null; });
+                m.Spots.RemoveAll(delegate(MapSpot s) { return !s.Known; });
+                m.DropLooseCables();
                 l.Add(m.ToJson());
             }
             o["maps"] = l;
             Store.Write("maps.json", o);
+        }
+
+        public static List<Host> Inside(string path)
+        {
+            return Store.Hosts.FindAll(delegate(Host h) { return h.Group.Length > 0 && Store.Inside(h.Group, path); });
+        }
+
+        public static void FolderRenamed(string path, string target)
+        {
+            bool changed = false;
+            foreach (SiteMap m in All)
+                foreach (MapSpot s in m.Spots)
+                    if (s.IsFolder && Store.Inside(s.Folder, path)) { s.Folder = target + s.Folder.Substring(path.Length); changed = true; }
+            if (changed) Save();
         }
 
         public static string FreeName(string name)
@@ -14325,6 +15148,7 @@ namespace Switchsmith
         {
             string path = m.PicturePath;
             m.Picture = "";
+            if (m.Back == "picture") m.Back = "plan";
             try { if (path.Length > 0 && File.Exists(path)) File.Delete(path); }
             catch (Exception ex) { Log.Warn("Map picture: " + ex.Message); }
         }
@@ -14350,6 +15174,7 @@ namespace Switchsmith
             File.WriteAllBytes(Path.Combine(Folder, name), kept);
             DropPicture(m);
             m.Picture = name;
+            m.Back = "picture";
         }
 
         public static Bitmap Copy(Image im, int w, int h)
@@ -14370,14 +15195,25 @@ namespace Switchsmith
         {
             List<Host> hosts = new List<Host>();
             List<object> spots = new List<object>();
+            List<string> ids = new List<string>();
             foreach (MapSpot s in m.Spots)
             {
-                Host h = Store.FindHost(s.Host);
-                if (h == null) continue;
+                if (!s.Known) continue;
+                foreach (Host h in s.Hosts) if (!hosts.Contains(h)) hosts.Add(h);
                 JObj j = new JObj();
-                j["at"] = hosts.Count; j["x"] = s.X; j["y"] = s.Y;
+                if (s.IsFolder) j["folder"] = s.Folder;
+                else j["at"] = hosts.IndexOf(s.Hosts[0]);
+                j["x"] = s.X; j["y"] = s.Y;
                 spots.Add(j);
-                hosts.Add(h);
+                ids.Add(s.Id);
+            }
+            List<object> cables = new List<object>();
+            foreach (MapCable c in m.Cables)
+            {
+                if (!ids.Contains(c.From) || !ids.Contains(c.To)) continue;
+                JObj j = new JObj();
+                j["from"] = ids.IndexOf(c.From); j["to"] = ids.IndexOf(c.To); j["color"] = c.Color; j["kind"] = c.Kind;
+                cables.Add(j);
             }
             JObj o = new JObj();
             o["app"] = "Switchsmith";
@@ -14386,7 +15222,10 @@ namespace Switchsmith
             o["name"] = m.Name;
             o["hosts"] = SwitchFile.Write(hosts, new List<string>(), "")["hosts"];
             o["spots"] = spots;
-            if (m.Picture.Length > 0 && File.Exists(m.PicturePath)) o["picture"] = Convert.ToBase64String(File.ReadAllBytes(m.PicturePath));
+            o["cables"] = cables;
+            o["texts"] = m.NotesJson();
+            o["back"] = m.Back;
+            if (m.Back == "picture" && m.Picture.Length > 0 && File.Exists(m.PicturePath)) o["picture"] = Convert.ToBase64String(File.ReadAllBytes(m.PicturePath));
             return o;
         }
 
@@ -14405,6 +15244,7 @@ namespace Switchsmith
             SiteMap m = new SiteMap { Name = FreeName(o.Str("name", L.T("tabMap"))) };
             string picture = o.Str("picture");
             if (picture.Length > 0) SetPicture(m, Convert.FromBase64String(picture));
+            m.Back = SiteMap.BackOf(o, m.Picture.Length > 0);
             List<string> ids = new List<string>();
             foreach (JObj j in o.Objs("hosts"))
             {
@@ -14419,14 +15259,23 @@ namespace Switchsmith
                 ids.Add(h.Id);
                 added++;
             }
+            List<string> spots = new List<string>();
             foreach (JObj j in o.Objs("spots"))
             {
                 int at = j.Int("at", -1);
-                if (at >= 0 && at < ids.Count) m.Place(ids[at], Number(j, "x"), Number(j, "y"));
+                string folder = j.Str("folder");
+                MapSpot s = folder.Length > 0 ? m.PlaceFolder(Store.EnsureFolder(folder), Number(j, "x"), Number(j, "y")) : at >= 0 && at < ids.Count ? m.Place(ids[at], Number(j, "x"), Number(j, "y")) : null;
+                spots.Add(s == null ? "" : s.Id);
             }
+            foreach (JObj j in o.Objs("cables"))
+            {
+                int from = j.Int("from", -1), to = j.Int("to", -1);
+                if (from >= 0 && to >= 0 && from < spots.Count && to < spots.Count) m.Link(spots[from], spots[to], j.Str("color"), j.Str("kind"));
+            }
+            m.ReadNotes(o);
             All.Add(m);
             Current = m;
-            if (added > 0) Store.SaveHosts();
+            if (added > 0 || m.Spots.Exists(delegate(MapSpot s) { return s.IsFolder; })) Store.SaveHosts();
             Save();
             return m;
         }
@@ -14453,10 +15302,21 @@ namespace Switchsmith
 
         public static Reach Of(Host h)
         {
-            if (h.Kind == "demo") return Reach.Up;
             if (!Checkable(h)) return Reach.None;
             Reach r;
             lock (gate) return states.TryGetValue(h.Id, out r) ? r : Reach.Unknown;
+        }
+
+        public static Reach Of(List<Host> hosts)
+        {
+            bool up = false;
+            foreach (Host h in hosts)
+            {
+                Reach r = Of(h);
+                if (r == Reach.Down) return r;
+                if (r == Reach.Up) up = true;
+            }
+            return up ? Reach.Up : Reach.Unknown;
         }
 
         public static long DelayOf(Host h)
@@ -14474,6 +15334,7 @@ namespace Switchsmith
             {
                 if (left > 0) return false;
                 left = workers;
+                foreach (Host h in hosts) if (h.Kind == "demo") states[h.Id] = Reach.Up;
             }
             Last = DateTime.Now;
             for (int i = 0; i < workers; i++)
@@ -14569,11 +15430,18 @@ namespace Switchsmith
             for (int i = 0; i < 7; i++) Store.Hosts.Add(new Host { Name = "SW-" + i, Address = "10.9.0." + i, Group = i < 5 ? Store.EnsureFolder(i < 3 ? "Site/A" : "Site") : "", Password = Secret.Protect("hunter-secret"), Enable = Secret.Protect("hunter-secret") });
             SiteMap m = Maps.Current;
             Ok(Maps.All.Count == 1 && m.Name.Length > 0, "a first map exists");
-            m.PlaceGroup(Store.Hosts, 0.99, 0.01, 0.2, 0.2);
-            HashSet<string> seen = new HashSet<string>();
-            Ok(m.Spots.Count == 7 && m.Spots.TrueForAll(delegate(MapSpot s) { return s.X >= 0 && s.X <= 1 && s.Y >= 0 && s.Y <= 1 && seen.Add(s.X.ToString("0.000") + s.Y.ToString("0.000")); }), "a folder is placed inside the map without overlaps");
+            Ok(m.Back == "plan" && !new Settings().MapPing && !Settings.FromJson(Json.ParseObj("{\"mapAuto\":true}")).MapPing, "a map starts with the floor plan and without ping");
+            foreach (Host h in Store.Hosts) if (h.Group.Length == 0 || h.Name == "SW-1") m.Place(h.Id, 0.4, 0.4);
+            MapSpot site = m.PlaceFolder("Site", 0.5, 0.5);
+            Ok(m.Spots.Count == 4 && site.Hosts.Count == 5 && site.Title == "Site" && m.PlaceFolder("site", 0.6, 0.5) == site, "a folder is one marker holding its connections");
+            Ok(m.GroupOf(Store.Hosts[0]) == site && m.GroupOf(Store.Hosts[6]) == null, "the folder marker of a connection is found");
+            m.Place(Store.Hosts[0].Id, 0.1, 0.1);
+            MapCable link = m.Link(site.Id, m.Find(Store.Hosts[0].Id).Id, "red", "fiber");
+            Ok(link != null && m.Link(site.Id, site.Id, "red", "fiber") == null && m.Link(site.Id, "gone", "red", "fiber") == null, "a cable needs two different ends");
+            Ok(m.Link(site.Id, m.Find(Store.Hosts[1].Id).Id, "pink", "rope").Kind == "copper" && m.Cables[1].Color == "teal", "an unknown cable style gets the default");
+            m.Notes.Add(new MapNote { Text = "Rack \u00e9t\u00e9 1", X = 0.2, Y = 0.3, Size = 2, Color = "blue" });
             m.Place(Store.Hosts[0].Id, 5, -3);
-            Ok(m.Spots.Count == 7 && m.Find(Store.Hosts[0].Id).X == 1 && m.Find(Store.Hosts[0].Id).Y == 0, "a marker stays on the map");
+            Ok(m.Spots.Count == 5 && m.Find(Store.Hosts[0].Id).X == 1 && m.Find(Store.Hosts[0].Id).Y == 0, "a marker stays on the map");
             Maps.SetPicture(m, Picture(400, 200, ImageFormat.Bmp));
             string first = m.PicturePath;
             Ok(first.EndsWith(".png") && File.Exists(first), "a bitmap background is converted");
@@ -14589,25 +15457,32 @@ namespace Switchsmith
             string id = m.Id;
             Maps.Load();
             m = Maps.Current;
-            Ok(m.Id == id && m.Spots.Count == 7 && Math.Abs(m.Find(Store.Hosts[1].Id).X - 0.25) < 1e-9 && m.Picture == kept, "a map is saved and read again");
+            Ok(m.Id == id && m.Back == "picture" && m.Spots.Count == 5 && m.Cables.Count == 2 && m.Cables[0].Kind == "fiber" && m.Cables[0].Color == "red" && m.SpotOf(m.Cables[0].From).Folder == "Site" && m.Notes.Count == 1 && m.Notes[0].Size == 2 && m.Notes[0].Color == "blue" && Math.Abs(m.Find(Store.Hosts[1].Id).X - 0.25) < 1e-9 && m.Picture == kept, "a map is saved and read again");
 
             string text = Json.Write(Maps.Export(m));
             Ok(!text.Contains("hunter") && !text.Contains("\"password\"") && !text.Contains("\"enable\"") && !text.Contains(Store.Hosts[0].Password), "an exported map has no passwords");
             int added;
             SiteMap again = Maps.Import(Json.ParseObj(text), out added);
-            Ok(added == 0 && again.Spots.Count == 7 && again.Name != m.Name && Store.Hosts.Count == 7 && again.Picture != m.Picture && File.Exists(again.PicturePath), "importing here reuses the connections");
+            Ok(added == 0 && again.Spots.Count == 5 && again.Cables.Count == 2 && again.Notes.Count == 1 && again.Cables[0].From != m.Cables[0].From && again.Name != m.Name && Store.Hosts.Count == 7 && again.Picture != m.Picture && File.Exists(again.PicturePath), "importing here reuses the connections");
             Store.Hosts.Clear();
             Store.Folders.Clear();
             Maps.All.Clear();
             again = Maps.Import(Json.ParseObj(text), out added);
             Host b1 = Store.Hosts.Find(delegate(Host h) { return h.Name == "SW-1"; });
-            Ok(added == 7 && Store.Hosts.Count == 7 && b1.Group == "Site/A" && b1.Password == "" && Math.Abs(again.Find(b1.Id).Y - 0.75) < 1e-9, "importing elsewhere adds the connections, folders and positions");
+            Ok(again.FindFolder("Site") != null && again.FindFolder("Site").Hosts.Count == 5 && again.SpotOf(again.Cables[0].To).Title == "SW-0" && again.Notes[0].Text == "Rack \u00e9t\u00e9 1" && added == 7 && Store.Hosts.Count == 7 && b1.Group == "Site/A" && b1.Password == "" && Math.Abs(again.Find(b1.Id).Y - 0.75) < 1e-9, "importing elsewhere adds the connections, folders and positions");
             Ok(Maps.Import(Json.ParseObj("{\"app\":\"Switchsmith\",\"kind\":\"switches\"}"), out added) == null, "another file is refused");
             SiteMap odd = Maps.Import(Json.ParseObj("{\"app\":\"Switchsmith\",\"kind\":\"map\",\"name\":\"Odd\",\"hosts\":[],\"spots\":[{\"at\":9,\"x\":1,\"y\":1},{\"at\":\"x\"}]}"), out added);
             Ok(odd != null && odd.Spots.Count == 0, "odd positions are ignored");
             Store.Hosts.Remove(b1);
             Maps.Save();
-            Ok(again.Find(b1.Id) == null && again.Spots.Count == 6, "a deleted connection leaves the map");
+            Ok(again.Find(b1.Id) == null && again.Spots.Count == 4 && again.Cables.Count == 1, "a deleted connection leaves the map");
+            Store.RenameFolder("Site", "Head office");
+            Ok(again.FindFolder("Head office") != null && again.FindFolder("Head office").Hosts.Count == 4, "a renamed folder stays on the map");
+            Store.DeleteFolder("Head office");
+            Maps.Save();
+            Ok(again.Spots.Count == 3 && again.Cables.Count == 0, "a deleted folder leaves the map with its cables");
+            SiteMap old = SiteMap.FromJson(Json.ParseObj("{\"id\":\"a\",\"name\":\"Old\",\"picture\":\"\",\"spots\":[{\"host\":\"" + Store.Hosts[0].Id + "\",\"x\":0.5,\"y\":0.5}]}"));
+            Ok(old.Spots.Count == 1 && old.Spots[0].Id.Length > 0 && old.Back == "plan", "a map of the previous version still opens");
             string gone = again.PicturePath;
             Maps.Remove(again);
             Ok(!File.Exists(gone), "a deleted map removes its background");
@@ -14621,11 +15496,12 @@ namespace Switchsmith
             Ok(!MapCheck.Test("", port, 500, false, out ms), "an empty address is not reachable");
             l.Stop();
             Host up = new Host { Address = "127.0.0.1" }, down = new Host { Address = "switchsmith-test.invalid" }, lab = new Host { Kind = "demo" }, serial = new Host { Kind = "serial" };
-            Ok(MapCheck.Of(up) == Reach.Unknown && MapCheck.Of(lab) == Reach.Up && MapCheck.Of(serial) == Reach.None, "state before a check");
+            Ok(MapCheck.Of(up) == Reach.Unknown && MapCheck.Of(lab) == Reach.Unknown && MapCheck.Of(serial) == Reach.None, "state before a check");
             MapCheck.Start(new List<Host> { up, down, lab, serial }, 500, false, null);
             DateTime end = DateTime.Now.AddSeconds(15);
             while (MapCheck.Running && DateTime.Now < end) Thread.Sleep(30);
-            Ok(MapCheck.Of(up) == Reach.Up && MapCheck.Of(down) == Reach.Down && !MapCheck.Running, "green and red after a check");
+            Ok(MapCheck.Of(up) == Reach.Up && MapCheck.Of(down) == Reach.Down && MapCheck.Of(lab) == Reach.Up && !MapCheck.Running, "green and red after a check");
+            Ok(MapCheck.Of(new List<Host> { up, down }) == Reach.Down && MapCheck.Of(new List<Host> { up, serial }) == Reach.Up && MapCheck.Of(new List<Host>()) == Reach.Unknown, "a folder is red when one of its connections does not answer");
             Store.Hosts.Clear();
             Store.Folders.Clear();
             Maps.All.Clear();
@@ -15125,7 +16001,9 @@ namespace Switchsmith
         public bool Maximized;
         public int SidebarW = 280;
         public int MapSize = 1, MapEvery = 30, MapWait = 1000;
-        public bool MapNames = true, MapAddress, MapLock, MapAuto = true, MapPort;
+        public bool MapNames = true, MapAddress, MapLock, MapPing, MapPort;
+        public string MapCableColor = "teal", MapCableKind = "copper", MapTextColor = "auto";
+        public int MapTextSize = 1;
 
         public JObj ToJson()
         {
@@ -15137,7 +16015,9 @@ namespace Switchsmith
             o["defaultUser"] = DefaultUser; o["lineDelay"] = LineDelay;
             o["windowW"] = WindowW; o["windowH"] = WindowH; o["maximized"] = Maximized; o["sidebarW"] = SidebarW;
             o["mapSize"] = MapSize; o["mapEvery"] = MapEvery; o["mapWait"] = MapWait; o["mapNames"] = MapNames;
-            o["mapAddress"] = MapAddress; o["mapLock"] = MapLock; o["mapAuto"] = MapAuto; o["mapPort"] = MapPort;
+            o["mapAddress"] = MapAddress; o["mapLock"] = MapLock; o["mapPing"] = MapPing;
+            o["mapCableColor"] = MapCableColor; o["mapCableKind"] = MapCableKind; o["mapTextColor"] = MapTextColor; o["mapTextSize"] = MapTextSize;
+            o["mapPort"] = MapPort;
             return o;
         }
 
@@ -15164,7 +16044,10 @@ namespace Switchsmith
             s.MapSize = Math.Max(0, Math.Min(2, o.Int("mapSize", 1)));
             s.MapEvery = Math.Max(10, Math.Min(300, o.Int("mapEvery", 30))); s.MapWait = Math.Max(500, Math.Min(3000, o.Int("mapWait", 1000)));
             s.MapNames = o.Bool("mapNames", true); s.MapAddress = o.Bool("mapAddress", false); s.MapLock = o.Bool("mapLock", false);
-            s.MapAuto = o.Bool("mapAuto", true); s.MapPort = o.Bool("mapPort", false);
+            s.MapPing = o.Bool("mapPing", false);
+            s.MapCableColor = MapStyle.Color(o.Str("mapCableColor"), "teal"); s.MapCableKind = MapStyle.Kind(o.Str("mapCableKind"));
+            s.MapTextColor = MapStyle.Color(o.Str("mapTextColor"), "auto"); s.MapTextSize = Math.Max(0, Math.Min(2, o.Int("mapTextSize", 1)));
+            s.MapPort = o.Bool("mapPort", false);
             return s;
         }
     }
@@ -15620,6 +16503,7 @@ namespace Switchsmith
             for (int i = 0; i < Folders.Count; i++) if (Inside(Folders[i], path)) Folders[i] = target + Folders[i].Substring(path.Length);
             foreach (Host h in Hosts) if (h.Group.Length > 0 && Inside(h.Group, path)) h.Group = target + h.Group.Substring(path.Length);
             foreach (string c in new List<string>(Collapsed)) if (Inside(c, path)) { Collapsed.Remove(c); Collapsed.Add(target + c.Substring(path.Length)); }
+            Maps.FolderRenamed(path, target);
             return true;
         }
 
@@ -16700,7 +17584,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Switchsmith")]
-[assembly: AssemblyVersion("1.7.0.0")]
+[assembly: AssemblyVersion("1.8.0.0")]
 
 namespace Switchsmith
 {
@@ -21028,6 +21912,86 @@ namespace Switchsmith
         {
             if (disposing && logo != null) { logo.Dispose(); logo = null; }
             base.Dispose(disposing);
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace Switchsmith
+{
+    internal sealed class Swatches : Painted
+    {
+        private readonly string[] names;
+        private string value;
+        private int over = -1;
+        public Color Auto = Color.Empty;
+        public event Action Changed;
+
+        public Swatches(string[] names)
+        {
+            this.names = names;
+            value = names[0];
+            Size = new Size(names.Length * D(26), D(32));
+        }
+
+        public string Value
+        {
+            get { return value; }
+            set { this.value = value; Invalidate(); }
+        }
+
+        private int At(int x) { return Math.Max(0, Math.Min(names.Length - 1, x / D(26))); }
+
+        private void Pick(int i)
+        {
+            if (i < 0 || i >= names.Length || names[i] == value) return;
+            Value = names[i];
+            if (Changed != null) Changed();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            Focus();
+            if (e.Button == MouseButtons.Left) Pick(At(e.X));
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (At(e.X) == over) return;
+            over = At(e.X);
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e) { over = -1; base.OnMouseLeave(e); }
+
+        protected override bool IsInputKey(Keys keyData) { return keyData == Keys.Left || keyData == Keys.Right || base.IsInputKey(keyData); }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            int i = Array.IndexOf(names, value);
+            if (e.KeyCode == Keys.Left) Pick(i - 1);
+            else if (e.KeyCode == Keys.Right) Pick(i + 1);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = Prepare(e);
+            Palette p = Theme.P;
+            for (int i = 0; i < names.Length; i++)
+            {
+                float d = D(names[i] == value || i == over ? 18 : 16), x = i * D(26) + (D(26) - d) / 2f, y = (Height - d) / 2f;
+                Color c = names[i] == "auto" ? (Auto.IsEmpty ? p.Text : Auto) : MapStyle.Of(names[i]);
+                using (SolidBrush b = new SolidBrush(c)) g.FillEllipse(b, x, y, d, d);
+                if (names[i] == "auto") using (Pen edge = new Pen(p.Muted, Sc)) g.DrawEllipse(edge, x, y, d, d);
+                if (names[i] == value) using (Pen ring = new Pen(p.Text, 1.8f * Sc)) g.DrawEllipse(ring, x - D(3), y - D(3), d + D(6), d + D(6));
+            }
         }
     }
 }
