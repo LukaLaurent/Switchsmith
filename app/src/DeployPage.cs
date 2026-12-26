@@ -284,6 +284,7 @@ namespace Switchsmith
             {
                 DropItem d = new DropItem(t.Name, t.Id);
                 d.Dot = Theme.Accents[Math.Max(0, Math.Min(Theme.Accents.Length - 1, t.Color))];
+                if (t.TargetLabel.Length > 0) d.Sub = t.TargetLabel;
                 templatePick.Items.Add(d);
             }
             templatePick.SelectValue(template == null ? null : template.Id);
@@ -358,12 +359,21 @@ namespace Switchsmith
             if (t == null || template == null || t.Id != template.Id) answers.Clear();
             template = t;
             templatePick.SelectValue(t == null ? null : t.Id);
-            templateInfo.Text = t == null ? "" : (t.Description.Length > 0 ? t.Description : L.F("linesCount", t.Lines.Count));
+            ShowTemplateInfo();
             plate.Single = t != null && t.OnePort && !t.ForSwitch;
             steps.Rename(1, L.T(Whole ? "stepCommands" : "stepPorts"));
             SelectionToText();
             ApplyMode();
             UpdateContinue();
+        }
+
+        private void ShowTemplateInfo()
+        {
+            Template t = template;
+            string wrong = t == null ? null : t.WrongFor(host);
+            templateInfo.Text = wrong ?? (t == null ? "" : t.Description.Length > 0 ? t.Description : L.F("linesCount", t.Lines.Count));
+            templateInfo.ForeColor = wrong == null ? Theme.P.Muted : Theme.P.Danger;
+            Tips.Set(templateInfo, wrong);
         }
 
         private void ApplyMode()
@@ -381,6 +391,7 @@ namespace Switchsmith
         private void UpdateContinue()
         {
             continueBtn.Enabled = host != null && template != null;
+            ShowTemplateInfo();
         }
 
         private Dictionary<string, string> Values()
@@ -547,11 +558,13 @@ namespace Switchsmith
             Session existing = Sessions.For(host.Id);
             if (existing != null && existing.Busy) { main.Notify(L.T("busyWait"), "warn"); return; }
             string danger = plan.Dangerous;
-            if (ask && (Store.Settings.ConfirmDeploy || danger != null) && !Program.Rendering)
+            if (ask && (Store.Settings.ConfirmDeploy || danger != null || template.WrongFor(host) != null) && !Program.Rendering)
             {
                 string text = plan.Global ? L.F("confirmSwitch", template.Name, host.Name, plan.Steps.Count) : L.F("confirmText", template.Name, plan.Ports.Count, host.Name, Ports.Compact(plan.Ports), plan.Script().Count);
                 if (plan.WriteMemory) text += "\n\n" + L.T("confirmWrite");
                 if (danger != null) text += "\n\n" + L.F("confirmDanger", danger);
+                string wrong = template.WrongFor(host);
+                if (wrong != null) text = wrong + "\n\n" + text;
                 string yes = plan.Global ? L.T("deployOnSwitch") : plan.Ports.Count == 1 ? L.T("deployToOne") : L.F("deployTo", plan.Ports.Count);
                 if (!Dialogs.Ask(main, L.T("confirmTitle"), text, yes, L.T("cancel"), "rocket_launch", danger != null)) return;
             }

@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Switchsmith")]
-[assembly: AssemblyVersion("1.6.1.0")]
+[assembly: AssemblyVersion("1.7.0.0")]
 
 namespace Switchsmith
 {
@@ -121,7 +121,13 @@ namespace Switchsmith
 
         private static void Finish(bool uninstall)
         {
-            using (SplashForm sp = new SplashForm(uninstall ? L.T("uninstalling") : L.T("closing")))
+            if (!uninstall)
+            {
+                try { Sessions.CloseAll(); } catch { }
+                Log.Info("Switchsmith closed");
+                return;
+            }
+            using (SplashForm sp = new SplashForm(L.T("uninstalling")))
             {
                 sp.Show();
                 sp.Refresh();
@@ -129,7 +135,7 @@ namespace Switchsmith
                 Thread t = new Thread(delegate()
                 {
                     try { Sessions.CloseAll(); } catch { }
-                    if (uninstall) { try { Install.Uninstall(); } catch (Exception ex) { Log.Error("Uninstall: " + ex.Message); } }
+                    try { Install.Uninstall(); } catch (Exception ex) { Log.Error("Uninstall: " + ex.Message); }
                 });
                 t.IsBackground = true;
                 t.Start();
@@ -140,7 +146,7 @@ namespace Switchsmith
                 }
                 sp.Close();
             }
-            Log.Info(uninstall ? "Switchsmith uninstalled" : "Switchsmith closed");
+            Log.Info("Switchsmith uninstalled");
         }
 
         private static int Run(string scriptPath, string[] args)
@@ -162,7 +168,8 @@ namespace Switchsmith
             if (a.Contains("--exit")) { Signal(Id + "-exit"); return 0; }
             int wa = a.IndexOf("--write-assets");
             if (wa >= 0 && wa + 1 < a.Count) { Install.WriteAssets(a[wa + 1]); return 0; }
-            if (a.Contains("--selftest")) return SelfTest.Run();
+            int test = a.IndexOf("--selftest");
+            if (test >= 0) return SelfTest.Run(test + 1 < a.Count ? a[test + 1] : null);
             int sshi = a.IndexOf("--sshtest");
             if (sshi >= 0 && sshi + 1 < a.Count) return SelfTest.SshTest(int.Parse(a[sshi + 1]));
             if (a.Contains("--demo-shell")) return DemoShell(a);

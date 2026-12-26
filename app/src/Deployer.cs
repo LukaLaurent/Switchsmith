@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Switchsmith
 {
@@ -15,6 +16,8 @@ namespace Switchsmith
         public string Kind = "deploy";
         public bool Global;
         public HistoryEntry Undo;
+        private Brand brand;
+        public Brand Brand { get { return brand ?? Brand.Of(Host); } set { brand = value; } }
         public readonly List<string> Steps = new List<string>();
         public readonly List<string> Ports = new List<string>();
         public readonly SortedDictionary<int, string> Vlans = new SortedDictionary<int, string>();
@@ -64,7 +67,7 @@ namespace Switchsmith
 
         public bool Configures
         {
-            get { return Steps.Exists(delegate(string s) { return Cisco.Norm(s).StartsWith("conf"); }); }
+            get { return Brand.Flat || Steps.Exists(delegate(string s) { return Cisco.Norm(s).StartsWith("conf"); }); }
         }
 
         public string Dangerous
@@ -75,8 +78,8 @@ namespace Switchsmith
                 {
                     string n = Cisco.Norm(s);
                     if (n.StartsWith("do ")) n = n.Substring(3);
-                    foreach (string w in new[] { "reload", "erase", "write erase", "wr erase", "delete", "format", "factory-reset" })
-                        if (n == w || n.StartsWith(w + " ")) return true;
+                    foreach (string w in new[] { "reload", "erase", "write erase", "wr erase", "delete /", "delete flash:", "format", "factory-reset", "reboot", "reset saved-configuration", "boot system", "request system", "unconfigure switch" })
+                        if (n == w || n.StartsWith(w + " ") || w.StartsWith("delete ") && n.StartsWith(w)) return true;
                     return false;
                 });
             }
@@ -111,11 +114,16 @@ namespace Switchsmith
             {
                 if (Mode == "range")
                 {
-                    foreach (string spec in Switchsmith.Ports.RangeCommands(g.Key))
-                        blocks.Add(new KeyValuePair<string, List<string>>("range " + spec, g.Value));
+                    foreach (string spec in Brand.Ranges(g.Key)) blocks.Add(new KeyValuePair<string, List<string>>(spec, g.Value));
                 }
                 else blocks.Add(new KeyValuePair<string, List<string>>(g.Key[0], g.Value));
             }
+            if (Brand.Flat)
+                for (int i = 0; i < blocks.Count; i++)
+                {
+                    string port = blocks[i].Key;
+                    blocks[i] = new KeyValuePair<string, List<string>>(port, blocks[i].Value.ConvertAll(delegate(string l) { return l.Replace("{{port}}", port); }));
+                }
             return blocks;
         }
 
@@ -125,25 +133,25 @@ namespace Switchsmith
             if (Global)
             {
                 s.AddRange(Steps);
-                if (WriteMemory) s.Add("write memory");
+                if (WriteMemory) s.AddRange(Brand.SaveScript);
                 return s;
             }
-            s.Add("configure terminal");
+            s.AddRange(Brand.OpenScript);
             foreach (KeyValuePair<int, string> v in Vlans)
             {
-                s.Add("vlan " + v.Key.ToString(CultureInfo.InvariantCulture));
-                if (v.Value.Length > 0) s.Add(" name " + v.Value);
-                s.Add(" exit");
+                List<string> lines = Brand.VlanScript(v.Key, v.Value);
+                for (int i = 0; i < lines.Count; i++) s.Add((i > 0 ? " " : "") + lines[i]);
             }
             foreach (KeyValuePair<string, List<string>> b in Blocks())
             {
-                if (Reset) s.Add("default interface " + b.Key);
-                s.Add("interface " + b.Key);
+                if (Reset) s.AddRange(Brand.ResetScript(b.Key));
+                if (Brand.Flat) { s.AddRange(b.Value); continue; }
+                s.Add(Brand.EnterCommand(b.Key));
                 foreach (string l in b.Value) s.Add(" " + l);
-                s.Add(" exit");
+                s.Add(" " + Brand.LeavePort);
             }
-            s.Add("end");
-            if (WriteMemory) s.Add("write memory");
+            s.AddRange(Brand.CloseScript);
+            if (WriteMemory) s.AddRange(Brand.SaveScript);
             return s;
         }
 
@@ -158,7 +166,6 @@ namespace Switchsmith
     {
         private readonly Session s;
         private readonly DeployPlan plan;
-        private const string FlashCopy = "flash:switchsmith-before.cfg";
         private bool inConfig;
         public readonly HistoryEntry Entry = new HistoryEntry();
         public event Action<string> Step;
@@ -232,6 +239,8 @@ namespace Switchsmith
                 s.WaitReady(s.State == SessionState.Connected ? 20000 : 120000);
                 s.Prepare();
                 s.EnsureEnable();
+                plan.Brand = s.Brand;
+                Entry.Commands = string.Join("\n", plan.Script().ToArray());
 
                 if (plan.Backup) KeepCopy();
                 if (plan.Global)
@@ -246,26 +255,19 @@ namespace Switchsmith
                     foreach (string p in plan.Ports)
                     {
                         Say(L.F("stepRead", p, ++i, plan.Ports.Count));
-                        Result(p).Before = Cisco.InterfaceBody(s.Run("show running-config interface " + LongName(p), 20000));
+                        Result(p).Before = s.Brand.PortLines(s, p);
                     }
                 }
 
                 Say(L.T("stepConfig"));
-                string o = s.Run("configure terminal", 10000);
-                if (!s.CursorLine.Contains("(config")) throw new InvalidOperationException(Cisco.FirstError(o) ?? L.T("noConfigMode"));
+                s.Brand.Open(s);
                 inConfig = true;
 
                 foreach (KeyValuePair<int, string> v in plan.Vlans)
                 {
                     string id = v.Key.ToString(CultureInfo.InvariantCulture);
                     Say(L.F("stepVlan", id));
-                    string error = Cisco.FirstError(s.Run("vlan " + id, 10000));
-                    if (error == null && v.Value.Length > 0) error = Cisco.FirstError(s.Run("name " + v.Value, 10000));
-                    if (s.CursorLine.Contains("(config-vlan"))
-                    {
-                        string leaving = Cisco.FirstError(s.Run("exit", 10000));
-                        if (error == null) error = leaving;
-                    }
+                    string error = s.Brand.AddVlan(s, v.Key, v.Value);
                     if (error != null) Entry.VlanErrors.Add("VLAN " + id + ": " + error);
                 }
 
@@ -278,27 +280,17 @@ namespace Switchsmith
                     foreach (string p in ports) Mark(p, "running", null);
                     Say(plan.Mode == "range" ? L.F("stepRange", Ports.Compact(ports), n, blocks.Count) : L.F("stepPort", b.Key, n, blocks.Count));
                     string error = null;
-                    if (plan.Reset)
-                    {
-                        string r = s.Run("default interface " + b.Key, 20000);
-                        error = Cisco.FirstError(r);
-                    }
-                    if (error == null)
-                    {
-                        string r = s.Run("interface " + b.Key, 10000);
-                        error = Cisco.FirstError(r);
-                        if (error == null && !s.CursorLine.Contains("(config-if")) error = L.T("noIfMode");
-                    }
+                    if (plan.Reset) error = s.Brand.Reset(s, b.Key);
+                    if (error == null) error = s.Brand.Enter(s, b.Key);
                     List<string> lineErrors = new List<string>();
                     if (error == null)
                     {
                         foreach (string line in b.Value)
                         {
-                            string r = s.Run(line, 15000);
-                            string e = Cisco.FirstError(r);
+                            string e = s.Brand.Send(s, line);
                             if (e != null) lineErrors.Add(line + ": " + e);
                         }
-                        s.Run("exit", 5000);
+                        if (!s.Brand.Flat) s.Run(s.Brand.LeavePort, 5000);
                     }
                     foreach (string p in ports)
                     {
@@ -308,8 +300,14 @@ namespace Switchsmith
                     }
                 }
                 Say(L.T("stepEnd"));
-                s.Run("end", 10000);
+                string refused = s.Brand.Close(s);
                 inConfig = false;
+                if (refused != null)
+                {
+                    Entry.Summary = refused;
+                    foreach (string p in plan.Ports) Mark(p, "failed", refused);
+                    return;
+                }
 
                 if (plan.Verify)
                 {
@@ -318,9 +316,9 @@ namespace Switchsmith
                     {
                         PortResult r = Result(p);
                         Say(L.F("stepVerify", p, ++i, plan.Ports.Count));
-                        r.After = Cisco.InterfaceBody(s.Run("show running-config interface " + LongName(p), 20000));
+                        r.After = s.Brand.PortLines(s, p);
                         if (r.Status == "failed") continue;
-                        string missing = Cisco.CheckApplied(plan.Lines[p], r.After);
+                        string missing = s.Brand.Check(s.Brand.Exact(s, plan.Lines[p]), r.After);
                         if (missing == null) Mark(p, "ok", "");
                         else Mark(p, "warn", L.T("notVisible") + "\n" + missing);
                     }
@@ -360,9 +358,10 @@ namespace Switchsmith
         private void KeepCopy()
         {
             Say(L.T("stepBackup"));
-            string running = s.Run("show running-config", 120000);
+            string running = s.Brand.Running(s);
             ConfigFile all = ConfigFile.Parse(running);
-            if (all.Ports.Count == 0) throw new InvalidOperationException(L.T("backupFailed") + ". " + (Cisco.FirstError(running) ?? L.T("noPortsFound")));
+            s.Brand.AddVlans(s, all);
+            if (all.Ports.Count == 0) throw new InvalidOperationException(L.T("backupFailed") + ". " + (s.Brand.FirstError(running) ?? L.T("noPortsFound")));
             ConfigFile kept = new ConfigFile();
             kept.Host = plan.Host.Name;
             kept.Date = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
@@ -380,11 +379,12 @@ namespace Switchsmith
                 Entry.Backup = SaveBackup(kept.Write(null));
                 return;
             }
-            Entry.VlansBefore = ReadVlans();
+            Entry.VlansBefore = all.Vlans;
             foreach (KeyValuePair<int, string> v in Entry.VlansBefore) kept.Vlans[v.Key] = v.Value;
             Entry.Backup = SaveBackup(kept.Write(running));
-            string o = s.Run("copy running-config " + FlashCopy, 120000, true);
-            if (o.IndexOf("copied", StringComparison.OrdinalIgnoreCase) >= 0 && Cisco.FirstError(o) == null) Entry.CanGoBack = true;
+            string o;
+            if (!s.Brand.CopiesWhole) Entry.Summary = L.F("noWayBackBrand", s.Brand.Name);
+            else if (s.Brand.Keep(s, out o)) Entry.CanGoBack = true;
             else
             {
                 Entry.Summary = L.T("noWayBack");
@@ -394,8 +394,8 @@ namespace Switchsmith
 
         private SortedDictionary<int, string> ReadVlans()
         {
-            ConfigFile f = new ConfigFile();
-            f.AddVlans(s.Run("show vlan brief", 30000));
+            ConfigFile f = s.Brand.VlansInConfig ? ConfigFile.Parse(s.Brand.Running(s)) : new ConfigFile();
+            s.Brand.AddVlans(s, f);
             return f.Vlans;
         }
 
@@ -409,13 +409,24 @@ namespace Switchsmith
                 Say(L.F("stepCommand", r.Label, i + 1, plan.Steps.Count));
                 inConfig = true;
                 string o = s.Run(r.Label, 120000, true);
-                inConfig = s.CursorLine.Contains("(");
+                inConfig = s.Brand.InConfig(s.CursorLine);
                 r.After = o.Trim();
-                string error = Cisco.FirstError(o);
+                string error = s.Brand.FirstError(o);
                 failed = error != null;
                 Mark(r.Port, failed ? "failed" : "applied", error ?? "");
             }
-            if (inConfig) { s.Run("end", 10000); inConfig = false; }
+            string refused = null;
+            if (inConfig)
+            {
+                if (failed) s.Brand.GiveUp(s);
+                else refused = s.Brand.Close(s);
+                inConfig = false;
+            }
+            if (refused != null)
+            {
+                failed = true;
+                Mark(Entry.Results[plan.Steps.Count - 1].Port, "failed", refused);
+            }
             if (plan.Backup) Entry.VlansAfter = ReadVlans();
             if (failed) Entry.Summary = (L.T("stoppedAtError") + " " + Entry.Summary).Trim();
             else WriteStartup();
@@ -426,61 +437,60 @@ namespace Switchsmith
             PortResult whole = Entry.Results[0], vlans = Entry.Results[1];
             Mark(whole.Port, "running", null);
             Say(L.T("restoreConfig"));
-            string o = s.Run("configure replace " + FlashCopy + " force", 300000, true);
+            string o;
+            bool ok = s.Brand.Restore(s, plan.Undo.Backup, out o);
             whole.After = o.Trim();
-            bool ok = o.IndexOf("Rollback Done", StringComparison.OrdinalIgnoreCase) >= 0;
-            Mark(whole.Port, ok ? "applied" : "failed", ok ? "" : Cisco.FirstError(o) ?? L.T("restoreFailed"));
+            Mark(whole.Port, ok ? "applied" : "failed", ok ? "" : s.Brand.FirstError(o) ?? L.T("restoreFailed"));
 
             Mark(vlans.Port, "running", null);
             Say(L.T("restoreVlans"));
             SortedDictionary<int, string> now = ReadVlans(), before = plan.Undo.VlansBefore, after = plan.Undo.VlansAfter ?? now;
             List<string> lines = new List<string>();
             foreach (KeyValuePair<int, string> v in now)
-                if (after.ContainsKey(v.Key) && !before.ContainsKey(v.Key)) lines.Add("no vlan " + v.Key.ToString(CultureInfo.InvariantCulture));
+                if (after.ContainsKey(v.Key) && !before.ContainsKey(v.Key)) lines.Add(s.Brand.RemoveVlan(v.Key));
             foreach (KeyValuePair<int, string> v in before)
             {
                 string changed, live;
                 if (after != now && after.TryGetValue(v.Key, out changed) && changed == v.Value) continue;
                 if (now.TryGetValue(v.Key, out live) && live == v.Value) continue;
-                lines.Add("vlan " + v.Key.ToString(CultureInfo.InvariantCulture));
-                lines.Add("name " + v.Value);
-                lines.Add("exit");
+                lines.AddRange(s.Brand.VlanScript(v.Key, v.Value));
             }
             List<string> errors = new List<string>();
             if (lines.Count > 0)
             {
                 inConfig = true;
-                s.Run("configure terminal", 10000);
+                s.Brand.Open(s);
                 foreach (string l in lines)
                 {
-                    string e = Cisco.FirstError(s.Run(l, 15000));
+                    string e = s.Brand.FirstError(s.Run(l, 15000));
                     if (e != null) errors.Add(l + ": " + e);
                 }
-                s.Run("end", 10000);
+                string refused = s.Brand.Close(s);
+                if (refused != null) errors.Add(refused);
                 inConfig = false;
             }
             vlans.After = string.Join("\n", lines.ToArray());
             Mark(vlans.Port, errors.Count == 0 ? "applied" : "failed", string.Join("\n", errors.ToArray()));
             if (!ok || errors.Count > 0) { Entry.WroteMemory = false; return; }
             WriteStartup();
-            s.Run("delete /force " + FlashCopy, 20000, true);
+            s.Brand.DropCopy(s);
         }
 
         private void WriteStartup()
         {
             if (!plan.WriteMemory) return;
             Say(L.T("stepWrite"));
-            string w = s.Run("write memory", 120000, true);
-            Entry.WroteMemory = w.Contains("[OK]");
-            if (!Entry.WroteMemory) Entry.Summary = (Entry.Summary + " " + L.T("writeFailed") + " " + (Cisco.FirstError(w) ?? "")).Trim();
+            string w;
+            Entry.WroteMemory = s.Brand.Save(s, out w);
+            if (!Entry.WroteMemory) Entry.Summary = (Entry.Summary + " " + L.T("writeFailed") + " " + (s.Brand.FirstError(w) ?? "")).Trim();
         }
 
         private void SafeExit()
         {
-            if (!inConfig || s.Dropped) return;
+            if (!inConfig || s.Dropped || s.Brand.Escape.Length == 0) return;
             try
             {
-                s.RawSend("\x1a");
+                s.RawSend(s.Brand.Escape);
                 System.Threading.Thread.Sleep(300);
             }
             catch { }
@@ -519,10 +529,7 @@ namespace Switchsmith
             {
                 s.WaitReady(s.State == SessionState.Connected ? 20000 : 120000);
                 s.Prepare();
-                string o = s.Run("show interfaces status", 30000);
-                List<PortStatus> list = Cisco.ParseStatus(o);
-                if (list.Count == 0) throw new InvalidOperationException(Cisco.FirstError(o) ?? L.T("noPortsFound"));
-                return list;
+                return s.Brand.Status(s);
             }
             finally { s.EndBusy(); }
         }
@@ -538,11 +545,11 @@ namespace Switchsmith
                 StringBuilder sb = new StringBuilder();
                 foreach (string p in ports)
                 {
-                    string o = s.Run("show running-config interface " + LongName(p), 20000);
-                    string error = Cisco.FirstError(o);
+                    string error;
+                    string body = s.Brand.PortLines(s, p, out error);
                     if (sb.Length > 0) sb.Append('\n');
-                    sb.Append("interface ").Append(LongName(p)).Append('\n');
-                    foreach (string l in Cisco.SplitLines(error ?? Cisco.InterfaceBody(o))) sb.Append(' ').Append(l).Append('\n');
+                    if (!s.Brand.Flat) sb.Append("interface ").Append(LongName(p)).Append('\n');
+                    foreach (string l in Cisco.SplitLines(error ?? body)) sb.Append(s.Brand.Flat ? "" : " ").Append(l).Append('\n');
                 }
                 return sb.ToString().TrimEnd('\n');
             }
@@ -557,11 +564,11 @@ namespace Switchsmith
                 s.WaitReady(s.State == SessionState.Connected ? 20000 : 120000);
                 s.Prepare();
                 s.EnsureEnable();
-                running = s.Run("show running-config", 120000);
-                string error = Cisco.FirstError(running);
+                running = s.Brand.Running(s);
+                string error = s.Brand.FirstError(running);
                 ConfigFile f = ConfigFile.Parse(running);
+                s.Brand.AddVlans(s, f);
                 if (f.Ports.Count == 0) throw new InvalidOperationException(error ?? L.T("noPortsFound"));
-                f.AddVlans(s.Run("show vlan brief", 30000));
                 f.Host = s.Host.Name;
                 f.Date = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
                 return f;
@@ -594,7 +601,7 @@ namespace Switchsmith
                 List<string> lines = new List<string>();
                 foreach (string l in Cisco.SplitLines(r.Before)) if (l.Trim().Length > 0) lines.Add(l.Trim());
                 p.Ports.Add(r.Port);
-                p.Lines[r.Port] = lines;
+                p.Lines[r.Port] = Brand.Of(host).BackLines(lines);
             }
             return p;
         }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace Switchsmith
@@ -31,6 +32,7 @@ namespace Switchsmith
         public string Version;
         public List<DemoIf> Ifs = new List<DemoIf>();
         public SortedDictionary<int, string> Vlans = new SortedDictionary<int, string>();
+        public List<string> Extra = new List<string>();
 
         public DemoState Clone()
         {
@@ -38,6 +40,7 @@ namespace Switchsmith
             s.Hostname = Hostname; s.Model = Model; s.Serial = Serial; s.Version = Version;
             foreach (DemoIf i in Ifs) s.Ifs.Add(i.Clone());
             foreach (KeyValuePair<int, string> kv in Vlans) s.Vlans[kv.Key] = kv.Value;
+            s.Extra.AddRange(Extra);
             return s;
         }
 
@@ -66,6 +69,7 @@ namespace Switchsmith
             JObj v = new JObj();
             foreach (KeyValuePair<int, string> kv in Vlans) v[kv.Key.ToString(CultureInfo.InvariantCulture)] = kv.Value;
             o["vlans"] = v;
+            if (Extra.Count > 0) o["extra"] = new List<object>(Extra.ToArray());
             return o;
         }
 
@@ -81,6 +85,7 @@ namespace Switchsmith
                 i.Lines = j.Strs("lines");
                 s.Ifs.Add(i);
             }
+            s.Extra = o.Strs("extra");
             foreach (KeyValuePair<string, object> kv in o.Obj("vlans"))
             {
                 int id;
@@ -118,6 +123,10 @@ namespace Switchsmith
         private Queue<string> pager;
         private bool pagerActive;
 
+        private LabCli cli;
+        private int Page { get { return cli == null ? termLength : cli.PageLength; } }
+        private bool Waiting { get { return askingEnable || pagerActive || onEnter != null || smallPages != null || cli != null && cli.Answer != null; } }
+
         public DemoSwitch(string id, string model, string enableSecret)
         {
             this.id = id;
@@ -143,8 +152,18 @@ namespace Switchsmith
                     running[id] = st;
                 }
             }
+            cli = LabCli.For(Known == null ? Brand.Cisco : Known.Brand);
+            if (cli != null)
+            {
+                cli.Key = id;
+                cli.St = st;
+                cli.Out = Out;
+                cli.Print = Print;
+                cli.Save = SaveStartup;
+                cli.Quit = delegate { Action q = Quit; if (q != null) q(); };
+            }
             Out("\r\n");
-            Out("User Access Verification\r\n\r\n");
+            if (cli == null) Out("User Access Verification\r\n\r\n");
             Thread.Sleep(120);
             Out("*** " + st.Model + " lab switch, simulated by Switchsmith ***\r\n\r\n");
             Prompt();
@@ -187,7 +206,28 @@ namespace Switchsmith
             s.Vlans[20] = "VOICE";
             s.Vlans[30] = "PRINTERS";
             s.Vlans[999] = "PARKING";
-            if (model.StartsWith("WS-C2960"))
+            SwitchModel known = Catalog.Find(model);
+            if (known != null && known.Layout.Length > 0)
+            {
+                s.Hostname = known.Hostname;
+                s.Serial = "FOC2" + rnd.Next(100, 999) + "X" + rnd.Next(100, 999);
+                s.Version = known.Version;
+                for (int m = known.First; m < known.First + known.Members; m++)
+                    foreach (string part in known.Layout)
+                        foreach (string name in Ports.Expand(string.Format(part, m), null)) s.Ifs.Add(Make(name, rnd.NextDouble() < 0.5));
+                if (LabCli.For(known.Brand) != null)
+                {
+                    LabCli.Prefill(s, known);
+                    s.Find(known.Uplink).Link = true;
+                    return s;
+                }
+                DemoIf uplink = s.Find(known.Uplink);
+                uplink.Link = true;
+                uplink.Lines.Add("description Uplink-Core");
+                if (known.NeedsEncapsulation) uplink.Lines.Add("switchport trunk encapsulation dot1q");
+                uplink.Lines.Add("switchport mode trunk");
+            }
+            else if (model.StartsWith("WS-C2960"))
             {
                 s.Hostname = "SW-FLOOR2";
                 s.Serial = "FOC1932X0" + rnd.Next(10, 99) + "K";
@@ -232,7 +272,8 @@ namespace Switchsmith
 
         public static int StackSize(string model)
         {
-            return model != null && model.EndsWith("-STACK") ? 2 : 1;
+            SwitchModel known = Catalog.Find(model);
+            return known == null ? 1 : known.Members;
         }
 
         public static string RealModel(string model)
@@ -259,6 +300,10 @@ namespace Switchsmith
             get
             {
                 string h = st.Hostname;
+                if (cli != null) return cli.Prompt;
+                if (mode == "range" && Arista) return h + "(config-if-" + currentLabel + ")#";
+                if (mode == "if" && Arista) return h + "(config-if-" + currentLabel + ")#";
+                if (mode == "vlan" && Arista) return h + "(config-vlan-" + vlanEditing + ")#";
                 switch (mode)
                 {
                     case "user": return h + ">";
@@ -282,6 +327,14 @@ namespace Switchsmith
             if (pagerActive)
             {
                 PagerKey(c);
+                return;
+            }
+            if (smallPages != null)
+            {
+                Out("\r" + new string(' ', 56) + "\r");
+                if (c != ' ') smallPages = null;
+                else SmallPage();
+                if (smallPages == null) Prompt();
                 return;
             }
             if (escState == 1) { escState = c == '[' || c == 'O' ? 2 : 0; return; }
@@ -327,8 +380,15 @@ namespace Switchsmith
                             if (history.Count > 30) history.RemoveAt(0);
                         }
                         if (Latency > 0 && cmd.Trim().Length > 0) Thread.Sleep(Latency);
-                        Execute(cmd);
-                        if (!askingEnable && !pagerActive && onEnter == null) Prompt();
+                        if (cli == null) Execute(cmd);
+                        else if (cli.Answer != null)
+                        {
+                            Action<string> reply = cli.Answer;
+                            cli.Answer = null;
+                            reply(cmd);
+                        }
+                        else if (cmd.Trim().Length > 0) cli.Run(cmd.Trim());
+                        if (!Waiting) Prompt();
                         return;
                     }
                 case '\b':
@@ -341,12 +401,14 @@ namespace Switchsmith
                 case '\x03':
                     line.Length = 0;
                     Out("^C\r\n");
+                    if (cli != null) cli.Answer = null;
                     if (mode != "user" && mode != "enable") mode = "enable";
                     Prompt();
                     return;
                 case '\x1a':
                     line.Length = 0;
                     Out("^Z\r\n");
+                    if (cli != null) { cli.Answer = null; cli.Leave(); }
                     if (mode != "user" && mode != "enable") mode = "enable";
                     Prompt();
                     return;
@@ -355,11 +417,12 @@ namespace Switchsmith
                 case '\x10': History(-1); return;
                 case '\x0e': History(1); return;
                 case '\t':
-                    Complete();
+                    if (cli == null) Complete();
                     return;
                 case '?':
                     Out("?\r\n");
-                    Help(line.ToString());
+                    if (cli == null) Help(line.ToString());
+                    else foreach (string c1 in cli.Commands) if (c1.StartsWith(line.ToString(), StringComparison.OrdinalIgnoreCase)) Out("  " + c1 + "\r\n");
                     Prompt();
                     Out(line.ToString());
                     return;
@@ -412,8 +475,8 @@ namespace Switchsmith
 
         private void PagerKey(char c)
         {
-            Out("\r          \r");
-            if (c == ' ') ShowPage(termLength - 1);
+            Out("\r" + new string(' ', cli == null ? 10 : cli.More.Length) + "\r");
+            if (c == ' ') ShowPage(Page - 1);
             else if (c == '\r' || c == '\n') ShowPage(1);
             else
             {
@@ -425,7 +488,7 @@ namespace Switchsmith
 
         private void Print(List<string> lines)
         {
-            if (termLength <= 0 || lines.Count < termLength)
+            if (Page <= 0 || lines.Count < Page)
             {
                 StringBuilder sb = new StringBuilder();
                 foreach (string l in lines) sb.Append(l).Append("\r\n");
@@ -433,7 +496,7 @@ namespace Switchsmith
                 return;
             }
             pager = new Queue<string>(lines);
-            ShowPage(termLength - 1);
+            ShowPage(Page - 1);
         }
 
         private void ShowPage(int n)
@@ -444,7 +507,7 @@ namespace Switchsmith
             if (pager != null && pager.Count > 0)
             {
                 pagerActive = true;
-                Out(" --More-- ");
+                Out(cli == null ? " --More-- " : cli.More);
             }
             else
             {
@@ -510,12 +573,14 @@ namespace Switchsmith
                 yield return "enable|Turn on privileged commands";
                 yield return "exit|Exit from the EXEC";
                 yield return "logout|Exit from the EXEC";
+                yield return "dir|List files on a filesystem";
                 yield return "ping <word>|Send echo messages";
                 yield return "show version|System hardware and software status";
                 yield return "show clock|Display the system clock";
                 yield return "show interfaces status|Show interface line status";
                 yield return "show interfaces <if>|Interface status and configuration";
                 yield return "show interfaces <if> status|Show interface line status";
+                yield return "show vlan|VTP VLAN status";
                 yield return "show vlan brief|VTP all VLAN status in brief";
                 yield return "show ip interface brief|Brief summary of IP status and configuration";
                 yield return "show inventory|Show the physical inventory";
@@ -747,6 +812,7 @@ namespace Switchsmith
             string pipe = null;
             int bar = text.IndexOf(" | ", StringComparison.Ordinal);
             if (bar > 0) { pipe = text.Substring(bar + 3).Trim(); text = text.Substring(0, bar); }
+            if (Foreign(text)) return;
             ParseResult p = ParseCmd(text, Tree(TreeMode));
             if (p.Error == "invalid" && mode == "vlan")
             {
@@ -770,6 +836,92 @@ namespace Switchsmith
             else IfMode(p, text);
         }
 
+        private bool Arista { get { return Known != null && Known.Brand == Brand.Arista; } }
+        private SwitchModel Known { get { return Catalog.Find(st.Model); } }
+        private string FlashName { get { return Known == null ? "flash:" : Known.Flash; } }
+
+        private bool Foreign(string text)
+        {
+            SwitchModel known = Known;
+            string t = Cisco.Norm(text);
+            if (known == null) return false;
+            if (Arista && AristaOnly(t, text)) return true;
+            if (!known.ConsoleOnly)
+            {
+                if (TreeMode != "if" || known.NeedsEncapsulation || !t.StartsWith("switchport trunk encap")) return false;
+                Invalid(text, 17);
+                return true;
+            }
+            if (known.Software == "NX-OS")
+            {
+                if (t != "show interfaces status" && t != "write memory" && t != "show interfaces" && !t.StartsWith("interface range")) return false;
+                Out(new string(' ', PromptText.Length + 5) + "^\r\n% Invalid command at '^' marker.\r\n");
+                return true;
+            }
+            if (t.StartsWith("terminal "))
+            {
+                Out("% Unrecognized command\r\n");
+                return true;
+            }
+            if (t != "show interfaces status") return false;
+            StringBuilder sb = new StringBuilder();
+            sb.Append("                                             Flow Link          Back   Mdix\r\n");
+            sb.Append("Port     Type         Duplex  Speed Neg      ctrl State       Pressure Mode\r\n");
+            sb.Append("-------- ------------ ------  ----- -------- ---- ----------- -------- -------\r\n");
+            foreach (DemoIf i in st.Ifs)
+                sb.Append(i.Name.ToLowerInvariant().PadRight(9)).Append(i.Link ? "1G-Copper    Full    1000  Enabled  Off  Up          Disabled On\r\n" : "1G-Copper      --      --     --     --  Down           --     --\r\n");
+            smallPages = new Queue<string>(sb.ToString().Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries));
+            SmallPage();
+            return true;
+        }
+
+        private bool AristaOnly(string t, string text)
+        {
+            if (TreeMode == "if" && (t.StartsWith("switchport trunk encap") || t.StartsWith("switchport mode dynamic") || t.StartsWith("spanning-tree portfast trunk")) || t.StartsWith("interface range") || t.StartsWith("default interface range") || t == "dir" && mode == "user")
+            {
+                Out("% Invalid input\r\n");
+                return true;
+            }
+            Match m = Regex.Match(text.Trim(), @"^(default )?interface (\S+-\d+)$", RegexOptions.IgnoreCase);
+            if (m.Success && (TreeMode == "if" || mode == "config"))
+            {
+                ParseResult p = new ParseResult();
+                p.Words.AddRange(m.Groups[1].Success ? new[] { "default", "interface", "range", "<range>" } : new[] { "interface", "range", "<range>" });
+                p.Values.AddRange(p.Words);
+                p.Values[p.Values.Count - 1] = m.Groups[2].Value;
+                Interfaces(p);
+                return true;
+            }
+            if (mode != "enable") return false;
+            m = Regex.Match(t, @"^(copy running-config|configure replace|delete) (flash:\S+)$");
+            string key = id + "|" + m.Groups[2].Value;
+            DemoState from;
+            if (t == "write memory" || t == "copy running-config startup-config") { Thread.Sleep(200); SaveStartup(); Out("Copy completed successfully.\r\n"); }
+            else if (!m.Success) return false;
+            else if (t.StartsWith("copy")) { lock (flash) flash[key] = st.Clone(); Out("Copy completed successfully.\r\n"); }
+            else
+            {
+                lock (flash) flash.TryGetValue(key, out from);
+                if (from == null) { Out("% Error opening " + m.Groups[2].Value + " (No such file or directory)\r\n"); return true; }
+                if (t.StartsWith("delete")) { lock (flash) flash.Remove(key); return true; }
+                from = from.Clone();
+                st.Hostname = from.Hostname;
+                foreach (DemoIf i in from.Ifs) st.Find(i.Name).Lines = i.Lines;
+                st.Vlans.Clear();
+                foreach (KeyValuePair<int, string> v in from.Vlans) st.Vlans[v.Key] = v.Value;
+            }
+            return true;
+        }
+
+        private Queue<string> smallPages;
+
+        private void SmallPage()
+        {
+            for (int i = 0; i < 20 && smallPages.Count > 0; i++) Out(smallPages.Dequeue() + "\r\n");
+            if (smallPages.Count > 0) Out("More: <space>,  Quit: q or CTRL+Z, One line: <return> ");
+            else smallPages = null;
+        }
+
         private void Exec(ParseResult p, string pipe)
         {
             string w0 = p.Words[0];
@@ -788,6 +940,9 @@ namespace Switchsmith
                     Out("\r\n");
                     Action q = Quit;
                     if (q != null) q();
+                    return;
+                case "dir":
+                    Out("Directory of " + FlashName + "/\r\n\r\n    2  -rwx        2072  Mar 1 2024 00:01:07 +00:00  vlan.dat\r\n\r\n122185728 bytes total (76021760 bytes free)\r\n");
                     return;
                 case "delete":
                     lock (flash) flash.Remove(id + "|" + p.Values[2]);
@@ -818,6 +973,11 @@ namespace Switchsmith
                     if (w0 == "copy" && p.Words[2] != "startup-config")
                     {
                         string target = p.Values[2], key = id + "|" + target;
+                        if (!target.StartsWith(FlashName))
+                        {
+                            Out("%Error opening " + target + " (No such device)\r\n");
+                            return;
+                        }
                         Action save = delegate
                         {
                             lock (flash) flash[key] = st.Clone();
@@ -886,6 +1046,11 @@ namespace Switchsmith
             if (w1 == "version")
             {
                 bool old = st.Model.StartsWith("WS-");
+                if (Arista)
+                {
+                    o.AddRange(new[] { "Arista " + st.Model, "Hardware version: 11.01", "Serial number: " + st.Serial, "", "Software image version: " + st.Version, "Architecture: i686", "", "Uptime: 12 weeks, 3 days, 4 hours and 18 minutes", "Simulated by Switchsmith" });
+                    return o;
+                }
                 if (old)
                 {
                     o.Add("Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M), Version " + st.Version + ", RELEASE SOFTWARE (fc1)");
@@ -919,6 +1084,12 @@ namespace Switchsmith
                 o.Add("NAME: \"c" + st.Model.Substring(st.Model.StartsWith("WS-") ? 4 : 1, 4) + "xx Stack\", DESCR: \"c" + st.Model + " Stack\"");
                 o.Add("PID: " + st.Model.PadRight(18) + ", VID: V02  , SN: " + st.Serial);
                 o.Add("");
+                return o;
+            }
+            if (w1 == "vlan" && Arista)
+            {
+                o.AddRange(new[] { "VLAN  Name                             Status    Ports", "----- -------------------------------- --------- -------------------------------" });
+                foreach (KeyValuePair<int, string> kv in st.Vlans) o.Add(kv.Key.ToString().PadRight(6) + kv.Value.PadRight(33) + "active");
                 return o;
             }
             if (w1 == "vlan")
@@ -1034,7 +1205,8 @@ namespace Switchsmith
         {
             List<string> o = new List<string>();
             o.Add("");
-            o.Add("Port         Name               Status       Vlan       Duplex  Speed Type");
+            int portW = Known != null && Known.OldTable && Known.Layout.Length > 0 ? 10 : 13;
+            o.Add("Port".PadRight(portW) + "Name               Status       Vlan       Duplex  Speed Type");
             foreach (DemoIf i in list)
             {
                 string status = Status(i);
@@ -1044,7 +1216,7 @@ namespace Switchsmith
                 string type = pn.Type == "Te" ? (up ? "SFP-10GBase-SR" : "Not Present") : (i.Name == "Fa0" ? "10/100BaseTX" : (pn.Number > 24 && st.Model.StartsWith("WS-") ? (up ? "1000BaseSX SFP" : "Not Present") : "10/100/1000BaseTX"));
                 string desc = Value(i, "description");
                 if (desc.Length > 18) desc = desc.Substring(0, 18);
-                o.Add(i.Name.PadRight(13) + desc.PadRight(19) + status.PadRight(13) + vlan.PadRight(11) + (up ? "a-full" : "  auto").PadRight(8) + (up ? (pn.Type == "Te" ? " a-10G" : "a-1000") : "  auto").PadRight(6) + " " + type);
+                o.Add(i.Name.PadRight(portW) + desc.PadRight(19) + status.PadRight(13) + vlan.PadRight(11) + (up ? "a-full" : "  auto").PadRight(8) + (up ? (pn.Type == "Te" ? " a-10G" : "a-1000") : "  auto").PadRight(6) + " " + type);
             }
             return o;
         }
@@ -1139,6 +1311,7 @@ namespace Switchsmith
                     Out("                    ^\r\n% Invalid input detected at '^' marker.\r\n\r\n");
                     return;
                 }
+                currentLabel = i.Name;
                 targets.Add(i);
             }
             if (isDefault)
@@ -1197,6 +1370,7 @@ namespace Switchsmith
             if (cmd == "cdp enable") { i.Lines.Remove("no cdp enable"); return; }
             if (cmd == "lldp transmit" || cmd == "lldp receive") { i.Lines.Remove("no " + cmd); return; }
             if (cmd == "switchport") return;
+            if (Arista && cmd == "switchport mode access") { i.Lines.RemoveAll(delegate(string l) { return l.StartsWith("switchport mode "); }); return; }
             if (cmd == "spanning-tree bpduguard disable") { i.Lines.RemoveAll(delegate(string l) { return l.StartsWith("spanning-tree bpduguard"); }); return; }
             if (cmd == "speed auto" || cmd == "duplex auto" || cmd == "power inline auto")
             {
@@ -1221,6 +1395,7 @@ namespace Switchsmith
             {
                 cmd = "switchport trunk allowed vlan " + (words[4] == "none" ? "none" : VlanText(VlanSet(words[4])));
             }
+            if (Arista && cmd == "switchport access vlan 1") { i.Lines.RemoveAll(delegate(string l) { return l.StartsWith("switchport access vlan "); }); return; }
             if (key == "switchport access vlan" || key == "switchport voice vlan")
             {
                 int v = int.Parse(words[words.Count - 1]);
@@ -1229,6 +1404,11 @@ namespace Switchsmith
                     st.Vlans[v] = "VLAN" + v.ToString("0000");
                     Out("% Access VLAN does not exist. Creating vlan " + v + "\r\n");
                 }
+            }
+            if (cmd == "switchport mode trunk" && Known != null && Known.NeedsEncapsulation && Value(i, "switchport trunk encapsulation").Length == 0)
+            {
+                Out("Command rejected: An interface whose trunk encapsulation is \"Auto\" can not be configured to \"trunk\" mode.\r\n");
+                return;
             }
             if (key != null)
             {

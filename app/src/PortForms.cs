@@ -271,9 +271,13 @@ namespace Switchsmith
             pick.Placeholder = L.T("pickTemplate");
             pick.Bounds = new Rectangle(x, Ui.D(44), w, Ui.D(40));
             List<Template> all = Store.Templates.FindAll(delegate(Template any) { return !any.ForSwitch; });
-            all.Sort(delegate(Template a, Template b) { return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase); });
+            all.Sort(delegate(Template a, Template b)
+            {
+                int wrong = (a.WrongFor(host) != null).CompareTo(b.WrongFor(host) != null);
+                return wrong != 0 ? wrong : string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase);
+            });
             foreach (Template t in all)
-                pick.Items.Add(new DropItem(t.Name, t.Id) { Dot = Theme.Accents[Math.Max(0, Math.Min(Theme.Accents.Length - 1, t.Color))] });
+                pick.Items.Add(new DropItem(t.Name, t.Id) { Sub = t.TargetLabel.Length > 0 ? t.TargetLabel : null, Dot = Theme.Accents[Math.Max(0, Math.Min(Theme.Accents.Length - 1, t.Color))] });
             pick.Changed += delegate { Choose(Store.FindTemplate(pick.Value as string)); };
             Body.Controls.Add(pick);
             info = Ui.Label("", Fonts.Body(12.5f * Ui.Sc), Theme.P.Muted);
@@ -317,7 +321,9 @@ namespace Switchsmith
                 if (missing != null && !t.Ask.Contains(missing)) { text = L.F("missingValueText", missing, t.Name); ok = false; }
             }
             info.Text = text;
-            info.ForeColor = ok || t == null ? Theme.P.Muted : Theme.P.Danger;
+            string made = ok ? t.WrongFor(host) : null;
+            if (made != null) info.Text = made;
+            info.ForeColor = made == null && (ok || t == null) ? Theme.P.Muted : Theme.P.Danger;
             go.Enabled = cmds.Enabled = ok;
             int rows = t == null ? 0 : t.AskedVariables.Count;
             pane.Height = Math.Min(4 * Ui.D(74), ValuesPane.Needed(rows));
@@ -336,6 +342,40 @@ namespace Switchsmith
         {
             base.OnShown(e);
             pane.FocusFirst();
+        }
+    }
+
+    internal sealed class MadeForForm : DialogForm
+    {
+        private readonly Dropdown make, model;
+        public string Model { get { return model.Value as string ?? ""; } }
+
+        public MadeForForm(string chosen, string brand) : base(L.T("madeModelTitle"), "router", 460, 300)
+        {
+            int x = Ui.D(24), w = Ui.D(412);
+            AddLabel(Body, L.T("fieldBrand"), x, Ui.D(16), w, true);
+            make = new Dropdown();
+            make.Bounds = new Rectangle(x, Ui.D(40), w, Ui.D(40));
+            foreach (Brand b in Brand.All) make.Items.Add(new DropItem(b.Name, b.Id) { Icon = "router" });
+            make.Changed += delegate { Fill(null); };
+            Body.Controls.Add(make);
+            AddLabel(Body, L.T("fieldModel"), x, Ui.D(92), w, true);
+            model = new Dropdown();
+            model.Bounds = new Rectangle(x, Ui.D(116), w, Ui.D(40));
+            Body.Controls.Add(model);
+            SwitchModel m = Catalog.Find(chosen);
+            make.SelectValue((m != null ? m.Brand : Brand.Get(brand)).Id);
+            Fill(chosen);
+            AddButton(L.T("cancel"), null, BtnKind.Secondary, DialogResult.Cancel);
+            AddButton(L.T("choose"), null, BtnKind.Primary, DialogResult.OK);
+        }
+
+        private void Fill(string id)
+        {
+            model.Items.Clear();
+            foreach (SwitchModel m in Catalog.Families(Brand.Get(make.Value as string))) model.Items.Add(new DropItem(m.Family, m.Id) { Sub = m.Software });
+            model.SelectValue(id);
+            if (model.SelectedIndex < 0) model.SelectedIndex = 0;
         }
     }
 

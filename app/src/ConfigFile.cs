@@ -20,6 +20,7 @@ namespace Switchsmith
             ConfigFile f = new ConfigFile();
             List<string> body = null;
             List<int> vlans = null;
+            int dell = 0;
             foreach (string raw in Cisco.SplitLines(text))
             {
                 string line = raw.TrimEnd();
@@ -29,20 +30,41 @@ namespace Switchsmith
                 if (line[0] == ' ')
                 {
                     string l = line.Trim();
-                    if (l.Length == 0 || l.StartsWith("!")) continue;
+                    if (l.Length == 0 || l.StartsWith("!") || l == "exit") continue;
                     if (body != null) body.Add(l);
-                    else if (vlans != null && vlans.Count == 1 && l.StartsWith("name ")) f.Vlans[vlans[0]] = l.Substring(5).Trim();
+                    else if (vlans != null && vlans.Count == 1 && l.StartsWith("name ")) f.AddName(vlans[0], l.Substring(5).Trim().Trim('"'));
+                    else if (dell > 0 && l.StartsWith("description ")) f.AddName(dell, l.Substring(12).Trim().Trim('"'));
+                    else if (vlans != null && vlans.Count == 1 && (l.StartsWith("untagged ") || l.StartsWith("tagged "))) f.Each(l.Substring(l.IndexOf(' ') + 1), l.Substring(0, l.IndexOf(' ')) + " vlan " + vlans[0].ToString(CultureInfo.InvariantCulture), "", false);
                     continue;
                 }
                 body = null;
                 vlans = null;
+                dell = 0;
+                Match svi = Regex.Match(line, @"^interface vlan(\d{1,4})$");
+                if (svi.Success)
+                {
+                    dell = int.Parse(svi.Groups[1].Value, CultureInfo.InvariantCulture);
+                    f.AddVlan(dell, "");
+                    continue;
+                }
+                if (f.Flat(line)) continue;
+                if (line.StartsWith("set "))
+                {
+                    f.Junos(line);
+                    continue;
+                }
+                if (line.StartsWith("vlan batch "))
+                {
+                    foreach (int v in VlanList(Regex.Replace(Regex.Replace(line.Substring(11).Trim(), @"\s+to\s+", "-"), @"\s+", ","))) f.AddVlan(v, "");
+                    continue;
+                }
                 if (line.StartsWith("interface ", StringComparison.OrdinalIgnoreCase))
                 {
                     string name = line.Substring(10).Trim();
                     if (Switchsmith.Ports.IsVirtual(name)) continue;
                     string port = Switchsmith.Ports.Normalize(name);
                     if (port == null) continue;
-                    body = new List<string>();
+                    if (!f.fromVlans.Contains(port) || !f.Ports.TryGetValue(port, out body)) body = new List<string>();
                     f.Ports[port] = body;
                     continue;
                 }
@@ -52,6 +74,62 @@ namespace Switchsmith
                 foreach (int v in vlans) f.AddVlan(v, "");
             }
             return f;
+        }
+
+        private static readonly Regex[] FlatRx =
+        {
+            new Regex(@"^(interfaces (?:port )?)(\d+/\S+)( (?:admin-state|admin|alias) .+)$", RegexOptions.Compiled),
+            new Regex(@"^(vlan \d+ (?:members port|port default|802\.1q) )(\d+/\S+)(.*)$", RegexOptions.Compiled),
+            new Regex(@"^(configure vlan \S+ add ports )(\d.*?)( (?:tagged|untagged))$", RegexOptions.Compiled),
+            new Regex(@"^((?:enable|disable) ports? )(\d.*)()$", RegexOptions.Compiled),
+            new Regex(@"^(configure ports )(\d.*?)( (?:description-string|display-string) .+)$", RegexOptions.Compiled),
+        };
+        private readonly HashSet<string> fromVlans = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private void AddName(int id, string name) { if (Vlans.ContainsKey(id)) Vlans[id] = name; }
+
+        private void Each(string spec, string before, string after, bool withPort)
+        {
+            foreach (string port in Switchsmith.Ports.Expand(Regex.Replace(spec, @"\s+", ""), null))
+            {
+                List<string> lines;
+                if (!Ports.TryGetValue(port, out lines)) { Ports[port] = lines = new List<string>(); fromVlans.Add(port); }
+                lines.Add(withPort ? before + port + after : before);
+            }
+        }
+
+        private bool Flat(string line)
+        {
+            foreach (Regex rx in FlatRx)
+            {
+                Match m = rx.Match(line);
+                if (!m.Success) continue;
+                Each(m.Groups[2].Value, m.Groups[1].Value.Replace("\"", ""), m.Groups[3].Value, true);
+                return true;
+            }
+            Match v = Regex.Match(line, @"^vlan ([\d,\-]+) (?:(?:admin-state )?(?:enable|disable))?\s*(?:name ""?([^""]*)""?)?$");
+            if (v.Success)
+            {
+                foreach (int id in VlanList(v.Groups[1].Value)) AddVlan(id, v.Groups[2].Value.Trim());
+                return true;
+            }
+            v = Regex.Match(line, @"^(?:create|configure) vlan ""?([^""\s]+)""? tag (\d+)$");
+            if (v.Success) AddVlan(int.Parse(v.Groups[2].Value, CultureInfo.InvariantCulture), v.Groups[1].Value);
+            return v.Success;
+        }
+
+        private void Junos(string line)
+        {
+            Match m = Regex.Match(line, @"^set interfaces (\S+) (.+)$");
+            string port = m.Success ? Switchsmith.Ports.Normalize(m.Groups[1].Value) : null;
+            if (port != null)
+            {
+                List<string> lines;
+                if (!Ports.TryGetValue(port, out lines)) Ports[port] = lines = new List<string>();
+                lines.Add("set " + m.Groups[2].Value.Trim());
+            }
+            m = Regex.Match(line, @"^set vlans (\S+) vlan-id (\d+)$");
+            if (m.Success) AddVlan(int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture), m.Groups[1].Value);
         }
 
         internal static List<int> VlanList(string text)
@@ -68,7 +146,7 @@ namespace Switchsmith
             return r;
         }
 
-        private void AddVlan(int id, string name)
+        public void AddVlan(int id, string name)
         {
             if (id < 2 || id > 4094 || (id >= 1002 && id <= 1005)) return;
             string known;
@@ -146,7 +224,7 @@ namespace Switchsmith
             foreach (string port in Switchsmith.Ports.Sorted(ports))
             {
                 p.Ports.Add(port);
-                p.Lines[port] = new List<string>(Ports[port]);
+                p.Lines[port] = Brand.Of(host).BackLines(new List<string>(Ports[port]));
             }
             foreach (KeyValuePair<int, string> v in vlans) p.Vlans[v.Key] = v.Value;
             return p;

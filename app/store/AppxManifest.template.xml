@@ -27,7 +27,7 @@
     <Application Id="Switchsmith" Executable="Switchsmith.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="Switchsmith"
-        Description="Connect to your Cisco switches and push saved port templates in a few clicks."
+        Description="Connect to your network switches and push saved port templates in a few clicks."
         BackgroundColor="transparent"
         Square150x150Logo="Images\Square150x150Logo.png"
         Square44x44Logo="Images\Square44x44Logo.png">

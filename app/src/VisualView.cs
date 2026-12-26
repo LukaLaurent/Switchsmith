@@ -222,7 +222,7 @@ namespace Switchsmith
                 PortStatus st;
                 plate.Status.TryGetValue(port, out st);
                 List<string> lines = Sessions.ConfigOf(session.Host.Id, port);
-                facts.Add(PortFacts.Of(lines, st));
+                facts.Add(PortFacts.Of(lines, st, session.Brand, Sessions.VlansOf(session.Host.Id)));
                 if (lines == null) { read = false; continue; }
                 if (sel.Count > 1) text.Add((text.Count > 0 ? "\n" : "") + "interface " + port);
                 foreach (string l in lines) text.Add(sel.Count > 1 ? " " + l : l);
@@ -350,9 +350,19 @@ namespace Switchsmith
 
     internal sealed class PortFacts
     {
-        public string Description = "", Mode = "auto", Vlan = "", Status = "";
+        public string Description = "", Mode = "auto", Vlan = "", Status = "", Untagged = "";
+        public SortedDictionary<int, string> Known;
 
-        public static PortFacts Of(List<string> lines, PortStatus st)
+        public static PortFacts Of(List<string> lines, PortStatus st) { return Of(lines, st, Brand.Cisco, null); }
+
+        private static string VlanId(string name, SortedDictionary<int, string> vlans)
+        {
+            name = name.Trim('"');
+            if (vlans != null) foreach (KeyValuePair<int, string> v in vlans) if (v.Value == name) return v.Key.ToString();
+            return name == "default" ? "1" : name;
+        }
+
+        public static PortFacts Of(List<string> lines, PortStatus st, Brand brand, SortedDictionary<int, string> vlans)
         {
             PortFacts f = new PortFacts();
             string seen = st == null ? "" : st.Vlan;
@@ -364,7 +374,11 @@ namespace Switchsmith
                 f.Vlan = f.Mode == "access" ? seen : "";
                 return f;
             }
+            if (brand is TagBrand) return ((TagBrand)brand).Facts(lines, st, vlans);
+            f.Known = vlans;
             string access = "", allowed = "";
+            const string junos = "set unit 0 family ethernet-switching ";
+            f.Mode = brand.DefaultMode;
             foreach (string raw in lines)
             {
                 string l = Cisco.Norm(raw);
@@ -375,6 +389,32 @@ namespace Switchsmith
                 else if (l.StartsWith("switchport access vlan ")) access = l.Substring(23);
                 else if (l.StartsWith("switchport trunk allowed vlan add ")) allowed += "," + l.Substring(34);
                 else if (l.StartsWith("switchport trunk allowed vlan ")) allowed = l.Substring(30);
+                else if (l.StartsWith("vlan access ")) { f.Mode = "access"; access = l.Substring(12); }
+                else if (l.StartsWith("vlan trunk allowed ")) { f.Mode = "trunk"; allowed += (allowed.Length > 0 ? "," : "") + l.Substring(19); }
+                else if (l.StartsWith("vlan trunk native ")) f.Mode = "trunk";
+                else if (l == "port link-type access") f.Mode = "access";
+                else if (l == "port link-type trunk") f.Mode = "trunk";
+                else if (l == "undo portswitch" || l == "routing" || l.StartsWith("set unit 0 family inet")) f.Mode = "routed";
+                else if (l.StartsWith("port default vlan ")) access = l.Substring(18);
+                else if (l.StartsWith("port access vlan ")) access = l.Substring(17);
+                else if (l.StartsWith("port trunk permit vlan ")) allowed += (allowed.Length > 0 ? "," : "") + l.Substring(23).Replace(" to ", "-").Replace(" ", ",");
+                else if (l.StartsWith("port trunk allow-pass vlan ")) allowed += (allowed.Length > 0 ? "," : "") + l.Substring(27).Replace(" to ", "-").Replace(" ", ",");
+                else if (l.StartsWith("set description ")) f.Description = raw.Trim().Substring(16).Trim().Trim('"');
+                else if (l.StartsWith(junos + "interface-mode ")) f.Mode = l.Substring(junos.Length + 15);
+                else if (l.StartsWith(junos + "vlan members ")) allowed += (allowed.Length > 0 ? "," : "") + VlanId(raw.Trim().Substring(junos.Length + 13), vlans);
+            }
+            if (brand == Brand.Juniper && f.Mode == "access") access = allowed;
+            if (brand == Brand.Huawei && f.Mode == "trunk") 
+            {
+                bool first = !lines.Exists(delegate(string x) { return Cisco.Norm(x) == "undo port trunk allow-pass vlan 1"; });
+                allowed = first && allowed == "2-4094" ? "all" : !first ? (allowed.Length == 0 ? "none" : allowed) : allowed.Length == 0 ? "1" : "1," + allowed;
+            }
+            if (brand == Brand.Comware && f.Mode == "trunk")
+                allowed = allowed == "1-4094" ? "all" : allowed.Length > 0 ? allowed : lines.Exists(delegate(string x) { return Cisco.Norm(x) == "undo port trunk permit vlan 1"; }) ? "none" : "1";
+            if (brand == Brand.Dell10)
+            {
+                f.Description = f.Description.Trim('"');
+                if (f.Mode == "trunk" && allowed.Length == 0) allowed = "none";
             }
             if (f.Mode == "trunk") f.Vlan = allowed.Length == 0 ? "all" : allowed;
             else if (f.Mode != "routed") f.Vlan = access.Length > 0 ? access : "1";

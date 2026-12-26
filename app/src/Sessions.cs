@@ -103,13 +103,18 @@ namespace Switchsmith
 
         public static void CloseAll()
         {
-            Session[] open = All.ToArray();
+            CloseAll(All.ToArray());
+            All.Clear();
+        }
+
+        public static void CloseAll(Session[] open)
+        {
             foreach (Session s in open)
             {
                 try { s.Dispose(); } catch { }
             }
-            foreach (Session s in open) s.WaitClosed(4000);
-            All.Clear();
+            DateTime end = DateTime.Now.AddSeconds(8);
+            foreach (Session s in open) s.WaitClosed(Math.Max(50, Math.Min(4000, (int)(end - DateTime.Now).TotalMilliseconds)));
         }
 
         private static void Raise()
@@ -138,6 +143,12 @@ namespace Switchsmith
             ConfigFile f;
             List<string> l;
             return Configs.TryGetValue(hostId, out f) && f != null && f.Ports.TryGetValue(port, out l) ? l : null;
+        }
+
+        public static SortedDictionary<int, string> VlansOf(string hostId)
+        {
+            ConfigFile f;
+            return Configs.TryGetValue(hostId, out f) && f != null ? f.Vlans : null;
         }
 
         public static void SaveResults(string hostId, HistoryEntry e)

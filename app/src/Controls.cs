@@ -128,6 +128,7 @@ namespace Switchsmith
         public string Icon;
         public string Subtitle;
         public Color Fill = Color.Empty;
+        public Action<Graphics> Behind;
         public readonly List<int> Dividers = new List<int>();
         public int HeaderHeight { get { return Title == null ? 0 : Ui.D(Subtitle == null ? 54 : 68); } }
 
@@ -141,7 +142,8 @@ namespace Switchsmith
             Graphics g = e.Graphics;
             Palette p = Theme.P;
             Color under = Parent != null ? Parent.BackColor : p.Bg;
-            g.Clear(under);
+            if (Behind == null) g.Clear(under);
+            else Behind(g);
             Icons.Smooth(g);
             float sc = Ui.Sc;
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);

@@ -21,6 +21,8 @@ namespace Switchsmith
         public SwitchesPage Switches;
         public TemplatesPage Templates;
         public DeployPage Deploy;
+        public MapPage Map;
+        public static readonly int[] TabOrder = { 0, 5, 1, 2, 3, 4 };
         private Control current;
         private readonly Toast toast;
         public readonly RdpDeck Deck;
@@ -207,7 +209,7 @@ namespace Switchsmith
             if (i == tab && current != null) return;
             tab = i;
             toast.Reposition(this);
-            for (int k = 0; k < pills.Count; k++) { pills[k].Selected = k == i; pills[k].Invalidate(); }
+            for (int k = 0; k < pills.Count; k++) { pills[k].Selected = TabOrder[k] == i; pills[k].Invalidate(); }
             ShowPage();
         }
 
@@ -235,12 +237,12 @@ namespace Switchsmith
             header.MouseDown += Drag;
             header.DoubleClick += delegate { ToggleMax(); };
 
-            string[] names = { L.T("tabSwitches"), L.T("tabDeploy"), L.T("tabTemplates"), L.T("tabSettings"), L.T("tabAbout") };
-            string[] icons = { "dns", "rocket_launch", "layers", "settings", "info" };
+            string[] names = { L.T("tabSwitches"), L.T("tabMap"), L.T("tabDeploy"), L.T("tabTemplates"), L.T("tabSettings"), L.T("tabAbout") };
+            string[] icons = { "dns", "map", "rocket_launch", "layers", "settings", "info" };
             for (int i = 0; i < names.Length; i++)
             {
-                int index = i;
-                TabPill t = new TabPill(names[i], icons[i], i == tab);
+                int index = TabOrder[i];
+                TabPill t = new TabPill(names[i], icons[i], index == tab);
                 t.Click += delegate { SelectTab(index); };
                 header.Controls.Add(t);
                 pills.Add(t);
@@ -260,9 +262,11 @@ namespace Switchsmith
             Controls.Add(header);
 
             if (Switches != null) Switches.Detach();
+            if (Map != null && !Map.IsDisposed) Map.Dispose();
             Switches = new SwitchesPage(this);
             Templates = new TemplatesPage(this);
             Deploy = new DeployPage(this);
+            Map = new MapPage(this);
             if (selHost != null) Switches.SelectHost(selHost);
             if (selSession != null) Switches.ShowSessionFor(selSession);
             if (selTemplate != null) Templates.Select(selTemplate);
@@ -322,6 +326,7 @@ namespace Switchsmith
                 case 0: next = Switches; break;
                 case 1: next = Deploy; break;
                 case 2: next = Templates; break;
+                case 5: next = Map; break;
                 case 3: next = new SettingsPage(this); break;
                 default: next = new AboutPage(); break;
             }
@@ -369,12 +374,12 @@ namespace Switchsmith
             if (keyData == (Keys.Control | Keys.Tab) || keyData == (Keys.Control | Keys.Shift | Keys.Tab))
             {
                 int dir = (keyData & Keys.Shift) != 0 ? -1 : 1;
-                SelectTab((tab + dir + 5) % 5);
+                SelectTab(TabOrder[(Array.IndexOf(TabOrder, tab) + dir + TabOrder.Length) % TabOrder.Length]);
                 return true;
             }
-            if (keyData >= (Keys.Control | Keys.D1) && keyData <= (Keys.Control | Keys.D5))
+            if (keyData >= (Keys.Control | Keys.D1) && keyData <= (Keys.Control | Keys.D6))
             {
-                SelectTab((int)(keyData & Keys.KeyCode) - (int)Keys.D1);
+                SelectTab(TabOrder[(int)(keyData & Keys.KeyCode) - (int)Keys.D1]);
                 return true;
             }
             return base.ProcessCmdKey(ref msg, keyData);
@@ -406,9 +411,36 @@ namespace Switchsmith
             catch (Exception ex) { Log.Error("Could not open file: " + ex.Message); }
         }
 
+        private bool closing, closed;
+
+        private void CloseGently()
+        {
+            closing = true;
+            header.Enabled = content.Enabled = false;
+            toast.Show(this, L.T("closing"), "busy");
+            Update();
+            Session[] open = Sessions.All.ToArray();
+            System.Threading.Thread t = new System.Threading.Thread(delegate() { Sessions.CloseAll(open); });
+            t.IsBackground = true;
+            t.Start();
+            DateTime start = DateTime.Now;
+            Timer wait = new Timer { Interval = 40 };
+            wait.Tick += delegate
+            {
+                double spent = (DateTime.Now - start).TotalMilliseconds;
+                if (spent < 350 || t.IsAlive && spent < 12000) return;
+                wait.Dispose();
+                Sessions.All.Clear();
+                closed = true;
+                Close();
+            };
+            wait.Start();
+        }
+
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            int open = Sessions.OpenCount;
+            if (closing && !closed && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; return; }
+            int open = closed ? 0 : Sessions.OpenCount;
             if (open > 0 && e.CloseReason == CloseReason.UserClosing && !Program.Rendering && !Program.Uninstalling)
             {
                 if (!Dialogs.Ask(this, L.T("quitTitle"), open == 1 ? L.T("quitOne") : L.F("quitMany", open), L.T("quit"), L.T("cancel"), "power_off", true))
@@ -421,6 +453,12 @@ namespace Switchsmith
             s.Maximized = WindowState == FormWindowState.Maximized;
             if (WindowState == FormWindowState.Normal) { s.WindowW = Width; s.WindowH = Height; }
             if (!Program.Rendering) Store.SaveSettings();
+            if (open > 0 && e.CloseReason == CloseReason.UserClosing && !Program.Uninstalling)
+            {
+                e.Cancel = true;
+                CloseGently();
+                return;
+            }
             Hide();
             base.OnFormClosing(e);
         }
@@ -442,6 +480,7 @@ namespace Switchsmith
         private string text = "";
         private string kind = "ok";
         private readonly Timer hide;
+        private Spinner spin;
 
         public Toast()
         {
@@ -467,7 +506,14 @@ namespace Switchsmith
             BringToFront();
             Invalidate();
             hide.Stop();
-            hide.Start();
+            if (kind == "busy")
+            {
+                BackColor = Theme.P.Dark ? Theme.C(0x2A3038) : Theme.Charcoal;
+                if (spin == null) Controls.Add(spin = new Spinner(D(22)));
+                spin.Location = new Point(D(15), (Height - spin.Height) / 2);
+            }
+            else hide.Start();
+            if (spin != null) spin.Visible = kind == "busy";
         }
 
         public void Reposition(Form f)
@@ -485,7 +531,7 @@ namespace Switchsmith
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             Ui.FillRound(g, r, 12 * Sc, bg);
             Color ic = kind == "error" ? p.Danger : kind == "warn" ? p.Warning : kind == "info" ? Theme.C(0x93BFC4) : p.Success;
-            Icons.Draw(g, kind == "error" ? "error" : kind == "warn" ? "warning" : kind == "info" ? "info" : "check_circle", new RectangleF(D(14), 0, D(24), Height), ic, 21 * Sc, true);
+            if (kind != "busy") Icons.Draw(g, kind == "error" ? "error" : kind == "warn" ? "warning" : kind == "info" ? "info" : "check_circle", new RectangleF(D(14), 0, D(24), Height), ic, 21 * Sc, true);
             Ui.Text(g, text, Fonts.Strong(13.5f * Sc), new Rectangle(D(46), 0, Width - D(60), Height), Theme.OffWhite, Ui.Left);
         }
     }

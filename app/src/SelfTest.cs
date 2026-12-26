@@ -10,14 +10,14 @@ using System.Windows.Forms;
 
 namespace Switchsmith
 {
-    internal static class SelfTest
+    internal static partial class SelfTest
     {
         private static int failed, passed;
 
         private static void Ok(bool cond, string name)
         {
-            if (cond) passed++;
-            else { failed++; Console.WriteLine("FAIL " + name); }
+            if (cond) Interlocked.Increment(ref passed);
+            else { Interlocked.Increment(ref failed); Console.WriteLine("FAIL " + name); }
         }
 
         private static void Eq(object a, object b, string name)
@@ -121,7 +121,7 @@ namespace Switchsmith
             return failed == 0 ? 0 : 1;
         }
 
-        public static int Run()
+        public static int Run(string only)
         {
             string home = Path.Combine(Path.GetTempPath(), "switchsmith-selftest-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Program.Root = home;
@@ -130,25 +130,15 @@ namespace Switchsmith
             L.Lang = "en";
             try
             {
-                TestPorts();
-                TestCisco();
-                TestVt();
-                TestDemo();
-                TestJson();
-                TestSwitchTemplate();
-                TestDeploy();
-                TestReconnect();
-                TestTelnet();
-                TestFiles();
-                TestTemplates();
-                TestFolders();
-                TestConfig();
-                TestPortActions();
-                TestSwitchFile();
-                TestConnections();
-                TestFacts();
-                TestStack();
-                TestInstall();
+                Dictionary<string, Action[]> groups = new Dictionary<string, Action[]>();
+                groups["basics"] = new Action[] { TestPorts, TestCisco, TestBrands, TestFrenchBrands, TestMaps, TestVt, TestDemo, TestJson, TestSwitchTemplate, TestTemplates, TestFolders };
+                groups["deploy"] = new Action[] { TestDeploy, TestConfig, TestPortActions, TestStack };
+                groups["links"] = new Action[] { TestReconnect, TestTelnet, TestFiles, TestSwitchFile, TestConnections, TestFacts, TestInstall };
+                groups["models"] = new Action[] { TestModels };
+                groups["brands"] = new Action[] { TestOtherBrands };
+                if (only != null && !groups.ContainsKey(only)) only = null;
+                foreach (KeyValuePair<string, Action[]> g in groups)
+                    if (only == null || g.Key == only) foreach (Action test in g.Value) test();
             }
             catch (Exception ex)
             {
@@ -234,6 +224,9 @@ namespace Switchsmith
             Eq(vt.CursorLineText(), "line29", "vt backspace");
             vt.Resize(40, 8);
             Eq(vt.CursorLineText(), "line29", "vt resize keeps cursor line");
+            Vt edge = new Vt(10, 5);
+            edge.Feed("123456789 abc\r\nx  ");
+            Eq(edge.Text(edge.FirstAbs, edge.EndAbs).Split('\n')[0], "123456789 abc", "vt keeps a space at the edge");
             Random rnd = new Random(7);
             string finals = "ABCDEFGHJKLMPSTXdfhlmnrsu@";
             DateTime start = DateTime.Now;
@@ -671,6 +664,134 @@ namespace Switchsmith
             return s;
         }
 
+        private static void TestModels()
+        {
+            string real = "Port         Name               Status       Vlan       Duplex  Speed Type\n" +
+                "Twe1/0/4     * Device 3 *       connected    123,1234   a-full a-1000 10/100/1000BaseTX SFP\n" +
+                "Twe1/0/17    Device 5           connected    pvlan prom   full    10G SFP-10GBase-SR\n" +
+                "Twe2/0/32                       monitoring   1            full    10G SFP-10GBase-SR\n" +
+                "Hu1/0/25/1                      notconnect   1            auto   auto unknown\n" +
+                "Fif1/0/1                        connected    trunk        full    50G QSFP\n" +
+                "Fou1/0/2                        connected    trunk        full   400G QSFP\n" +
+                "Ap1/0/1                         connected    1          a-full a-1000 App-hosting port\n";
+            Eq(Cisco.ParseStatus(real).Count, 7, "status table of a 9500 or 9600");
+            string old = "Port      Name               Status       Vlan       Duplex  Speed Type\n" +
+                "Fa0/1     *** connected to U notconnect   150          auto   auto 10/100BaseTX\n" +
+                "Fa0/6     suspended customer disabled     789          auto   auto 10/100BaseTX\n";
+            List<PortStatus> l = Cisco.ParseStatus(old);
+            Ok(l.Count == 2 && l[0].Status == "notconnect" && l[1].Status == "disabled", "status words inside a description");
+            Ok(Cisco.WantsEncapsulation("Command rejected: An interface whose trunk encapsulation is \"Auto\" can not be configured to \"trunk\" mode."), "encapsulation refusal noticed");
+            Session plain = DemoSession("C9300-48P");
+            Template both = new Template { Name = "Both", Body = "switchport trunk encapsulation dot1q\nswitchport mode trunk" };
+            Deploy(plain, both, Ports.Expand("Gi1/0/20-21", null), "range", Catalog.Find("C9300-48P"), "template written for a 3560");
+            plain.Dispose();
+            Eq(Ports.Normalize("Two1/0/1"), "Tw1/0/1", "two gigabit prefix");
+            Eq(Ports.Normalize("FiveGigabitEthernet1/0/1"), "Fi1/0/1", "five gigabit name");
+
+            List<Thread> jobs = new List<Thread>();
+            foreach (SwitchModel each in Catalog.Models.FindAll(delegate(SwitchModel x) { return x.Brand == Brand.Cisco; }))
+            {
+                SwitchModel m = each;
+                jobs.Add(Job(m.Id, delegate { if (m.ConsoleOnly) TryConsole(m); else TryModel(m); }));
+            }
+            foreach (Thread t in jobs) Ok(t.Join(170000), "model test finished");
+        }
+
+        private static Thread Job(string name, Action work)
+        {
+            Thread t = new Thread(delegate()
+            {
+                try { work(); }
+                catch (Exception ex) { Ok(false, name + ": " + ex.Message); }
+            });
+            t.IsBackground = true;
+            t.Start();
+            return t;
+        }
+
+        private static void TestOtherBrands()
+        {
+            List<Thread> jobs = new List<Thread>();
+            foreach (SwitchModel each in Catalog.Models.FindAll(delegate(SwitchModel x) { return x.Brand != Brand.Cisco; }))
+            {
+                SwitchModel m = each;
+                jobs.Add(Job(m.Id, delegate { TryBrand(m, true); }));
+                jobs.Add(Job(m.Id, delegate { TryBrand(m, false); }));
+            }
+            foreach (Thread t in jobs) Ok(t.Join(170000), "brand test finished");
+        }
+
+        private static string Difference(string a, string b)
+        {
+            List<string> x = Cisco.SplitLines(a), y = Cisco.SplitLines(b);
+            for (int i = 0; i < Math.Max(x.Count, y.Count); i++)
+            {
+                string l = i < x.Count ? x[i] : "(none)", r = i < y.Count ? y[i] : "(none)";
+                if (l != r) return ", line " + i + " [" + l + "] became [" + r + "]";
+            }
+            return "";
+        }
+
+        private static void TryConsole(SwitchModel m)
+        {
+            Session s = DemoSession(m.Id);
+            DateTime start = DateTime.Now;
+            string error = null;
+            try { Deployer.Detect(s); } catch (Exception ex) { error = ex.Message; }
+            Ok(error != null && (DateTime.Now - start).TotalSeconds < 12, m.Id + " gives up on the ports quickly: " + error);
+            Ok(s.AtPrompt && s.State == SessionState.Connected, m.Id + " console still usable");
+            s.Dispose();
+        }
+
+        private static Deployer Deploy(Session s, Template t, List<string> ports, string mode, SwitchModel m, string what)
+        {
+            DeployPlan plan = DeployPlan.FromTemplate(s.Host, t, null, ports, mode);
+            plan.Backup = plan.Verify = plan.WriteMemory = true;
+            Deployer d = new Deployer(s, plan);
+            d.Run();
+            List<string> why = new List<string>();
+            foreach (PortResult r in d.Entry.Results) if (r.Status != "ok") why.Add(r.Port + " " + r.Status + " " + r.Message);
+            Eq(d.Entry.Overall, "ok", m.Id + " " + what + ": " + (why.Count > 0 ? why[0] : d.Entry.Summary));
+            Ok(d.Entry.WroteMemory && d.Entry.CanGoBack, m.Id + " " + what + " saved, can go back. " + d.Entry.Summary);
+            return d;
+        }
+
+        private static void TryModel(SwitchModel m)
+        {
+            Session s = DemoSession(m.Id);
+            List<string> expected = Ports.Sorted(DemoSwitch.Factory(m.Id).Ifs.ConvertAll(delegate(DemoIf i) { return i.Name; }));
+            List<string> found = Ports.Sorted(Deployer.Detect(s).ConvertAll(delegate(PortStatus p) { return p.Port; }));
+            Eq(string.Join(" ", found.ToArray()), string.Join(" ", expected.ToArray()), m.Id + " ports");
+            List<string> pick = new List<string>();
+            HashSet<string> kinds = new HashSet<string>();
+            foreach (string n in found)
+            {
+                PortName p = Ports.Parse(n);
+                if (p.Type != "Ap" && n != "Fa0" && n != m.Uplink && kinds.Add(p.GroupKey)) pick.AddRange(Ports.Expand(n + "-" + (p.Number + 1), null).FindAll(found.Contains));
+            }
+            s.EnsureEnable();
+            string clean = s.Run("show running-config", 30000);
+            Template wifi = new Template { Name = "Wifi", Body = "description Wifi\nswitchport mode trunk\nswitchport trunk allowed vlan 2\nspanning-tree portfast trunk\nno shutdown" };
+            Template office = new Template { Name = "Office", Body = "description Office\nswitchport mode access\nswitchport access vlan 10\nspanning-tree portfast\nno shutdown" };
+            Deployer d = Deploy(s, wifi, pick, "range", m, "trunk range");
+            Ok(Deployer.PortConfig(s, pick).Split(new[] { "switchport mode trunk" }, StringSplitOptions.None).Length == pick.Count + 1, m.Id + " trunk on every port");
+            Deployer back = new Deployer(s, Deployer.RollbackPlan(d.Entry, s.Host));
+            back.Run();
+            Eq(back.Entry.Overall, "ok", m.Id + " port roll back " + back.Entry.Summary);
+            Ok(s.Run("show running-config", 30000) == clean, m.Id + " ports are back" + Difference(clean, s.Run("show running-config", 30000)));
+            Deploy(s, office, pick, "single", m, "access one by one");
+            string changed = s.Run("show running-config", 30000);
+            ConfigFile file = ConfigFile.Parse(changed);
+            Ok(file.Ports.Count == expected.Count && file.Ports[pick[0]].Contains("switchport access vlan 10"), m.Id + " backup file");
+            Template whole = new Template { Name = "Whole", ForSwitch = true, Body = "configure terminal\nhostname RENAMED\nvlan 777\nname Lab\nexit\ninterface " + pick[0] + "\ndescription Changed\nend" };
+            d = Deploy(s, whole, new List<string>(), "single", m, "switch template");
+            back = new Deployer(s, Deployer.RollbackPlan(d.Entry, s.Host));
+            back.Run();
+            Eq(back.Entry.Overall, "ok", m.Id + " switch roll back " + back.Entry.Summary);
+            Ok(s.Run("show running-config", 30000) == changed, m.Id + " switch is back");
+            s.Dispose();
+        }
+
         private static void TestReconnect()
         {
             Session s = DemoSession("C9200L-48P-4X");
@@ -896,7 +1017,7 @@ namespace Switchsmith
         }
     }
 
-    internal static class DevRender
+    internal static partial class DevRender
     {
         [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
 
@@ -935,6 +1056,9 @@ namespace Switchsmith
             f.Show();
             f.Size = new Size(Ui.D(w), Ui.D(h));
             Pump(300);
+            if (args.Contains("--brand-clicks")) { int bi = args.IndexOf("--brand-clicks"), part; OtherBrandClicks(f, dir, bi + 1 < args.Count && int.TryParse(args[bi + 1], out part) ? part : -1); Sessions.CloseAll(); f.Close(); f.Dispose(); return; }
+            if (args.Contains("--map")) { MapCheckUi(f, dir); return; }
+            if (args.Contains("--brand-shots")) { BrandShots(f, dir); f.Close(); f.Dispose(); return; }
             Host lab = Store.Hosts.Count > 0 ? Store.Hosts[0] : null;
             if (lab != null && args.Contains("--live"))
             {
@@ -1044,14 +1168,14 @@ namespace Switchsmith
                     f.Rebuild();
                     Pump(300);
                     string prefix = Path.Combine(dir, theme + "-" + lang + "-");
-                    for (int t = 0; t < 5; t++)
+                    for (int t = 0; t < 6; t++)
                     {
                         f.SelectTab(t);
                         if (t == 0 && lab != null && Sessions.For(lab.Id) != null) f.Switches.ShowSessionFor(lab.Id);
                         if (t == 0 && f.Switches.Visual != null) f.Switches.Visual.SelectPorts(Ports.Expand("Gi1/0/3-5", null));
                         f.HideToast();
                         Pump(350);
-                        Shot(f, prefix + t + "-" + new[] { "switches", "deploy", "templates", "settings", "about" }[t] + ".png");
+                        Shot(f, prefix + t + "-" + new[] { "switches", "deploy", "templates", "settings", "about", "map" }[t] + ".png");
                         if (t == 0 && f.Switches.Visual != null)
                         {
                             f.Switches.SetView(false);
@@ -1091,6 +1215,16 @@ namespace Switchsmith
                     DialogShot(f, new HostDialog(lab), Path.Combine(dir, theme + "-dlg-host.png"));
                     DialogShot(f, new HostDialog(null), Path.Combine(dir, theme + "-dlg-host-new.png"));
                     L.Lang = args.Contains("--fr") ? "fr" : "en";
+                    DialogShot(f, new TestedForm(), Path.Combine(dir, theme + "-dlg-tested.png"));
+                    DialogShot(f, new TestedForm { Height = Ui.D(1230) }, Path.Combine(dir, theme + "-dlg-tested-all.png"));
+                    foreach (string id in new[] { "6300M-48G-STACK", "S5735-L48T4X-A", "CCS-720XP-48Y6", "EX3400-48T", "WS-C6509-E", "C9407R", "WS-C3850-48U-STACK", "C9300-48UXM", "C9500-48Y4C-STACK", "WS-C3560-24PS-S" })
+                    {
+                        Form pf = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Size = new Size(Ui.D(1060), Ui.D(620)), BackColor = Theme.P.Surface };
+                        Faceplate plate = new Faceplate { Dock = DockStyle.Fill, BackColor = Theme.P.Surface };
+                        pf.Controls.Add(plate);
+                        plate.SetPorts(DemoSwitch.Factory(id).Ifs.ConvertAll(delegate(DemoIf di) { return new PortInfo(di.Name, ""); }));
+                        DialogShot(f, pf, Path.Combine(dir, theme + "-plate-" + id + ".png"));
+                    }
                     Template at = Store.Templates.Find(delegate(Template x) { return x.Ask.Count > 0; });
                     if (at != null)
                     {
@@ -1190,7 +1324,8 @@ namespace Switchsmith
         private static void Idle(Host h)
         {
             Pump(300);
-            WaitFor(delegate { Session s = Sessions.For(h.Id); return s != null && !s.Busy; }, 15000);
+            DateTime calm = DateTime.Now;
+            WaitFor(delegate { Session s = Sessions.For(h.Id); if (s == null || s.Busy) calm = DateTime.Now; return DateTime.Now - calm > TimeSpan.FromMilliseconds(700); }, 15000);
             Pump(300);
         }
 
@@ -1458,6 +1593,89 @@ namespace Switchsmith
             Say(pick.Selected.Count == 1 && !pick.Selected.Contains("Gi1/0/1"), "picking another port replaces the first");
             Shot(f, Path.Combine(dir, "clicks-oneport.png"));
             wifi.OnePort = false;
+        }
+
+        private static void BrandShots(MainForm f, string dir)
+        {
+            Host omni = new Host { Name = "SW-OMNI-CORE", Kind = "demo", DemoModel = "OS6860E-48-STACK" };
+            foreach (DemoIf di in DemoSwitch.Factory(omni.DemoModel).Ifs) omni.Ports.Add(new PortInfo(di.Name, ""));
+            Store.Hosts.Add(omni);
+            Template ale = new Template { Name = "Office phone", Body = Brand.Ale8.Starter };
+            ale.Defaults["vlan"] = "20";
+            ale.Defaults["description"] = "Phone";
+            Template cat = new Template { Name = "Printer 9200L", Description = "Printers on the first floor", Body = Brand.Cisco.Starter, Brand = "cisco", Model = "C9200L-48P-4X-STACK" };
+            cat.Defaults["vlan"] = "30";
+            cat.Defaults["description"] = "Printer";
+            Template hw = new Template { Name = "Huawei desk", Body = Brand.Huawei.Starter, ResetFirst = true };
+            Store.ReplaceTemplate(ale);
+            Store.ReplaceTemplate(cat);
+            Store.ReplaceTemplate(hw);
+            foreach (string lang in new[] { "en", "fr" })
+            {
+                L.Lang = Store.Settings.Language = lang;
+                Theme.Apply(lang == "en" ? "light" : "dark", "dark");
+                f.Rebuild();
+                Pump(200);
+                string p = Path.Combine(dir, lang + "-");
+                f.SelectTab(2);
+                foreach (Template t in new[] { ale, cat, hw }) { f.Templates.Select(t.Id); Pump(250); Shot(f, p + "template-" + t.Name.Replace(" ", "") + ".png"); }
+                Dropdown made = (Dropdown)AllControls(f.Templates).Find(delegate(Control c) { Dropdown d = c as Dropdown; return d != null && d.Items.Exists(delegate(DropItem i) { return Equals(i.Value, "pick"); }); });
+                Say(made.Items.Count >= 14 && (string)made.Value == "", "template brand list");
+                f.Deploy.Prepare(omni, new List<string> { "1/1/3" }, cat.Id);
+                f.SelectTab(1);
+                Pump(250);
+                Shot(f, p + "deploy-wrong.png");
+                DialogShot(f, new HostDialog(omni), p + "dlg-lab.png");
+                DialogShot(f, new MadeForForm(cat.Model, "cisco"), p + "dlg-made.png");
+                DialogShot(f, new QuickDeployForm(omni, new List<string> { "1/1/3" }), p + "dlg-quick.png");
+                DialogShot(f, new TestedForm(), p + "dlg-tested.png");
+                DialogShot(f, new TestedForm { Height = Ui.D(2180) }, p + "dlg-tested-all.png");
+            }
+            foreach (SwitchModel m in Catalog.Models.FindAll(delegate(SwitchModel x) { return x.Brand != Brand.Cisco; }))
+            {
+                Form pf = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Size = new Size(Ui.D(1060), Ui.D(430)), BackColor = Theme.P.Surface };
+                Faceplate plate = new Faceplate { Dock = DockStyle.Fill, BackColor = Theme.P.Surface };
+                pf.Controls.Add(plate);
+                plate.SetPorts(DemoSwitch.Factory(m.Id).Ifs.ConvertAll(delegate(DemoIf di) { return new PortInfo(di.Name, ""); }));
+                DialogShot(f, pf, Path.Combine(dir, "plate-" + m.Id + ".png"));
+            }
+            Console.WriteLine("SHOTS done");
+        }
+
+        private static void OtherBrandClicks(MainForm f, string dir, int part)
+        {
+            HashSet<Brand> clicked = new HashSet<Brand>();
+            foreach (SwitchModel m in Catalog.Models.FindAll(delegate(SwitchModel x) { return x.Brand != Brand.Cisco && (part < 0 || Array.IndexOf(Brand.All, x.Brand) % 3 == part); }))
+            {
+                Host h = new Host { Name = m.Hostname, Kind = "demo", DemoModel = m.Id };
+                Store.Hosts.Add(h);
+                Store.SaveHosts();
+                f.SelectTab(0);
+                f.Switches.Connect(h);
+                WaitFor(delegate { return Sessions.For(h.Id) != null && Sessions.For(h.Id).Visual && Sessions.StatusOf(h.Id).Count > 0; }, 20000);
+                Idle(h);
+                Session s = Sessions.For(h.Id);
+                List<string> ports = Ports.Sorted(DemoSwitch.Factory(m.Id).Ifs.ConvertAll(delegate(DemoIf i) { return i.Name; }));
+                Say(s.Visual && Sessions.StatusOf(h.Id).Count == ports.Count, m.Id + " opens in the visual view");
+                string one = ports[1];
+                if (clicked.Add(m.Brand)) foreach (string what in new[] { "off", "on", "trunk", "access" })
+                {
+                    f.Switches.PortAction(s, what, new List<string> { one }, Sessions.StatusOf(h.Id));
+                    Idle(h);
+                    PortStatus st = Sessions.StatusOf(h.Id)[one];
+                    PortFacts facts = PortFacts.Of(Sessions.ConfigOf(h.Id, one), st, s.Brand, Sessions.VlansOf(h.Id));
+                    Say(what == "off" ? st.Status == "disabled" : what == "on" ? st.Status != "disabled" : facts.Mode == what, m.Id + " " + what + " from the window (" + st.Status + ", " + facts.Mode + ")");
+                }
+                f.HideToast();
+                f.Switches.Visual.SelectPorts(new[] { m.Uplink });
+                Pump(400);
+                Shot(f, Path.Combine(dir, "clicks-brand-" + m.Id + ".png"));
+                f.Switches.SetView(false);
+                Pump(400);
+                Shot(f, Path.Combine(dir, "clicks-console-" + m.Id + ".png"));
+                f.Switches.SetView(true);
+                Pump(300);
+            }
         }
 
         private static List<Control> AllControls(Control c)

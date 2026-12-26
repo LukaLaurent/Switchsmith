@@ -31,6 +31,7 @@ namespace Switchsmith
         public string ComPort = "COM1";
         public int Baud = 9600;
         public string DemoModel = "";
+        public string Brand = "", Model = "";
         public bool AutoEnable = true, Compression;
         public bool Raw;
         public string KeyFile = "", Kex = "", Cipher = "", Mac = "", HostKey = "";
@@ -64,7 +65,7 @@ namespace Switchsmith
             o["id"] = Id; o["name"] = Name; o["group"] = Group; o["kind"] = Kind;
             o["address"] = Address; o["port"] = Port; o["username"] = Username;
             o["password"] = Password; o["enable"] = Enable; o["legacy"] = Legacy;
-            o["com"] = ComPort; o["baud"] = Baud; o["demo"] = DemoModel; o["notes"] = Notes;
+            o["com"] = ComPort; o["baud"] = Baud; o["demo"] = DemoModel; o["brand"] = Brand; o["model"] = Model; o["notes"] = Notes;
             o["autoEnable"] = AutoEnable; o["compression"] = Compression; o["keyFile"] = KeyFile;
             o["kex"] = Kex; o["cipher"] = Cipher; o["mac"] = Mac; o["hostKey"] = HostKey;
             o["timeout"] = Timeout; o["keepAlive"] = KeepAlive;
@@ -102,7 +103,7 @@ namespace Switchsmith
             h.Id = o.Str("id", h.Id); h.Name = o.Str("name"); h.Group = o.Str("group"); h.Kind = o.Str("kind", "ssh");
             h.Address = o.Str("address"); h.Port = o.Int("port", DefaultPort(h.Kind)); h.Raw = h.Kind == "telnet" && o.Bool("raw", false); h.Username = o.Str("username");
             h.Password = o.Str("password"); h.Enable = o.Str("enable"); h.Legacy = o.Bool("legacy", false);
-            h.ComPort = o.Str("com", "COM1"); h.Baud = o.Int("baud", 9600); h.DemoModel = o.Str("demo"); h.Notes = o.Str("notes");
+            h.ComPort = o.Str("com", "COM1"); h.Baud = o.Int("baud", 9600); h.DemoModel = o.Str("demo"); h.Brand = o.Str("brand"); h.Model = o.Str("model"); h.Notes = o.Str("notes");
             h.AutoEnable = o.Bool("autoEnable", true); h.Compression = o.Bool("compression", false); h.KeyFile = o.Str("keyFile");
             h.Kex = o.Str("kex"); h.Cipher = o.Str("cipher"); h.Mac = o.Str("mac"); h.HostKey = o.Str("hostKey");
             h.Timeout = Math.Max(3, Math.Min(120, o.Int("timeout", 12))); h.KeepAlive = Math.Max(0, Math.Min(3600, o.Int("keepAlive", 30)));
@@ -140,6 +141,7 @@ namespace Switchsmith
         public string Method = "both";
         public bool OnePort;
         public bool ForSwitch;
+        public string Brand = "", Model = "";
         public Dictionary<string, string> Defaults = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> Ask = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, VarSpec> Specs = new Dictionary<string, VarSpec>(StringComparer.OrdinalIgnoreCase);
@@ -162,6 +164,8 @@ namespace Switchsmith
             o["method"] = Method;
             o["onePort"] = OnePort;
             o["scope"] = ForSwitch ? "switch" : "port";
+            if (Brand.Length > 0) o["brand"] = Brand;
+            if (Model.Length > 0) o["model"] = Model;
             o["modified"] = Modified.ToString("o", CultureInfo.InvariantCulture);
             return o;
         }
@@ -183,6 +187,10 @@ namespace Switchsmith
             t.Method = method == "range" || method == "single" ? method : "both";
             t.OnePort = o.Bool("onePort", false);
             t.ForSwitch = o.Str("scope") == "switch";
+            t.Brand = o.Str("brand");
+            if (t.Brand != "any" && !Array.Exists(Switchsmith.Brand.All, delegate(Brand b) { return b.Id == t.Brand; })) t.Brand = "";
+            SwitchModel made = Catalog.Find(o.Str("model"));
+            if (made != null && made.Brand.Id == t.Brand) t.Model = made.Id;
             DateTime m = o.Date("modified");
             if (m != DateTime.MinValue) t.Modified = m;
             return t;
@@ -191,6 +199,35 @@ namespace Switchsmith
         public Template Clone()
         {
             return FromJson(Json.ParseObj(Json.Write(ToJson())));
+        }
+
+        public Brand Target
+        {
+            get { return Brand == "any" ? null : Brand.Length > 0 ? Switchsmith.Brand.Get(Brand) : Switchsmith.Brand.FromCommands(Lines); }
+        }
+
+        public string TargetName
+        {
+            get
+            {
+                SwitchModel m = Model.Length > 0 ? Catalog.Find(Model) : null;
+                Brand b = Target;
+                return m != null ? m.Family : b == null ? "" : b.Name;
+            }
+        }
+
+        public string TargetLabel { get { return Brand.Length == 0 && Target == Switchsmith.Brand.Cisco ? "" : TargetName; } }
+
+        public string WrongFor(Host h)
+        {
+            Brand want = Target;
+            if (h == null || want == null || h.Kind != "demo" && h.Brand.Length == 0) return null;
+            Brand have = Switchsmith.Brand.Of(h);
+            if (Brand.Length > 0 ? have != want : !have.Understands(want)) return L.F("madeForOther", TargetName, have.Name);
+            SwitchModel m = Model.Length > 0 ? Catalog.Find(Model) : null;
+            string model = h.Kind == "demo" ? h.DemoModel : h.Model;
+            if (m == null || model.Length == 0 || model == m.Id || Catalog.Matches(m, model)) return null;
+            return L.F("madeForOther", m.Family, h.Kind == "demo" && Catalog.Find(model) != null ? Catalog.Find(model).Family : model);
         }
 
         public string ForcedMode
@@ -451,6 +488,8 @@ namespace Switchsmith
         public int WindowW, WindowH;
         public bool Maximized;
         public int SidebarW = 280;
+        public int MapSize = 1, MapEvery = 30, MapWait = 1000;
+        public bool MapNames = true, MapAddress, MapLock, MapAuto = true, MapPort;
 
         public JObj ToJson()
         {
@@ -461,6 +500,8 @@ namespace Switchsmith
             o["verifyAfterDeploy"] = VerifyAfterDeploy; o["writeMem"] = WriteMemory; o["labV2"] = LabV2; o["defaultMode"] = DefaultMode;
             o["defaultUser"] = DefaultUser; o["lineDelay"] = LineDelay;
             o["windowW"] = WindowW; o["windowH"] = WindowH; o["maximized"] = Maximized; o["sidebarW"] = SidebarW;
+            o["mapSize"] = MapSize; o["mapEvery"] = MapEvery; o["mapWait"] = MapWait; o["mapNames"] = MapNames;
+            o["mapAddress"] = MapAddress; o["mapLock"] = MapLock; o["mapAuto"] = MapAuto; o["mapPort"] = MapPort;
             return o;
         }
 
@@ -484,6 +525,10 @@ namespace Switchsmith
             s.DefaultUser = o.Str("defaultUser"); s.LineDelay = Math.Max(0, Math.Min(500, o.Int("lineDelay", 0)));
             s.WindowW = o.Int("windowW", 0); s.WindowH = o.Int("windowH", 0); s.Maximized = o.Bool("maximized", false);
             s.SidebarW = Math.Max(220, Math.Min(480, o.Int("sidebarW", 280)));
+            s.MapSize = Math.Max(0, Math.Min(2, o.Int("mapSize", 1)));
+            s.MapEvery = Math.Max(10, Math.Min(300, o.Int("mapEvery", 30))); s.MapWait = Math.Max(500, Math.Min(3000, o.Int("mapWait", 1000)));
+            s.MapNames = o.Bool("mapNames", true); s.MapAddress = o.Bool("mapAddress", false); s.MapLock = o.Bool("mapLock", false);
+            s.MapAuto = o.Bool("mapAuto", true); s.MapPort = o.Bool("mapPort", false);
             return s;
         }
     }
@@ -633,6 +678,7 @@ namespace Switchsmith
                 }
                 if (changed) SaveHosts();
             }
+            Maps.Load();
             if (firstTemplates) { Samples.AddTemplates(); SaveTemplates(); }
         }
 
@@ -654,7 +700,7 @@ namespace Switchsmith
             }
         }
 
-        private static JObj Read(string name)
+        public static JObj Read(string name)
         {
             string path = FileOf(name), copy = path + ".bak";
             try
@@ -682,7 +728,7 @@ namespace Switchsmith
             }
         }
 
-        private static void Write(string name, object data)
+        public static void Write(string name, object data)
         {
             string path = FileOf(name);
             try

@@ -12,7 +12,7 @@ namespace Switchsmith
         private readonly bool isNew;
         private TextField name, address, port, user, pass, ports;
         private Segmented kind;
-        private Dropdown com, baud, model, folder;
+        private Dropdown com, baud, make, model, folder;
         private Pane sshPane, serialPane, demoPane, rdpPane;
         private Dropdown size;
         private Check startFull, clip;
@@ -115,15 +115,19 @@ namespace Switchsmith
             c.Controls.Add(serialPane);
 
             demoPane = new Pane { BackColor = Theme.P.Surface, Bounds = new Rectangle(0, y, D(620), D(70)) };
-            Caption(demoPane, L.T("fieldModel"), L0, 0);
+            Caption(demoPane, L.T("fieldBrand"), L0, 0);
+            Caption(demoPane, L.T("fieldModel"), L0 + half + D(16), 0);
+            make = new Dropdown();
+            make.Bounds = new Rectangle(L0, D(24), half, D(40));
+            foreach (Brand b in Brand.All) make.Items.Add(new DropItem(b.Name, b.Id) { Icon = "router" });
+            make.Changed += delegate { FillModels(null); ShowKind(); };
+            demoPane.Controls.Add(make);
             model = new Dropdown();
-            model.Bounds = new Rectangle(L0, D(24), W, D(40));
-            model.Items.Add(new DropItem("Catalyst 9300 48 ports", "C9300-48P") { Sub = "IOS XE", Icon = "router" });
-            model.Items.Add(new DropItem("Catalyst 2960X 24 ports", "WS-C2960X-24PS-L") { Sub = "IOS 15", Icon = "router" });
-            model.Items.Add(new DropItem("Catalyst 9200L 48 ports", "C9200L-48P-4X") { Sub = "IOS XE", Icon = "router" });
-            model.Items.Add(new DropItem("Catalyst 9200L stack of 2", "C9200L-48P-4X-STACK") { Sub = "IOS XE", Icon = "router" });
-            model.SelectValue(string.IsNullOrEmpty(host.DemoModel) ? "C9300-48P" : host.DemoModel);
+            model.Bounds = new Rectangle(L0 + half + D(16), D(24), half, D(40));
             demoPane.Controls.Add(model);
+            SwitchModel chosen = Catalog.Find(host.DemoModel) ?? Catalog.Models[0];
+            make.SelectValue(chosen.Brand.Id);
+            FillModels(chosen.Id);
             c.Controls.Add(demoPane);
             y += D(80);
 
@@ -169,6 +173,15 @@ namespace Switchsmith
             ShowKind();
         }
 
+        private void FillModels(string id)
+        {
+            model.Items.Clear();
+            foreach (SwitchModel m in Catalog.Models)
+                if (!m.ConsoleOnly && m.Brand.Id == make.Value as string) model.Items.Add(new DropItem(m.Title, m.Id) { Sub = m.Software });
+            model.SelectValue(id);
+            if (model.SelectedIndex < 0) model.SelectedIndex = 0;
+        }
+
         private static readonly string[] Kinds = { "ssh", "telnet", "serial", "rdp", "demo" };
 
         private string KindValue { get { return Kinds[kind.SelectedIndex]; } }
@@ -192,6 +205,11 @@ namespace Switchsmith
             pass.Left = px;
             passLabel.Left = px;
             passHint.Text = L.T(k == "demo" ? "demoPasswordHint" : k == "rdp" ? "rdpPasswordHint" : k == "telnet" ? "telnetPasswordHint" : "passwordHint");
+            Brand lab = Brand.Get(make.Value as string);
+            bool open = k == "demo" && lab != Brand.Cisco && lab != Brand.Arista;
+            pass.Visible = passLabel.Visible = !open;
+            if (open) passHint.Text = L.T("labNoPassword");
+            passHint.Top = open ? passLabel.Top : pass.Bottom + D(4);
         }
 
         private void Advanced()

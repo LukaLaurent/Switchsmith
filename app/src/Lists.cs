@@ -27,6 +27,7 @@ namespace Switchsmith
         public int PadTop = 0;
         public Func<object, bool> CanDrag;
         public event Action<object, object, int> Dropped;
+        public event Action<object, Point, bool> DraggedOut;
         public Func<object, bool> Holds;
         public Func<object, int> IndentOf;
         public Func<object, object, int, bool> CanDrop;
@@ -275,6 +276,13 @@ namespace Switchsmith
                 return;
             }
             if (pressed != null && !moving && (Math.Abs(e.X - pressAt.X) > D(5) || Math.Abs(e.Y - pressAt.Y) > D(5)) && CanDrag != null && CanDrag(pressed)) moving = true;
+            if (moving && DraggedOut != null)
+            {
+                Cursor = Cursors.SizeAll;
+                hover = -1;
+                DraggedOut(pressed, PointToScreen(e.Location), false);
+                return;
+            }
             if (moving)
             {
                 if (e.Y < D(16)) offset -= D(8);
@@ -360,6 +368,7 @@ namespace Switchsmith
             object item = pressed, target = DropTarget;
             int where = DropWhere;
             bool dropped = moving && overList;
+            bool carried = moving && DraggedOut != null;
             bool click = item != null && !moving && pressClicks == 1;
             pressed = null;
             DropTarget = null;
@@ -370,7 +379,8 @@ namespace Switchsmith
             base.OnMouseUp(e);
             bool alone = keepMarks && click;
             keepMarks = false;
-            if (dropped && Dropped != null) Dropped(item, target, where);
+            if (carried) DraggedOut(item, PointToScreen(e.Location), true);
+            else if (dropped && Dropped != null) Dropped(item, target, where);
             else if (alone)
             {
                 ClearMarks();

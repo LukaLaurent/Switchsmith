@@ -58,7 +58,7 @@ namespace Switchsmith
                 });
                 ConfigFile config = null;
                 string running;
-                if (found != null && (s.Host.AutoEnable || !s.CursorLine.EndsWith(">")))
+                if (found != null && (s.Host.AutoEnable || !Cisco.NeedsEnable(s.CursorLine)))
                 {
                     try { config = Deployer.Read(s, out running); }
                     catch (StopException) { }
@@ -82,18 +82,18 @@ namespace Switchsmith
             PortStatus one = null;
             if (ports.Count == 1) status.TryGetValue(ports[0], out one);
             DeployPlan plan;
-            if (what == "on") plan = DeployPlan.ForAction(s.Host, L.T("portOn"), ports, "no shutdown");
+            if (what == "on") plan = Act(s, L.T("portOn"), ports, status, "on", "");
             else if (what == "desc")
             {
                 List<string> known = ports.Count == 1 ? Sessions.ConfigOf(s.Host.Id, ports[0]) : null;
-                if (known != null) Describe(s, ports, where, PortFacts.Of(known, one).Description);
+                if (known != null) Describe(s, ports, where, Facts(s, ports[0], status).Description);
                 else if (one != null && one.Name.Length >= 16 && !Program.Rendering)
                 {
                     Work(s, L.T("portDesc"), delegate
                     {
                         string old = one.Name;
-                        foreach (string l in Cisco.SplitLines(Deployer.PortConfig(s, ports)))
-                            if (l.Trim().StartsWith("description ")) old = l.Trim().Substring(12);
+                        string now = PortFacts.Of(Cisco.SplitLines(Deployer.PortConfig(s, ports)), one, s.Brand, null).Description;
+                        if (now.Length > 0) old = now;
                         Sessions.Post(delegate { Describe(s, ports, where, old); });
                     });
                 }
@@ -109,20 +109,18 @@ namespace Switchsmith
                 string text = Dialogs.Input(main, L.F("vlanOf", where), L.T("vlanHint"), old, "lan");
                 if (text == null) return;
                 if (!int.TryParse(text, out v) || v < 1 || v > 4094) { main.Notify(L.T("vlanBad"), "warn"); return; }
-                plan = DeployPlan.ForAction(s.Host, "VLAN " + v, ports, "switchport mode access", "switchport access vlan " + v);
+                plan = Act(s, "VLAN " + v, ports, status, "vlan", v.ToString());
             }
             else if (what == "access" || what == "trunk")
             {
                 if (!SureOnTrunk(s, ports, where, status)) return;
-                plan = DeployPlan.ForAction(s.Host, L.T("fieldMode") + " " + what, ports, "switchport mode " + what);
+                plan = Act(s, L.T("fieldMode") + " " + what, ports, status, what, "");
             }
             else
             {
                 bool off = what == "off";
                 if (!Program.Rendering && !Dialogs.Ask(main, L.F(off ? "offTitle" : "restartTitle", where), L.T(off ? "offText" : "restartText"), L.T(off ? "portOff" : "portRestart"), L.T("cancel"), off ? "power_off" : "restart_alt", true)) return;
-                plan = off
-                    ? DeployPlan.ForAction(s.Host, L.T("portOff"), ports, "shutdown")
-                    : DeployPlan.ForAction(s.Host, L.T("portRestart"), ports, "shutdown", "no shutdown");
+                plan = Act(s, L.T(off ? "portOff" : "portRestart"), ports, status, off ? "off" : "restart", "");
                 plan.Verify = off;
             }
             plan.WriteMemory = Store.Settings.WriteMemory && what != "restart";
@@ -133,7 +131,14 @@ namespace Switchsmith
         {
             PortStatus st;
             status.TryGetValue(port, out st);
-            return PortFacts.Of(Sessions.ConfigOf(s.Host.Id, port), st);
+            return PortFacts.Of(Sessions.ConfigOf(s.Host.Id, port), st, s.Brand, Sessions.VlansOf(s.Host.Id));
+        }
+
+        private static DeployPlan Act(Session s, string name, List<string> ports, Dictionary<string, PortStatus> status, string what, string value)
+        {
+            DeployPlan plan = DeployPlan.ForAction(s.Host, name, ports);
+            foreach (string p in plan.Ports) plan.Lines[p] = s.Brand.Action(what, value, status == null || Sessions.ConfigOf(s.Host.Id, p) == null ? null : Facts(s, p, status));
+            return plan;
         }
 
         private bool SureOnTrunk(Session s, List<string> ports, string where, Dictionary<string, PortStatus> status)
@@ -154,7 +159,7 @@ namespace Switchsmith
             text = text.Replace(" ", "").ToLowerInvariant();
             if (text != "all" && (!System.Text.RegularExpressions.Regex.IsMatch(text, @"^\d+(-\d+)?(,\d+(-\d+)?)*$") || ConfigFile.VlanList(text).Count == 0)) { main.Notify(L.T("allowedBad"), "warn"); return; }
             if (!SureOnTrunk(s, ports, where, status)) return;
-            DeployPlan plan = DeployPlan.ForAction(s.Host, L.T("allowedVlans"), ports, "switchport trunk allowed vlan " + text);
+            DeployPlan plan = Act(s, L.T("allowedVlans"), ports, status, "allowed", text);
             plan.WriteMemory = Store.Settings.WriteMemory;
             RunPlan(s, plan, L.F("actionDone", plan.TemplateName, where));
         }
@@ -163,7 +168,7 @@ namespace Switchsmith
         {
             string text = Dialogs.Input(main, L.F("descriptionOf", where), L.T("portDescHint"), old, "edit");
             if (text == null) return;
-            DeployPlan plan = DeployPlan.ForAction(s.Host, L.T("portDesc"), ports, text.Trim().Length == 0 ? "no description" : "description " + text.Trim());
+            DeployPlan plan = Act(s, L.T("portDesc"), ports, null, "desc", text.Trim());
             plan.WriteMemory = Store.Settings.WriteMemory;
             RunPlan(s, plan, L.F("actionDone", plan.TemplateName, where));
         }

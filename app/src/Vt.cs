@@ -34,9 +34,14 @@ namespace Switchsmith
 
         public string Text(int cols)
         {
+            return Text(cols, false);
+        }
+
+        public string Text(int cols, bool keepSpaces)
+        {
             int n = Math.Min(cols, Cells.Length);
             int end = n;
-            while (end > 0 && (Cells[end - 1].C == '\0' || Cells[end - 1].C == ' ')) end--;
+            while (end > 0 && (Cells[end - 1].C == '\0' || (!keepSpaces && Cells[end - 1].C == ' '))) end--;
             StringBuilder sb = new StringBuilder(end);
             for (int i = 0; i < end; i++) sb.Append(Cells[i].C == '\0' ? ' ' : Cells[i].C);
             return sb.ToString();
@@ -132,7 +137,7 @@ namespace Switchsmith
                 for (long a = from; a < to; a++)
                 {
                     TermLine l = lines[(int)(a - trimmed)];
-                    sb.Append(l.Text(cols));
+                    sb.Append(l.Text(cols, l.Wrapped));
                     if (!l.Wrapped) sb.Append('\n');
                 }
                 return sb.ToString();
@@ -148,7 +153,7 @@ namespace Switchsmith
                 for (long a = Math.Max(a1, trimmed); a <= a2 && a < trimmed + lines.Count; a++)
                 {
                     TermLine l = lines[(int)(a - trimmed)];
-                    string t = l.Text(cols);
+                    string t = l.Text(cols, l.Wrapped);
                     int s = a == a1 ? Math.Min(c1, t.Length) : 0;
                     int e = a == a2 ? Math.Min(c2 + 1, t.Length) : t.Length;
                     if (e > s) sb.Append(t, s, e - s);

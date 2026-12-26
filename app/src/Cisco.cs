@@ -12,20 +12,24 @@ namespace Switchsmith
 
     internal static class Cisco
     {
-        public static readonly Regex PromptRx = new Regex(@"^([A-Za-z0-9_.:\-/]{1,64})(\((config[^)]*)\))?([>#])\s?$", RegexOptions.Compiled);
+        public static readonly Regex PromptRx = new Regex(@"^([A-Za-z0-9_.:\-/]{1,64})(\(((?:config|conf-|eth-|vlan-)[^)]*)\))?([>#])\s?$", RegexOptions.Compiled);
         private static readonly Regex VarRx = new Regex(@"\{\{\s*([A-Za-z_][A-Za-z0-9_\-]*)(\.code)?\s*\}\}", RegexOptions.Compiled);
-        private static readonly string[] StatusWords = { "connected", "notconnect", "disabled", "err-disabled", "inactive", "monitoring", "suspended", "sfpAbsent", "xcvrAbsent", "noXcvr", "faulty", "notpresent", "routed" };
+        private static readonly string[] StatusWords = { "connected", "notconnect", "disabled", "err-disabled", "errdisabled", "inactive", "monitoring", "suspended", "sfpAbsent", "xcvrAbsent", "noXcvr", "faulty", "notpresent", "routed" };
 
         public static bool IsPrompt(string line)
         {
             if (line == null) return false;
-            return PromptRx.IsMatch(line.TrimEnd());
+            return PromptRx.IsMatch(line.TrimEnd()) || Brand.FromPrompt(line) != null;
         }
 
         public static string Mode(string promptLine)
         {
             Match m = PromptRx.Match((promptLine ?? "").TrimEnd());
-            if (!m.Success) return "";
+            if (!m.Success || Brand.FromPrompt(promptLine) != null)
+            {
+                Brand b = Brand.FromPrompt(promptLine);
+                return b == null ? "" : b.InConfig(promptLine.TrimEnd()) ? "config" : "enable";
+            }
             if (m.Groups[3].Success) return m.Groups[3].Value;
             return m.Groups[4].Value == "#" ? "enable" : "user";
         }
@@ -33,14 +37,23 @@ namespace Switchsmith
         public static string Hostname(string promptLine)
         {
             Match m = PromptRx.Match((promptLine ?? "").TrimEnd());
-            return m.Success ? m.Groups[1].Value : "";
+            return m.Success && Brand.FromPrompt(promptLine) == null ? m.Groups[1].Value : Brand.PromptName(promptLine);
         }
+
+        public static bool NeedsEnable(string promptLine) { return Mode(promptLine) == "user"; }
 
         public static bool IsError(string line)
         {
             string t = line.TrimStart();
             if (t.StartsWith("% ") || t.StartsWith("%Error") || t.StartsWith("%Invalid")) return !t.StartsWith("% Note") && !t.StartsWith("% Warning");
             return t.StartsWith("Command rejected") || t.StartsWith("Command authorization failed");
+        }
+
+        public const string Dot1q = "switchport trunk encapsulation dot1q";
+
+        public static bool WantsEncapsulation(string output)
+        {
+            return output != null && Regex.IsMatch(output, @"Command rejected:.*trunk\s+encapsulation\s+is\s+""?Auto", RegexOptions.IgnoreCase | RegexOptions.Singleline);
         }
 
         public static string FirstError(string output)
@@ -206,7 +219,7 @@ namespace Switchsmith
             {
                 string n = Norm(e);
                 if (n.Length == 0) continue;
-                if (n.StartsWith("default ") || n.StartsWith("do ") || n == "exit" || n == "end") continue;
+                if (n.StartsWith("default ") || n.StartsWith("do ") || n == "exit" || n == "end" || n == Dot1q) continue;
                 if (n == "no shutdown" || n == "no shut")
                 {
                     if (have.Contains("shutdown")) missing.Add(e);

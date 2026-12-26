@@ -154,7 +154,8 @@ namespace Switchsmith
                 using (SolidBrush br = new SolidBrush(p.Orange)) g.FillEllipse(br, r.Right - D(26), r.Y + D(17), D(8), D(8));
             int lines = t.Lines.Count;
             List<string> vars = Cisco.Variables(t.Body);
-            string sub = t.Description.Length > 0 ? t.Description : L.F("linesCount", lines);
+            string sub = t.Description.Length > 0 ? t.Description : L.F("linesCount", lines), target = t.TargetLabel;
+            if (target.Length > 0) sub = target + ", " + sub;
             Ui.Text(g, sub, Fonts.Body(12.5f * Ui.Sc), new Rectangle(tx, r.Y + D(32), r.Right - tx - D(14), D(20)), p.Muted, Ui.Left);
         }
 
@@ -168,12 +169,16 @@ namespace Switchsmith
             name.Changed += delegate { Changed(); list.Invalidate(); };
             editor.Controls.Add(name);
             iconPick = new Dropdown();
-            foreach (string ic in IconChoices) iconPick.Items.Add(new DropItem(L.IconName(ic), ic) { Icon = ic });
+            foreach (string ic in IconChoices) iconPick.Items.Add(new DropItem(L.IconName(ic), ic) { Icon = ic, Short = "" });
             iconPick.Changed += delegate { Changed(); };
             editor.Controls.Add(iconPick);
             colors = new ColorPicker();
             colors.Changed += delegate { Changed(); };
             editor.Controls.Add(colors);
+            made = new Dropdown();
+            made.Changed += delegate { MadeChanged(); };
+            Tips.Set(made, L.T("madeForTip"));
+            editor.Controls.Add(made);
             description = new TextField("", L.T("phTemplateDesc"), "description", false, false);
             description.Changed += delegate { Changed(); };
             editor.Controls.Add(description);
@@ -259,6 +264,8 @@ namespace Switchsmith
         }
 
         private bool ctrlKeys;
+        private Dropdown made;
+        private string madeModel = "", madeBefore = "";
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
@@ -288,13 +295,14 @@ namespace Switchsmith
             int ew = area.Width - colW - D(16);
             editor.Bounds = new Rectangle(0, 0, ew, area.Height);
             int x = D(22), w = ew - D(44);
-            int iconW = D(150);
+            int iconW = D(76);
             name.Bounds = new Rectangle(x, D(22), w, D(44));
             int ry = name.Bottom + D(12);
             description.Bounds = new Rectangle(x, ry, w, D(40));
             ry = description.Bottom + D(12);
             iconPick.Bounds = new Rectangle(x, ry, iconW, D(40));
             colors.Location = new Point(iconPick.Right + D(14), ry - D(4));
+            made.Bounds = new Rectangle(colors.Right + D(14), ry, x + w - colors.Right - D(14), D(40));
             Control ct = editor.Controls["cmdTitle"];
             scope.Location = new Point(x + w - scope.Width, iconPick.Bottom + D(12));
             ct.Location = new Point(x, scope.Top + (scope.Height - ct.Height) / 2);
@@ -385,6 +393,10 @@ namespace Switchsmith
             colors.Selected = editing.Color;
             iconPick.SelectValue(editing.Icon);
             if (iconPick.SelectedIndex < 0) iconPick.SelectedIndex = 0;
+            madeModel = editing.Model;
+            madeBefore = editing.Model.Length > 0 ? "model:" + editing.Model : editing.Brand;
+            FillMade();
+            made.SelectValue(madeBefore);
             loading = false;
             SetDirty(false);
             DropVars();
@@ -393,6 +405,46 @@ namespace Switchsmith
             UpdatePreview();
             list.SelectItem(FindInList(editing));
             Lay();
+        }
+
+        private void FillMade()
+        {
+            object now = made.Value;
+            made.Items.Clear();
+            Brand seen = Brand.FromCommands(new Template { Body = body.Text }.Lines);
+            made.Items.Add(new DropItem(L.F("madeAuto", seen == null ? L.T("madeAny") : seen.Name), "") { Icon = "auto_awesome", Short = seen == null ? L.T("madeAnyShort") : seen.Name });
+            made.Items.Add(new DropItem(L.T("madeAnyShort"), "any") { Icon = "router" });
+            foreach (Brand b in Brand.All) made.Items.Add(new DropItem(b.Name, b.Id) { Icon = "router" });
+            SwitchModel m = Catalog.Find(madeModel);
+            if (m != null) made.Items.Add(new DropItem(m.Family, "model:" + m.Id) { Icon = "router" });
+            made.Items.Add(new DropItem(L.T("madeModel"), "pick") { Icon = "tune" });
+            made.SelectValue(now);
+        }
+
+        private void MadeChanged()
+        {
+            string v = made.Value as string ?? "";
+            if (v == "pick")
+            {
+                using (MadeForForm f = new MadeForForm(madeModel, madeBefore))
+                {
+                    if (f.ShowDialog(main) == DialogResult.OK) madeModel = f.Model;
+                    else { made.SelectValue(madeBefore); return; }
+                }
+                FillMade();
+                v = "model:" + madeModel;
+                made.SelectValue(v);
+            }
+            madeBefore = v;
+            Brand now = v.StartsWith("model:") ? Catalog.Find(madeModel).Brand : v == "" || v == "any" ? null : Brand.Get(v);
+            string typed = body.Text.Replace("\r\n", "\n").Trim();
+            if (now != null && scope.SelectedIndex == 0 && typed != now.Starter && Array.Exists(Brand.All, delegate(Brand b) { return b.Starter == typed; }))
+            {
+                body.Text = now.Starter;
+                BuildVars();
+                ShowMethod();
+            }
+            Changed();
         }
 
         private void Changed()
@@ -416,7 +468,16 @@ namespace Switchsmith
             foreach (Control c in new Control[] { reset, method, portCount, editor.Controls["resetLabel"], editor.Controls["methodLabel"], editor.Controls["portsLabel"] })
                 c.Visible = !whole;
             editor.Controls["cmdTitle"].Text = L.T(whole ? "switchCommandsTitle" : "commandsTitle");
-            bodyHint.Text = L.T(whole ? "switchCommandsHint" : "commandsHint");
+            ShowHint();
+            Lay();
+        }
+
+        private void ShowHint()
+        {
+            Brand b = editing == null ? null : Current().Target;
+            string text = L.T(scope.SelectedIndex == 1 ? "switchCommandsHint" : b != null && b.Flat ? "flatCommandsHint" : "commandsHint");
+            if (bodyHint.Text == text) return;
+            bodyHint.Text = text;
             Lay();
         }
 
@@ -524,6 +585,9 @@ namespace Switchsmith
         {
             if (editing == null || preview == null) return;
             Template t = Current();
+            if (madeBody != t.Body) { madeBody = t.Body; FillMade(); }
+            Brand b = t.Target ?? Brand.Cisco;
+            ShowHint();
             List<string> lines = new List<string>();
             if (t.ForSwitch)
             {
@@ -532,12 +596,13 @@ namespace Switchsmith
                 FitPreview();
                 return;
             }
-            string where = t.ForcedMode == "single" ? "Gi1/0/1" : "range Gi1/0/1-4";
-            lines.Add("interface " + where);
+            bool range = t.ForcedMode != "single" && b.Sample.StartsWith("Gi1");
+            string where = range ? "range Gi1/0/1-4" : b.Sample;
+            if (t.ResetFirst) lines.AddRange(b.ResetScript(where));
+            if (!b.Flat) lines.Add(b.EnterCommand(where));
             Dictionary<string, string> vals = t.Resolve(Values());
-            foreach (string l in t.Lines) lines.Add(" " + Cisco.Render(l, vals, "Gi1/0/1"));
-            lines.Add(" exit");
-            if (t.ResetFirst) lines.Insert(0, "default interface " + where);
+            foreach (string l in t.Lines) lines.Add((b.Flat ? "" : " ") + Cisco.Render(l, vals, b.Sample));
+            if (!b.Flat) lines.Add(" " + b.LeavePort);
             preview.Text = string.Join("\n", lines.ToArray());
             FitPreview();
         }
@@ -554,6 +619,8 @@ namespace Switchsmith
             if (Math.Abs(preview.Box.Font.Size - size * Ui.Sc) > 0.05f) preview.Box.Font = Fonts.Mono(size * Ui.Sc);
         }
 
+        private string madeBody;
+
         private Template Current()
         {
             Template t = editing.Clone();
@@ -566,6 +633,8 @@ namespace Switchsmith
             t.Method = wantedMethod == 1 ? "range" : wantedMethod == 2 ? "single" : "both";
             t.OnePort = portCount.SelectedIndex == 1;
             t.ForSwitch = scope.SelectedIndex == 1;
+            t.Model = madeBefore.StartsWith("model:") ? madeBefore.Substring(6) : "";
+            t.Brand = t.Model.Length > 0 ? Catalog.Find(t.Model).Brand.Id : madeBefore;
             t.Ask.Clear();
             foreach (KeyValuePair<string, Toggle> kv in askToggles) if (kv.Value.Checked) t.Ask.Add(kv.Key);
             t.Defaults.Clear();
@@ -610,6 +679,7 @@ namespace Switchsmith
                 main.Notify(L.F("badDefault", L.Pretty(kv.Key), wrong), "warn");
                 return false;
             }
+            if (!t.ForSwitch && t.Target != null && t.Target.Flat && !Cisco.UsesPort(t.Body)) { main.Notify(L.F("portNeeded", t.Target.Name), "warn"); body.Box.Focus(); return false; }
             string bad = t.ForSwitch ? null : BadLine(t);
             if (bad != null && !Dialogs.Ask(main, L.T("checkCommands"), L.F("badLineText", bad), L.T("saveAnyway"), L.T("cancel"), "warning", false)) return false;
             t.Modified = DateTime.Now;
@@ -625,6 +695,8 @@ namespace Switchsmith
 
         internal static string NeedsConfig(Template t)
         {
+            Brand made = t.Target;
+            if (made != null && (made.Flat || made.OpenScript[0] != "configure terminal")) return null;
             string[] config = { "vlan", "interface", "hostname", "ip", "no", "ntp", "snmp-server", "logging", "banner", "line", "username", "spanning-tree", "aaa", "vtp", "name", "service", "lldp", "cdp" };
             foreach (string l in t.Lines)
             {
@@ -637,6 +709,7 @@ namespace Switchsmith
 
         private static string BadLine(Template t)
         {
+            if (t.Target != null && t.Target.Flat) return null;
             foreach (string l in t.Lines)
             {
                 string n = Cisco.Norm(l);
@@ -661,7 +734,7 @@ namespace Switchsmith
             if (!ConfirmLeave()) return;
             Template t = new Template();
             t.Name = UniqueName(L.T("newTemplateName"));
-            t.Body = "description {{description}}\nswitchport mode access\nswitchport access vlan {{vlan}}\nspanning-tree portfast\nno shutdown";
+            t.Body = Brand.Cisco.Starter;
             t.Defaults["description"] = "";
             t.Defaults["vlan"] = "10";
             t.Color = Store.Templates.Count % Theme.Accents.Length;

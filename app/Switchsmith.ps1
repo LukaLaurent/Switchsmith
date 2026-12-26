@@ -100,6 +100,1420 @@ $sources = @(
 @'
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Switchsmith
+{
+    internal class Brand
+    {
+        public static readonly Brand Cisco = new Brand();
+        public static readonly Brand Arista = new AristaBrand();
+        public static readonly Brand Aruba = new ArubaBrand();
+        public static readonly Brand Huawei = new HuaweiBrand();
+        public static readonly Brand Juniper = new JuniperBrand();
+        public static readonly Brand Ale8 = new Ale8Brand();
+        public static readonly Brand Ale6 = new Ale6Brand();
+        public static readonly Brand Procurve = new ProcurveBrand();
+        public static readonly Brand Comware = new ComwareBrand();
+        public static readonly Brand Exos = new ExosBrand();
+        public static readonly Brand Dell10 = new Dell10Brand();
+        public static readonly Brand[] All = { Cisco, Ale8, Ale6, Aruba, Procurve, Comware, Huawei, Juniper, Exos, Dell10, Arista };
+
+        private static readonly Regex HuaweiRx = new Regex(@"^(<[^<>\s]{1,64}>|\[[~*]?(?!edit\b|OK\]|confirm\])[A-Za-z0-9_.\-/:]{1,128}\])$", RegexOptions.Compiled);
+        private static readonly Regex JuniperRx = new Regex(@"^[A-Za-z0-9_.\-]{1,32}@[A-Za-z0-9_.\-]{1,64}[>#]$", RegexOptions.Compiled);
+
+        private static readonly Regex AleRx = new Regex(@"^[A-Za-z0-9_.\-/]{0,64}->$", RegexOptions.Compiled);
+        private static readonly Regex ExosRx = new Regex(@"^(?:\* ?)?(?:Slot-\d+ )?([A-Za-z0-9_.\-]{1,64})\.\d+ [#>]$", RegexOptions.Compiled);
+
+        public virtual string Id { get { return "cisco"; } }
+        public virtual string Name { get { return "Cisco"; } }
+        public virtual string DefaultMode { get { return "auto"; } }
+        public virtual bool CopiesWhole { get { return true; } }
+        public virtual bool VlansInConfig { get { return false; } }
+        public virtual string Escape { get { return "\x1a"; } }
+        protected virtual string Copy { get { return "switchsmith-before.cfg"; } }
+
+        public static Brand Get(string id)
+        {
+            foreach (Brand b in All) if (b.Id == id) return b;
+            return Cisco;
+        }
+
+        public static Brand Of(Host h)
+        {
+            if (h == null) return Cisco;
+            SwitchModel m = h.Kind == "demo" ? Catalog.Find(h.DemoModel) : null;
+            return m != null ? m.Brand : Get(h.Brand);
+        }
+
+        public static Brand FromPrompt(string line)
+        {
+            string l = (line ?? "").TrimEnd();
+            if (AleRx.IsMatch(l)) return Ale8;
+            if (ExosRx.IsMatch(l)) return Exos;
+            return HuaweiRx.IsMatch(l) ? Huawei : JuniperRx.IsMatch(l) ? Juniper : null;
+        }
+
+        public static Brand FromVersion(string text)
+        {
+            if (Regex.IsMatch(text, @"^\s*Arista\b", RegexOptions.Multiline)) return Arista;
+            if (Regex.IsMatch(text, @"\b(ArubaOS-CX|AOS-CX)\b")) return Aruba;
+            if (Regex.IsMatch(text, @"^\s*Image stamp:", RegexOptions.Multiline)) return Procurve;
+            if (Regex.IsMatch(text, @"^.*\bDell\b.*\bOS10\b", RegexOptions.Multiline)) return Dell10;
+            return text.Contains("ERROR: Invalid entry") ? Ale8 : Cisco;
+        }
+
+        private static readonly KeyValuePair<string, string>[] Signs =
+        {
+            new KeyValuePair<string, string>("juniper", @"^(set|delete) (unit \d|interfaces |vlans |system |protocols |description|disable)"),
+            new KeyValuePair<string, string>("exos", @"^(configure (vlan|ports) |create vlan |(enable|disable) ports? |unconfigure )"),
+            new KeyValuePair<string, string>("ale8", @"^(interfaces port |(no )?vlan \S+ members |vlan \S+ admin-state )"),
+            new KeyValuePair<string, string>("ale6", @"^(interfaces \S+ (admin|alias) |vlan \S+ (no )?(port default|802\.1q) )"),
+            new KeyValuePair<string, string>("comware", @"^((undo )?port (access|trunk permit) vlan |interface range \S+ to |save force)"),
+            new KeyValuePair<string, string>("huawei", @"^((undo )?port (default|trunk allow-pass) vlan |port-group |vlan batch |sysname |system-view|(undo )?port link-type |undo )"),
+            new KeyValuePair<string, string>("aruba", @"^(no )?vlan (access|trunk (native|allowed)) "),
+            new KeyValuePair<string, string>("procurve", @"^(no )?(un)?tagged (vlan )?[\d{]"),
+            new KeyValuePair<string, string>("dell10", @"^interface (range )?ethernet ?\d+/\d+/\d+"),
+            new KeyValuePair<string, string>("arista", @"^interface et(hernet)?\d+(/\d+)?$"),
+            new KeyValuePair<string, string>("cisco", @"^((no )?switchport\b|(no )?spanning-tree (portfast|bpduguard|guard)|channel-group |power inline|(no )?ip dhcp snooping|authentication |mab$|storm-control |interface (range )?(gi|te|fa|twe|fo|hu)|hostname |configure terminal)"),
+        };
+
+        public static Brand FromCommands(IEnumerable<string> lines)
+        {
+            List<string> text = new List<string>();
+            foreach (string l in lines) text.Add(Switchsmith.Cisco.Norm(l));
+            foreach (KeyValuePair<string, string> sign in Signs)
+                if (text.Exists(delegate(string l) { return Regex.IsMatch(l, sign.Value); })) return Get(sign.Key);
+            return null;
+        }
+
+        public bool Understands(Brand other) { return other == this || other == Cisco && (this == Arista || this == Dell10); }
+
+        public virtual string Sample { get { return "Gi1/0/1"; } }
+        public virtual string Starter { get { return "description {{description}}\nswitchport mode access\nswitchport access vlan {{vlan}}\nspanning-tree portfast\nno shutdown"; } }
+        public virtual bool Flat { get { return LeavePort.Length == 0; } }
+        public virtual Brand Refine(Session s) { return this; }
+        public virtual List<string> Exact(Session s, List<string> lines) { return lines; }
+
+        public static string PromptName(string line)
+        {
+            string l = (line ?? "").TrimEnd();
+            Brand b = FromPrompt(l);
+            if (b == Ale8) return l.Substring(0, l.Length - 2);
+            if (b == Exos) return ExosRx.Match(l).Groups[1].Value;
+            if (b == Juniper) return l.Substring(l.IndexOf('@') + 1).TrimEnd('>', '#');
+            return b == Huawei ? l.Trim('<', '>', '[', ']', '~', '*') : "";
+        }
+
+        public virtual bool IsError(string line) { return Switchsmith.Cisco.IsError(line); }
+
+        public string FirstError(string output)
+        {
+            foreach (string l in Switchsmith.Cisco.SplitLines(output)) if (IsError(l)) return l.Trim();
+            return null;
+        }
+
+        protected static string LongName(string port)
+        {
+            PortName p = Ports.Parse(port);
+            return p == null ? port : p.Long;
+        }
+
+        protected static string Spec(string block) { return block.StartsWith("range ") ? block.Substring(6) : block; }
+        protected static string Num(int v) { return v.ToString(CultureInfo.InvariantCulture); }
+
+        public virtual void Prepare(Session s) { }
+        public virtual void Leave(Session s) { s.Run("end", 8000); }
+        public virtual bool InConfig(string line) { return line.Contains("("); }
+
+        public virtual List<PortStatus> Status(Session s)
+        {
+            string o = s.Run("show interfaces status", 30000);
+            List<PortStatus> list = Switchsmith.Cisco.ParseStatus(o);
+            if (list.Count == 0) throw new InvalidOperationException(FirstError(o) ?? L.T("noPortsFound"));
+            return list;
+        }
+
+        public virtual string PortLines(Session s, string port, out string error)
+        {
+            string o = s.Run("show running-config interface " + LongName(port), 20000);
+            error = FirstError(o);
+            return Switchsmith.Cisco.InterfaceBody(o);
+        }
+
+        public string PortLines(Session s, string port)
+        {
+            string error;
+            return PortLines(s, port, out error);
+        }
+
+        public virtual string Running(Session s) { return s.Run("show running-config", 120000); }
+
+        public virtual void AddVlans(Session s, ConfigFile f) { f.AddVlans(s.Run("show vlan brief", 30000)); }
+
+        public virtual List<string> Ranges(List<string> ports)
+        {
+            return Ports.RangeCommands(ports).ConvertAll(delegate(string r) { return "range " + r; });
+        }
+
+        public virtual List<string> OpenScript { get { return new List<string> { "configure terminal" }; } }
+        public virtual List<string> CloseScript { get { return new List<string> { "end" }; } }
+        public virtual List<string> SaveScript { get { return new List<string> { "write memory" }; } }
+        public virtual string LeavePort { get { return "exit"; } }
+        public virtual List<string> ResetScript(string block) { return new List<string> { "default interface " + block }; }
+        public virtual string EnterCommand(string block) { return "interface " + block; }
+        public virtual string RemoveVlan(int id) { return "no vlan " + Num(id); }
+
+        public virtual List<string> VlanScript(int id, string name)
+        {
+            List<string> l = new List<string> { "vlan " + Num(id) };
+            if (name.Length > 0) l.Add("name " + name);
+            l.Add("exit");
+            return l;
+        }
+
+        public virtual void Open(Session s)
+        {
+            string o = s.Run("configure terminal", 10000);
+            if (!s.CursorLine.Contains("(config")) throw new InvalidOperationException(FirstError(o) ?? L.T("noConfigMode"));
+        }
+
+        public virtual string AddVlan(Session s, int id, string name)
+        {
+            string error = FirstError(s.Run("vlan " + Num(id), 10000));
+            if (error == null && name.Length > 0) error = FirstError(s.Run("name " + name, 10000));
+            if (s.CursorLine.Contains("(config-vlan")) error = error ?? FirstError(s.Run("exit", 10000));
+            return error;
+        }
+
+        public virtual string Reset(Session s, string block) { return FirstError(s.Run("default interface " + block, 20000)); }
+
+        public virtual string Enter(Session s, string block)
+        {
+            string error = FirstError(s.Run(EnterCommand(block), 10000));
+            return error == null && !s.CursorLine.Contains("(config-if") ? L.T("noIfMode") : error;
+        }
+
+        public virtual string Send(Session s, string line)
+        {
+            string o = s.Run(line, 15000);
+            string error = FirstError(o);
+            if (error == null) return null;
+            bool dot1q = Switchsmith.Cisco.Norm(line) == Switchsmith.Cisco.Dot1q;
+            if (dot1q && error.Contains("Invalid input")) return null;
+            if (dot1q || !Switchsmith.Cisco.WantsEncapsulation(o)) return error;
+            return FirstError(s.Run(Switchsmith.Cisco.Dot1q, 15000)) ?? FirstError(s.Run(line, 15000));
+        }
+
+        public virtual string Close(Session s) { s.Run("end", 10000); return null; }
+        public virtual void GiveUp(Session s) { Close(s); }
+
+        public virtual bool Save(Session s, out string output)
+        {
+            output = s.Run("write memory", 120000, true);
+            return output.Contains("[OK]");
+        }
+
+        private string Flash(Session s)
+        {
+            Match m = Regex.Match(s.Run("dir", 60000), @"Directory of ([A-Za-z][A-Za-z0-9_\-]*:)");
+            return (m.Success ? m.Groups[1].Value : "flash:") + Copy;
+        }
+
+        public virtual bool Keep(Session s, out string output)
+        {
+            output = s.Run("copy running-config " + Flash(s), 120000, true);
+            return output.IndexOf("copied", StringComparison.OrdinalIgnoreCase) >= 0 && FirstError(output) == null;
+        }
+
+        public virtual bool Restore(Session s, string backup, out string output)
+        {
+            output = s.Run("configure replace " + Flash(s) + " force", 300000, true);
+            return output.IndexOf("Rollback Done", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public virtual void DropCopy(Session s) { s.Run("delete /force " + Flash(s), 20000, true); }
+
+        protected bool Same(Session s, string backup)
+        {
+            if (string.IsNullOrEmpty(backup) || !File.Exists(backup)) return true;
+            ConfigDiff d = ConfigFile.Parse(File.ReadAllText(backup)).Against(ConfigFile.Parse(Running(s)));
+            return d.Changed.Count == 0 && d.Missing.Count == 0;
+        }
+
+        public virtual List<string> BackLines(List<string> lines) { return lines; }
+        public virtual string Check(List<string> expected, string after) { return Switchsmith.Cisco.CheckApplied(expected, after); }
+
+        public virtual List<string> Action(string what, string value, PortFacts now)
+        {
+            switch (what)
+            {
+                case "on": return new List<string> { "no shutdown" };
+                case "off": return new List<string> { "shutdown" };
+                case "restart": return new List<string> { "shutdown", "no shutdown" };
+                case "desc": return new List<string> { value.Length == 0 ? "no description" : "description " + value };
+                case "vlan": return new List<string> { "switchport mode access", "switchport access vlan " + value };
+                case "allowed": return new List<string> { "switchport trunk allowed vlan " + value };
+                default: return new List<string> { "switchport mode " + what };
+            }
+        }
+
+        protected static SortedSet<int> VlanSet(string text)
+        {
+            string t = (text ?? "").Trim();
+            if (t == "all") t = "1-4094";
+            t = Regex.Replace(t, @"\s+to\s+", "-");
+            return new SortedSet<int>(ConfigFile.VlanList(Regex.Replace(t, @"\s+", ",")));
+        }
+
+        protected static List<string> VlanParts(IEnumerable<int> set, string between)
+        {
+            List<string> parts = new List<string>();
+            int start = -1, prev = -1;
+            foreach (int v in set)
+            {
+                if (start >= 0 && v == prev + 1) { prev = v; continue; }
+                if (start >= 0) parts.Add(start == prev ? Num(start) : Num(start) + between + Num(prev));
+                start = prev = v;
+            }
+            if (start >= 0) parts.Add(start == prev ? Num(start) : Num(start) + between + Num(prev));
+            return parts;
+        }
+
+        protected static List<string> Extra(string wanted, PortFacts now, string between)
+        {
+            SortedSet<int> set = VlanSet(now != null && now.Mode == "trunk" && Regex.IsMatch(now.Vlan, @"^[\d,\- ]+$") ? now.Vlan : "all");
+            set.ExceptWith(VlanSet(wanted));
+            return VlanParts(set, between);
+        }
+
+        protected static List<string> Normal(string text)
+        {
+            List<string> r = new List<string>();
+            foreach (string l in Switchsmith.Cisco.SplitLines(text)) if (l.Trim().Length > 0) r.Add(Switchsmith.Cisco.Norm(l));
+            return r;
+        }
+
+        protected static string Missing(List<string> missing) { return missing.Count == 0 ? null : string.Join("\n", missing.ToArray()); }
+
+        protected static List<string> OneByOne(List<string> ports)
+        {
+            return Ports.Segments(ports, false).ConvertAll(delegate(string r) { return (Ports.Parse(r) == null ? "range " : "") + r; });
+        }
+
+        protected static List<string> VlanLines(string start, List<string> parts, int most, string between)
+        {
+            List<string> r = new List<string>();
+            for (int i = 0; i < parts.Count; i += most) r.Add(start + string.Join(between, parts.GetRange(i, Math.Min(most, parts.Count - i)).ToArray()));
+            return r;
+        }
+
+        protected static bool SameVlans(List<string> expected, List<string> have, string allow, string deny, bool one)
+        {
+            SortedSet<int> want = new SortedSet<int>(), gone = new SortedSet<int>(), real = new SortedSet<int>();
+            if (one) real.Add(1);
+            foreach (string l in expected)
+            {
+                if (l.StartsWith(allow)) { SortedSet<int> v = VlanSet(l.Substring(allow.Length)); want.UnionWith(v); gone.ExceptWith(v); }
+                else if (l.StartsWith(deny)) { SortedSet<int> v = VlanSet(l.Substring(deny.Length)); gone.UnionWith(v); want.ExceptWith(v); }
+            }
+            foreach (string l in have)
+            {
+                if (l.StartsWith(allow)) real.UnionWith(VlanSet(l.Substring(allow.Length)));
+                else if (l.StartsWith(deny)) real.ExceptWith(VlanSet(l.Substring(deny.Length)));
+            }
+            return want.IsSubsetOf(real) && !gone.Overlaps(real);
+        }
+    }
+
+    internal sealed class AristaBrand : Brand
+    {
+        public override string Id { get { return "arista"; } }
+        public override string Name { get { return "Arista"; } }
+        public override string Sample { get { return "Et1"; } }
+        public override string DefaultMode { get { return "access"; } }
+
+        public override void AddVlans(Session s, ConfigFile f) { f.AddVlans(s.Run("show vlan", 30000)); }
+        public override List<string> Ranges(List<string> ports) { return OneByOne(ports); }
+        public override string EnterCommand(string block) { return "interface " + Spec(block); }
+        public override List<string> ResetScript(string block) { return new List<string> { "default interface " + Spec(block) }; }
+        public override string Reset(Session s, string block) { return FirstError(s.Run("default interface " + Spec(block), 20000)); }
+
+        public override bool Save(Session s, out string output)
+        {
+            output = s.Run("write memory", 120000, true);
+            return FirstError(output) == null && Regex.IsMatch(output, @"\[OK\]|Copy completed successfully");
+        }
+
+        public override bool Keep(Session s, out string output)
+        {
+            output = s.Run("copy running-config flash:" + Copy, 120000, true);
+            return FirstError(output) == null && output.Contains("Copy completed successfully");
+        }
+
+        public override bool Restore(Session s, string backup, out string output)
+        {
+            output = s.Run("configure replace flash:" + Copy, 300000, true);
+            return FirstError(output) == null && Same(s, backup);
+        }
+
+        public override void DropCopy(Session s) { s.Run("delete flash:" + Copy, 20000, true); }
+
+        public override string Check(List<string> expected, string after)
+        {
+            bool plain = !Normal(after).Exists(delegate(string l) { return l.StartsWith("switchport mode ") || l == "no switchport"; });
+            return base.Check(plain ? expected.FindAll(delegate(string l) { return Switchsmith.Cisco.Norm(l) != "switchport mode access"; }) : expected, after);
+        }
+    }
+
+    internal sealed class ArubaBrand : Brand
+    {
+        private const string Point = "switchsmith-before";
+        private static readonly Regex BriefRx = new Regex(@"^(\d+/\d+/\d+)\s+(\S+)\s+(access|trunk|routed|--|native-tagged|native-untagged)\s+(.+?)\s+(yes|no)\s+(up|down)\s+(.*)$", RegexOptions.Compiled);
+        private static readonly Regex VlanRx = new Regex(@"^(\d{1,4})\s+(\S.*?)\s+(up|down)\s", RegexOptions.Compiled);
+
+        public override string Id { get { return "aruba"; } }
+        public override string Name { get { return "Aruba CX"; } }
+        public override string Sample { get { return "1/1/1"; } }
+        public override string Starter { get { return "description {{description}}\nvlan access {{vlan}}\nspanning-tree port-type admin-edge\nno shutdown"; } }
+        public override string DefaultMode { get { return "access"; } }
+
+        public override bool IsError(string line)
+        {
+            string t = line.TrimStart();
+            return t.StartsWith("Invalid input") || t.StartsWith("% ") || t.StartsWith("Error", StringComparison.OrdinalIgnoreCase)
+                || Regex.IsMatch(t, @"^(VLAN|Interface|Checkpoint)\b.*\b(does not exist|not found|cannot)\b", RegexOptions.IgnoreCase);
+        }
+
+        public override void Prepare(Session s) { s.Run("no page", 8000); }
+
+        public static List<PortStatus> ParseBrief(string output)
+        {
+            List<PortStatus> list = new List<PortStatus>();
+            foreach (string raw in Switchsmith.Cisco.SplitLines(output))
+            {
+                Match m = BriefRx.Match(raw.TrimEnd());
+                if (!m.Success) continue;
+                PortStatus p = new PortStatus();
+                p.Port = Ports.Normalize(m.Groups[1].Value);
+                string mode = m.Groups[3].Value;
+                p.Vlan = mode == "access" ? m.Groups[2].Value : mode == "routed" ? "routed" : mode == "--" ? "" : "trunk";
+                p.Type = m.Groups[4].Value;
+                bool up = m.Groups[6].Value == "up";
+                p.Status = up ? "connected" : m.Groups[5].Value == "no" ? "disabled" : "notconnect";
+                Match end = Regex.Match(m.Groups[7].Value, up ? @"^(\S+)\s*(.*)$" : @"^.*?(--|\d+)(?:\s+(.*))?$");
+                if (end.Success)
+                {
+                    if (up) p.Speed = end.Groups[1].Value == "--" ? "" : end.Groups[1].Value;
+                    p.Name = end.Groups[2].Value.Trim();
+                    if (p.Name == "--") p.Name = "";
+                }
+                list.Add(p);
+            }
+            return list;
+        }
+
+        public override List<PortStatus> Status(Session s)
+        {
+            string o = s.Run("show interface brief", 30000);
+            List<PortStatus> list = ParseBrief(o);
+            if (list.Count == 0) throw new InvalidOperationException(FirstError(o) ?? L.T("noPortsFound"));
+            return list;
+        }
+
+        public override string PortLines(Session s, string port, out string error)
+        {
+            string body = base.PortLines(s, port, out error);
+            return string.Join("\n", Switchsmith.Cisco.SplitLines(body).FindAll(delegate(string l) { return l.Trim() != "exit"; }).ToArray());
+        }
+
+        public override void AddVlans(Session s, ConfigFile f)
+        {
+            foreach (string l in Switchsmith.Cisco.SplitLines(s.Run("show vlan", 30000)))
+            {
+                Match m = VlanRx.Match(l);
+                if (m.Success) f.AddVlan(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), m.Groups[2].Value);
+            }
+        }
+
+        public override List<string> Ranges(List<string> ports) { return OneByOne(ports); }
+
+        private static string Span(string block)
+        {
+            List<string> ports = DeployPlan.BlockPorts(block);
+            return ports.Count < 2 ? Spec(block) : ports[0] + "-" + ports[ports.Count - 1];
+        }
+
+        public override string EnterCommand(string block) { return "interface " + Span(block); }
+        public override List<string> ResetScript(string block) { return new List<string> { "! " + L.F("resetEach", Span(block)) }; }
+
+        private static bool Plain(string line)
+        {
+            string n = Switchsmith.Cisco.Norm(line);
+            return n.Length == 0 || n == "shutdown" || n == "no shutdown" || n == "no routing" || n == "vlan access 1" || n == "exit";
+        }
+
+        public override string Reset(Session s, string block)
+        {
+            foreach (string port in DeployPlan.BlockPorts(block))
+            {
+                string error;
+                List<string> lines = Switchsmith.Cisco.SplitLines(PortLines(s, port, out error));
+                if (error != null) return error;
+                error = Enter(s, port);
+                if (error != null) return error;
+                for (int i = lines.Count - 1; i >= 0; i--)
+                    if (!Plain(lines[i])) s.Run(lines[i].StartsWith("no ") ? lines[i].Substring(3) : "no " + lines[i], 15000);
+                s.Run("no shutdown", 15000);
+                s.Run("exit", 5000);
+                List<string> left = Switchsmith.Cisco.SplitLines(PortLines(s, port)).FindAll(delegate(string l) { return !Plain(l); });
+                if (left.Count > 0) return L.F("resetLeft", string.Join(", ", left.ToArray()));
+            }
+            return null;
+        }
+
+        public override bool Save(Session s, out string output)
+        {
+            output = s.Run("write memory", 120000, true);
+            return FirstError(output) == null && Regex.IsMatch(output, @"success|\[OK\]", RegexOptions.IgnoreCase);
+        }
+
+        public override bool Keep(Session s, out string output)
+        {
+            s.Run("erase checkpoint " + Point, 30000, true);
+            output = s.Run("copy running-config checkpoint " + Point, 120000, true);
+            return FirstError(output) == null;
+        }
+
+        public override bool Restore(Session s, string backup, out string output)
+        {
+            output = s.Run("checkpoint rollback " + Point, 300000, true);
+            return FirstError(output) == null && Same(s, backup);
+        }
+
+        public override void DropCopy(Session s) { s.Run("erase checkpoint " + Point, 30000, true); }
+
+        public override List<string> BackLines(List<string> lines)
+        {
+            List<string> r = new List<string>(lines);
+            if (!r.Contains("no shutdown") && !r.Contains("shutdown")) r.Add("shutdown");
+            return r;
+        }
+
+        public override List<string> Action(string what, string value, PortFacts now)
+        {
+            switch (what)
+            {
+                case "vlan": return new List<string> { "vlan access " + value };
+                case "access": return new List<string> { "vlan access 1" };
+                case "trunk": return new List<string> { "vlan trunk native 1", "vlan trunk allowed all" };
+                case "allowed":
+                    List<string> l = new List<string> { "vlan trunk allowed " + value };
+                    l.AddRange(VlanLines("no vlan trunk allowed ", Extra(value, now, "-"), 20, ","));
+                    return l;
+                default: return base.Action(what, value, now);
+            }
+        }
+
+        public override string Check(List<string> expected, string after)
+        {
+            List<string> have = Normal(after), want = expected.ConvertAll(delegate(string l) { return Switchsmith.Cisco.Norm(l); }), missing = new List<string>();
+            bool vlans = SameVlans(want, have, "vlan trunk allowed ", "no vlan trunk allowed ", false);
+            for (int i = 0; i < want.Count; i++)
+            {
+                string n = want[i];
+                if (n.Length == 0 || n == "exit" || n == "end" || have.Contains(n)) continue;
+                if (n.StartsWith("vlan trunk allowed ") || n.StartsWith("no vlan trunk allowed ")) { if (!vlans) missing.Add(expected[i]); continue; }
+                if (n == "shutdown") { if (have.Contains("no shutdown")) missing.Add(expected[i]); continue; }
+                if (n == "no shutdown") { if (have.Contains("shutdown")) missing.Add(expected[i]); continue; }
+                if (n == "vlan access 1" && !have.Exists(delegate(string h) { return h.StartsWith("vlan "); })) continue;
+                if (n.StartsWith("no "))
+                {
+                    string what = n.Substring(3);
+                    if (have.Exists(delegate(string h) { return h == what || h.StartsWith(what + " "); })) missing.Add(expected[i]);
+                    continue;
+                }
+                missing.Add(expected[i]);
+            }
+            return Missing(missing);
+        }
+    }
+
+    internal class HuaweiBrand : Brand
+    {
+        private const string Allow = "port trunk allow-pass vlan ";
+        private static readonly Regex RowRx = new Regex(@"^\s*([A-Za-z0-9]+?\d+(?:/\d+)+)(?:\([^)]*\))*\s+(\S+)\s+(\S+)\s?(.*)$", RegexOptions.Compiled);
+
+        public override string Id { get { return "huawei"; } }
+        public override string Name { get { return "Huawei"; } }
+        public override bool CopiesWhole { get { return false; } }
+        public override bool VlansInConfig { get { return true; } }
+        public override bool IsError(string line) { return line.TrimStart().StartsWith("Error", StringComparison.Ordinal); }
+        public override void Leave(Session s) { s.Run("return", 8000); }
+        public override bool InConfig(string line) { return line.StartsWith("["); }
+
+        public override void Prepare(Session s)
+        {
+            s.Run("screen-length 0 temporary", 8000);
+        }
+
+        public override Brand Refine(Session s)
+        {
+            s.Version = s.Run("display version", 20000);
+            return Regex.IsMatch(s.Version, @"H3C|Comware", RegexOptions.IgnoreCase) ? Comware : Huawei;
+        }
+
+        public override string Sample { get { return "GigabitEthernet1/0/1"; } }
+        public override string Starter { get { return "description {{description}}\nport link-type access\nport default vlan {{vlan}}\nstp edged-port enable\nundo shutdown"; } }
+
+        private static string Port(string name)
+        {
+            Match m = Regex.Match(name, @"^(GE|XGE|Eth)(\d.*)$");
+            if (!m.Success) return Ports.IsVirtual(name) ? null : Ports.Normalize(name);
+            return Ports.Normalize((m.Groups[1].Value == "GE" ? "Gi" : m.Groups[1].Value == "XGE" ? "XG" : "Et") + m.Groups[2].Value);
+        }
+
+        public static List<PortStatus> ParseStatus(string description, string vlans)
+        {
+            Dictionary<string, string[]> modes = new Dictionary<string, string[]>();
+            foreach (string l in Switchsmith.Cisco.SplitLines(vlans))
+            {
+                string[] w = l.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                string port = w.Length < 3 ? null : Port(w[0]);
+                if (port != null) modes[port] = w;
+            }
+            List<PortStatus> list = new List<PortStatus>();
+            foreach (string l in Switchsmith.Cisco.SplitLines(description))
+            {
+                Match m = RowRx.Match(l.TrimEnd());
+                string port = m.Success ? Port(m.Groups[1].Value) : null;
+                if (port == null || m.Groups[1].Value.StartsWith("MEth")) continue;
+                PortStatus p = new PortStatus();
+                p.Port = port;
+                p.Name = m.Groups[4].Value.Trim();
+                string phy = m.Groups[2].Value;
+                p.Status = phy.StartsWith("up") ? "connected" : phy.StartsWith("*") ? "disabled" : "notconnect";
+                string[] v;
+                if (modes.TryGetValue(port, out v)) p.Vlan = v[1] == "trunk" ? "trunk" : v[2];
+                list.Add(p);
+            }
+            return list;
+        }
+
+        public override List<PortStatus> Status(Session s)
+        {
+            string o = s.Run("display interface description", 30000);
+            List<PortStatus> list = ParseStatus(o, s.Run("display port vlan", 30000));
+            if (list.Count == 0) throw new InvalidOperationException(FirstError(o) ?? L.T("noPortsFound"));
+            return list;
+        }
+
+        public override string PortLines(Session s, string port, out string error)
+        {
+            string o = s.Run("display current-configuration interface " + LongName(port), 20000);
+            error = FirstError(o);
+            return Switchsmith.Cisco.InterfaceBody(o);
+        }
+
+        public override string Running(Session s) { return s.Run("display current-configuration", 120000); }
+        public override void AddVlans(Session s, ConfigFile f) { }
+        public override List<string> Ranges(List<string> ports) { return OneByOne(ports); }
+
+        public override List<string> OpenScript { get { return new List<string> { "system-view" }; } }
+        public override List<string> CloseScript { get { return new List<string> { "return" }; } }
+        public override List<string> SaveScript { get { return new List<string> { "save" }; } }
+        public override string LeavePort { get { return "quit"; } }
+        public override string RemoveVlan(int id) { return "undo vlan " + Num(id); }
+
+        public override List<string> VlanScript(int id, string name)
+        {
+            List<string> l = base.VlanScript(id, name);
+            l[l.Count - 1] = "quit";
+            return l;
+        }
+
+        public override List<string> ResetScript(string block)
+        {
+            List<string> r = new List<string>();
+            foreach (string p in DeployPlan.BlockPorts(block))
+                r.AddRange(new[] { "clear configuration interface " + LongName(p), "interface " + LongName(p), " undo shutdown", " quit" });
+            return r;
+        }
+
+        public override string EnterCommand(string block)
+        {
+            List<string> ports = DeployPlan.BlockPorts(block);
+            return ports.Count < 2 ? "interface " + LongName(ports.Count == 1 ? ports[0] : block) : "port-group group-member " + LongName(ports[0]) + " to " + LongName(ports[ports.Count - 1]);
+        }
+
+        public override void Open(Session s)
+        {
+            string o = s.Run("system-view", 10000);
+            if (!InConfig(s.CursorLine)) throw new InvalidOperationException(FirstError(o) ?? L.T("noConfigMode"));
+        }
+
+        public override string AddVlan(Session s, int id, string name)
+        {
+            string error = FirstError(s.Run("vlan " + Num(id), 10000));
+            if (error != null) return error;
+            if (name.Length > 0) error = FirstError(s.Run("name " + name, 10000));
+            s.Run("quit", 10000);
+            return error;
+        }
+
+        public override string Reset(Session s, string block)
+        {
+            foreach (string p in DeployPlan.BlockPorts(block))
+            {
+                string error = FirstError(s.Run("clear configuration interface " + LongName(p), 20000, true)) ?? Enter(s, p);
+                if (error != null) return error;
+                s.Run("undo shutdown", 15000);
+                s.Run("quit", 5000);
+            }
+            return null;
+        }
+
+        public override string Enter(Session s, string block)
+        {
+            string error = FirstError(s.Run(EnterCommand(block), 10000));
+            return error == null && !InConfig(s.CursorLine) ? L.T("noIfMode") : error;
+        }
+
+        public override string Send(Session s, string line)
+        {
+            string error = FirstError(s.Run(line, 15000));
+            if (error == null || !Switchsmith.Cisco.Norm(line).StartsWith("port link-type ") || error.IndexOf("default config", StringComparison.OrdinalIgnoreCase) < 0) return error;
+            foreach (string l in new[] { "undo port default vlan", "undo port trunk pvid vlan", "undo port trunk allow-pass vlan all", Allow + "1", "undo port hybrid pvid vlan", "undo port hybrid vlan all" }) s.Run(l, 15000);
+            return FirstError(s.Run(line, 15000));
+        }
+
+        public override string Close(Session s) { s.Run("return", 10000); return null; }
+
+        public override bool Save(Session s, out string output)
+        {
+            output = s.Run("save", 120000, true);
+            return FirstError(output) == null && output.IndexOf("successfully", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public override List<string> Action(string what, string value, PortFacts now)
+        {
+            switch (what)
+            {
+                case "on": return new List<string> { "undo shutdown" };
+                case "restart": return new List<string> { "shutdown", "undo shutdown" };
+                case "desc": return new List<string> { value.Length == 0 ? "undo description" : "description " + value };
+                case "vlan": return new List<string> { "port link-type access", "port default vlan " + value };
+                case "access": return new List<string> { "port link-type access" };
+                case "trunk": return new List<string> { "port link-type trunk", Allow + "all" };
+                case "allowed":
+                    if (value == "all") return new List<string> { Allow + "all" };
+                    List<string> l = VlanLines(Allow, VlanParts(VlanSet(value), " to "), 10, " ");
+                    l.AddRange(VlanLines("undo " + Allow, Extra(value, now, " to "), 10, " "));
+                    return l;
+                default: return base.Action(what, value, now);
+            }
+        }
+
+        public override string Check(List<string> expected, string after)
+        {
+            List<string> have = Normal(after), want = expected.ConvertAll(delegate(string l) { return Switchsmith.Cisco.Norm(l); }), missing = new List<string>();
+            bool vlans = SameVlans(want, have, Allow, "undo " + Allow, true);
+            for (int i = 0; i < want.Count; i++)
+            {
+                string n = want[i];
+                if (n.Length == 0 || n == "quit" || n == "return" || n == "port default vlan 1" || have.Contains(n)) continue;
+                if (n.StartsWith(Allow) || n.StartsWith("undo " + Allow)) { if (!vlans) missing.Add(expected[i]); continue; }
+                if (n.StartsWith("undo "))
+                {
+                    string what = n.Substring(5);
+                    if (have.Exists(delegate(string h) { return h == what || h.StartsWith(what + " "); })) missing.Add(expected[i]);
+                    continue;
+                }
+                missing.Add(expected[i]);
+            }
+            return Missing(missing);
+        }
+    }
+
+    internal sealed class JuniperBrand : Brand
+    {
+        private const string File1 = "switchsmith-before.conf";
+        private const string Switching = "unit 0 family ethernet-switching";
+        private static readonly Regex TerseRx = new Regex(@"^((?:ge|xe|et|mge)-\d+/\d+/\d+)\s+(up|down)\s+(up|down)\b", RegexOptions.Compiled);
+
+        public override string Id { get { return "juniper"; } }
+        public override string Name { get { return "Juniper"; } }
+        public override string Sample { get { return "ge-0/0/0"; } }
+        public override string Starter { get { return "set description \"{{description}}\"\nset unit 0 family ethernet-switching interface-mode access\nset unit 0 family ethernet-switching vlan members {{vlan}}\ndelete disable"; } }
+        public override string DefaultMode { get { return "access"; } }
+        public override bool VlansInConfig { get { return true; } }
+        public override string Escape { get { return "top\rrollback 0\rexit configuration-mode\r"; } }
+
+        public override bool IsError(string line)
+        {
+            string t = line.TrimStart();
+            return t.StartsWith("error:") || t.StartsWith("syntax error") || t.StartsWith("unknown command") || t.StartsWith("missing argument") || t.StartsWith("invalid ");
+        }
+
+        public override void Leave(Session s) { throw new InvalidOperationException(L.T("leaveConfig")); }
+        public override bool InConfig(string line) { return line.EndsWith("#"); }
+
+        public override void Prepare(Session s)
+        {
+            s.Run("set cli screen-length 0", 8000);
+            s.Run("set cli screen-width 511", 8000);
+            s.Run("set cli complete-on-space off", 8000);
+        }
+
+        public static List<PortStatus> ParseStatus(string terse, string config)
+        {
+            ConfigFile f = ConfigFile.Parse(config);
+            List<PortStatus> list = new List<PortStatus>();
+            foreach (string raw in Switchsmith.Cisco.SplitLines(terse))
+            {
+                Match m = TerseRx.Match(raw);
+                if (!m.Success) continue;
+                PortStatus p = new PortStatus();
+                p.Port = Ports.Normalize(m.Groups[1].Value);
+                p.Status = m.Groups[2].Value == "down" ? "disabled" : m.Groups[3].Value == "up" ? "connected" : "notconnect";
+                List<string> lines;
+                if (!f.Ports.TryGetValue(p.Port, out lines)) lines = new List<string>();
+                PortFacts now = PortFacts.Of(lines, null, Juniper, f.Vlans);
+                p.Name = now.Description;
+                p.Vlan = now.Mode == "access" ? now.Vlan : now.Mode;
+                list.Add(p);
+            }
+            return list;
+        }
+
+        public override List<PortStatus> Status(Session s)
+        {
+            string o = s.Run("show interfaces terse", 30000);
+            List<PortStatus> list = ParseStatus(o, Running(s));
+            if (list.Count == 0) throw new InvalidOperationException(FirstError(o) ?? L.T("noPortsFound"));
+            return list;
+        }
+
+        private static string Own(string output, string port)
+        {
+            List<string> lines;
+            return ConfigFile.Parse(output).Ports.TryGetValue(port, out lines) ? string.Join("\n", lines.ToArray()) : "";
+        }
+
+        public override string PortLines(Session s, string port, out string error)
+        {
+            string o = s.Run("show configuration interfaces " + LongName(port) + " | display set", 20000);
+            error = FirstError(o);
+            return Own(o, port);
+        }
+
+        public override string Running(Session s) { return s.Run("show configuration | display set", 120000); }
+
+        public override void AddVlans(Session s, ConfigFile f)
+        {
+            foreach (PortStatus p in ParseStatus(s.Run("show interfaces terse", 30000), ""))
+                if (!f.Ports.ContainsKey(p.Port)) f.Ports[p.Port] = new List<string>();
+        }
+        public override List<string> Ranges(List<string> ports) { return new List<string>(ports); }
+
+        public override List<string> OpenScript { get { return new List<string> { "configure exclusive" }; } }
+        public override List<string> CloseScript { get { return new List<string> { "commit and-quit" }; } }
+        public override List<string> SaveScript { get { return new List<string>(); } }
+        public override string LeavePort { get { return "top"; } }
+        public override List<string> ResetScript(string block) { return new List<string> { "delete interfaces " + block }; }
+        public override string EnterCommand(string block) { return "edit interfaces " + block; }
+        public override string RemoveVlan(int id) { return "delete vlans vlan" + Num(id); }
+        private static string VlanName(int id, string name) { return name.Length > 0 ? name : "vlan" + Num(id); }
+        public override List<string> VlanScript(int id, string name) { return new List<string> { "set vlans " + VlanName(id, name) + " vlan-id " + Num(id) }; }
+
+        public override void Open(Session s)
+        {
+            string o = s.Run("configure exclusive", 15000);
+            string error = FirstError(o);
+            if (error == null && InConfig(s.CursorLine)) return;
+            if (InConfig(s.CursorLine)) s.Run("exit configuration-mode", 10000);
+            throw new InvalidOperationException(error ?? L.T("noConfigMode"));
+        }
+
+        public override string AddVlan(Session s, int id, string name)
+        {
+            string wanted = VlanName(id, name), old;
+            ConfigFile f = ConfigFile.Parse(s.Run("show vlans | display set", 20000));
+            if (f.Vlans.TryGetValue(id, out old)) return name.Length == 0 || old == wanted ? null : FirstError(s.Run("rename vlans " + old + " to " + wanted, 15000));
+            return FirstError(s.Run("set vlans " + wanted + " vlan-id " + Num(id), 15000));
+        }
+
+        public override string Reset(Session s, string block) { return FirstError(s.Run("delete interfaces " + block, 15000)); }
+
+        public override string Enter(Session s, string block)
+        {
+            string error = FirstError(s.Run(EnterCommand(block), 10000));
+            return error == null && !InConfig(s.CursorLine) ? L.T("noIfMode") : error;
+        }
+
+        public override string Send(Session s, string line) { return FirstError(s.Run(line, line.StartsWith("commit") ? 180000 : 15000)); }
+
+        public override string Close(Session s)
+        {
+            s.Run("top", 8000);
+            string o = s.Run("commit and-quit", 180000);
+            if (o.Contains("commit complete")) return null;
+            GiveUp(s);
+            List<string> why = Switchsmith.Cisco.SplitLines(o).FindAll(delegate(string l) { return l.Trim().Length > 0 && !l.TrimStart().StartsWith("[edit") && !l.TrimStart().StartsWith("{"); });
+            return why.Count == 0 ? L.T("commitFailed") : string.Join("\n", why.GetRange(0, Math.Min(6, why.Count)).ConvertAll(delegate(string l) { return l.Trim(); }).ToArray());
+        }
+
+        public override void GiveUp(Session s)
+        {
+            s.Run("top", 8000);
+            s.Run("rollback 0", 30000);
+            s.Run("exit configuration-mode", 10000);
+        }
+
+        public override bool Save(Session s, out string output) { output = ""; return true; }
+
+        public override bool Keep(Session s, out string output)
+        {
+            output = s.Run("show configuration | save " + File1, 60000);
+            return FirstError(output) == null && output.Contains("Wrote ");
+        }
+
+        public override bool Restore(Session s, string backup, out string output)
+        {
+            Open(s);
+            output = s.Run("load override " + File1, 60000);
+            if (FirstError(output) != null || !output.Contains("load complete")) { GiveUp(s); return false; }
+            string error = Close(s);
+            if (error != null) { output += "\n" + error; return false; }
+            return Same(s, backup);
+        }
+
+        public override void DropCopy(Session s) { s.Run("file delete " + File1, 20000); }
+
+        public override List<string> Action(string what, string value, PortFacts now)
+        {
+            switch (what)
+            {
+                case "on": return new List<string> { "delete disable" };
+                case "off": return new List<string> { "set disable" };
+                case "restart": return new List<string> { "set disable", "commit", "delete disable" };
+                case "desc": return new List<string> { value.Length == 0 ? "delete description" : "set description \"" + value.Replace("\"", "'") + "\"" };
+                case "vlan": return new List<string> { "set " + Switching + " interface-mode access", "delete " + Switching + " vlan", "set " + Switching + " vlan members " + value };
+                case "access": return new List<string> { "set " + Switching + " interface-mode access", "delete " + Switching + " vlan" };
+                case "trunk": return new List<string> { "set " + Switching + " interface-mode trunk", "delete " + Switching + " vlan", "set " + Switching + " vlan members all" };
+                default:
+                    List<string> l = new List<string> { "delete " + Switching + " vlan" };
+                    foreach (string part in value.Split(',')) l.Add("set " + Switching + " vlan members " + part);
+                    return l;
+            }
+        }
+
+        private static string Bare(string line) { return Switchsmith.Cisco.Norm(line).Replace("\"", ""); }
+
+        public override string Check(List<string> expected, string after)
+        {
+            List<string> have = Normal(after).ConvertAll(delegate(string l) { return l.Replace("\"", ""); }), want = new List<string>(), gone = new List<string>(), missing = new List<string>();
+            foreach (string e in expected)
+            {
+                string n = Bare(e);
+                if (n.StartsWith("set ")) want.Add(n);
+                else if (n.StartsWith("delete "))
+                {
+                    string what = "set " + n.Substring(7);
+                    want.RemoveAll(delegate(string w) { return w == what || w.StartsWith(what + " "); });
+                    gone.Add(what);
+                }
+            }
+            foreach (string w in want) if (!have.Contains(w) && !w.Contains("[")) missing.Add(w);
+            foreach (string g in gone) if (have.Exists(delegate(string h) { return (h == g || h.StartsWith(g + " ")) && !want.Contains(h); })) missing.Add("delete " + g.Substring(4));
+            return Missing(missing);
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
+
+namespace Switchsmith
+{
+    internal static partial class SelfTest
+    {
+        private static void TestBrands()
+        {
+            foreach (string p in new[] { "<HUAWEI>", "[SW-GigabitEthernet0/0/1]", "[SW-port-group]", "admin@SW-1>", "admin@SW-1#", "SW(config-if-<1/1/1-1/1/4>)#", "SW(config-if-Et1-4)#", "SW(config-vlan-10)#" }) Ok(Cisco.IsPrompt(p), "prompt " + p);
+            foreach (string p in new[] { "[edit]", "[edit interfaces ge-0/0/1]", "{master:0}", "{master:0}[edit]", "Are you sure to continue?[Y/N]", "[OK]", "<a b>" }) Ok(!Cisco.IsPrompt(p), "not a prompt " + p);
+            Eq(Cisco.Hostname("[~SW]"), "SW", "huawei name");
+            Eq(Cisco.Hostname("admin@EX>"), "EX", "juniper name");
+            Ok(!Cisco.NeedsEnable("<SW>") && !Cisco.NeedsEnable("admin@EX>") && Cisco.NeedsEnable("SW>"), "enable is only for the brands that have it");
+            Eq(string.Join(" ", Ports.Expand("1/1/1-3, 1/1/49, 2/1/5-6", null).ToArray()), "1/1/1 1/1/2 1/1/3 1/1/49 2/1/5 2/1/6", "aruba ports");
+            Eq(string.Join(" ", Ports.Expand("1/1/1-1/1/3", null).ToArray()), "1/1/1 1/1/2 1/1/3", "aruba range");
+            Eq(string.Join(" ", Ports.Expand("ge-0/0/0-2, xe-0/2/1", null).ToArray()), "ge-0/0/0 ge-0/0/1 ge-0/0/2 xe-0/2/1", "juniper ports");
+            Eq(string.Join(" ", Ports.Expand("GigabitEthernet0/0/1-2, XGigabitEthernet0/0/1, 40GE0/0/1-2, 100GE1/0/1, MultiGE0/0/1", null).ToArray()), "Gi0/0/1 Gi0/0/2 XG0/0/1 40GE0/0/1 40GE0/0/2 100GE1/0/1 MuGE0/0/1", "huawei ports");
+            Eq(string.Join(" ", Ports.Expand("Gi1/0/1-2, 5, 2/0/1", null).ToArray()), "Gi1/0/1 Gi1/0/2 Gi1/0/5 Gi2/0/1", "cisco ports still read the same");
+            Ok(Ports.Parse("1/0/1") == null && Ports.Parse("Gi") == null && Ports.Normalize("Et1/1") == "Et1/1" && Ports.Normalize("E1/1") == "Et1/1", "short names stay strict");
+
+            List<PortStatus> l = ArubaBrand.ParseBrief("1/1/1     --      routed 1GbT           yes     up                              1000    --\n1/1/3     1       access 1GbT           yes     down    Waiting for link        --      --\n1/1/4     10      access 1GbT           no      down    Administratively down   --      Desk 4\nlag1      1       trunk  --             yes     up      --                      1000    --\n1/1/50    1       trunk  SFP+DAC1       yes     up                              10000   To core\n");
+            Ok(l.Count == 4 && l[0].Vlan == "routed" && l[1].Status == "notconnect" && l[2].Status == "disabled" && l[2].Name == "Desk 4" && l[3].Vlan == "trunk" && l[3].Speed == "10000" && l[3].Name == "To core", "aruba table");
+            l = HuaweiBrand.ParseStatus("PHY: Physical\nInterface                     PHY     Protocol Description\nGE0/0/1                       up      up       <C4> work - station 1\nGE0/0/25                      *down   down\nXGE0/0/1                      ^down   down     Core\nEth-Trunk1                    up      up\nVlanif1                       up      up\nMEth0/0/1                     down    down\n",
+                "Port                        Link Type    PVID  Trunk VLAN List\nGigabitEthernet0/0/1        hybrid       1     2\nGigabitEthernet0/0/25       auto         1     1-4094\nXGigabitEthernet0/0/1       trunk        1     1-4094\n");
+            Ok(l.Count == 3 && l[0].Name == "<C4> work - station 1" && l[0].Status == "connected" && l[1].Status == "disabled" && l[1].Vlan == "1" && l[2].Port == "XG0/0/1" && l[2].Vlan == "trunk", "huawei tables");
+            l = Cisco.ParseStatus("Port       Name                   Status       Vlan        Duplex  Speed Type\nEt3/1/1    I am a 40G port !! Hi  connected    trunk       a-full  a-40G 40GBASE-CR4\nEt3/2/2    I am a 10G port        errdisabled  10          a-full  a-10G 40GBASE-SR\nEt3/2/5    -                      disabled     routed      a-full  a-10G 40GBASE-SR\nMa1                               connected    routed      a-full  a-1G  10/100/1000\n");
+            Ok(l.Count == 3 && l[0].Vlan == "trunk" && l[1].Status == "errdisabled" && l[2].Status == "disabled", "arista table");
+            ConfigFile f = ConfigFile.Parse("vlan batch 50 to 51 53\nvlan 50\n description Servers\n#\ninterface GigabitEthernet0/0/1\n port link-type access\n#\n");
+            Ok(f.Vlans.Count == 3 && f.Ports["Gi0/0/1"].Count == 1, "huawei configuration");
+            f = ConfigFile.Parse("interface 1/1/1\n    description TEST\n    no shutdown\n    vlan access 42\n    exit\nvlan 42\n    name TEST\n");
+            Ok(f.Vlans[42] == "TEST" && f.Ports["1/1/1"].Count == 3, "aruba configuration");
+            Eq(string.Join("|", Brand.Aruba.BackLines(new List<string> { "vlan access 42" }).ToArray()), "vlan access 42|shutdown", "an aruba port that was off stays off");
+            Eq(string.Join("|", Brand.Huawei.Action("allowed", "10,20-22", new PortFacts { Mode = "trunk", Vlan = "1,10,30" }).ToArray()), "port trunk allow-pass vlan 10 20 to 22|undo port trunk allow-pass vlan 1 30", "huawei only removes the vlans that are there");
+            Ok(Brand.Huawei.Check(new List<string> { "port trunk allow-pass vlan 10 20 to 22" }, "port trunk allow-pass vlan 10 20") != null, "a missing huawei vlan is noticed");
+            Ok(Brand.Aruba.Check(new List<string> { "no shutdown" }, "shutdown\nvlan access 1") != null && Brand.Aruba.Check(new List<string> { "shutdown" }, "no shutdown") != null, "aruba port state is checked");
+            Ok(Brand.Juniper.Check(new List<string> { "delete disable" }, "set disable") != null && Brand.Juniper.Check(new List<string> { "set description \"A b\"" }, "set description \"A b\"") == null, "juniper lines are checked");
+        }
+
+        private static string Show(List<PortStatus> l) { return string.Join("|", l.ConvertAll(delegate(PortStatus p) { return p.Port + "," + p.Status + "," + p.Vlan + "," + p.Name; }).ToArray()); }
+        private static string Port(ConfigFile f, string port) { return f.Ports.ContainsKey(port) ? string.Join("|", f.Ports[port].ToArray()) : "missing"; }
+
+        private static void TestFrenchBrands()
+        {
+            foreach (string p in new[] { "->", "Rack7_TOR-VC->", "sw1->", "X440G2-48t.12 #", "* SW-1.3 # ", "* Slot-1 Stack.7 # ", "SW-2930(eth-1/1-1/4)#", "SW(eth-A1)#", "SW(vlan-10)#", "OS10(conf-if-eth1/1/14)#", "OS10(conf-range-eth1/1/1-1/1/4)#", "OS10(conf-if-vl-10)#" }) Ok(Cisco.IsPrompt(p), "prompt " + p);
+            foreach (string p in new[] { "Press any key to continue", "# Module vlan configuration.", "version 31.7.1.4", "Total: 4 #", "a -> b" }) Ok(!Cisco.IsPrompt(p), "not a prompt " + p);
+            Eq(Cisco.Hostname("Rack7_TOR-VC->") + " " + Cisco.Hostname("* Slot-1 Stack.7 # "), "Rack7_TOR-VC Stack", "alcatel and extreme names");
+            Ok(!Cisco.NeedsEnable("sw1->") && !Cisco.NeedsEnable("X.1 # "), "no enable on alcatel and extreme");
+            Eq(string.Join(" ", Ports.Expand("1-3, 5", null).ToArray()), "1 2 3 5", "plain numbers");
+            Eq(string.Join(" ", Ports.Expand("1/1-1/2,1/A1-1/A2", null).ToArray()), "1/1 1/2 1/A1 1/A2", "aruba stack ports");
+            Eq(string.Join(" ", Ports.Expand("A1-A2, B3, F1", null).ToArray()), "A1 A2 B3 F1", "aruba chassis ports");
+            Eq(string.Join(" ", Ports.Expand("1:1-2, 2:5", null).ToArray()), "1:1 1:2 2:5", "extreme stack ports");
+            Eq(string.Join(" ", Ports.Expand("Ten-GigabitEthernet1/0/49-50, GE1/0/1", null).ToArray()), "XGE1/0/49 XGE1/0/50", "comware ports");
+            Eq(string.Join(" ", Ports.Sorted(new[] { "2/1", "1/A1", "1/2", "1/10", "B1", "A2" }).ToArray()), "1/2 1/10 1/A1 A2 B1 2/1", "port order");
+            Ok(Ports.Normalize("Te1/1/1") == "Te1/1/1" && Ports.Normalize("Ten1/1") == "Te1/1" && Ports.Normalize("Fort1/1") == "Fo1/1", "cisco names are still understood");
+
+            Eq(Show(Ale8Brand.ParseStates(" 1/1/1    enable    up      0     0      \"AP hall\"\n 1/1/2    disable   down    0     0      \"\"\n")), "1/1/1,connected,,AP hall|1/1/2,disabled,,", "alcatel 8 table");
+            Eq(Show(Ale8Brand.ParseStates(" *1/1     enable    up       none        300        10         0   \"Hello\"\n  1/2     enable    down     none        300        10         0   \"\"\n")), "1/1,connected,,Hello|1/2,notconnect,,", "alcatel 6 table");
+            Eq(Show(ExosBrand.ParseStates("1:1     Em------e--fMB---x-  ready     -/-     0   1\n1:2       Dm------e--fMB---x-  ready     -/-\n2:1  Em------e--fMB---x-  active  -/-\n3:1  Em------e--fMB---x-  NotPresent  -/-\n")), "1:1,notconnect,,|1:2,disabled,,|2:1,connected,,|3:1,notconnect,,", "extreme table");
+            Eq(Show(ProcurveBrand.ParseStates("  1/1          100/1000T  | No        Yes     Up     1000FDx    MDIX off  0\n  1/2          100/1000T  | No        No      Down   1000FDx    MDIX off  0\n  24-Trk1      100/1000T  | No        Yes     Down   1000FDx    MDIX off  0\n  A1           10GbE-T    | No        Yes     Up     10GigFD    NA   off  0\n")), "1/1,connected,,|1/2,disabled,,|24,notconnect,,|A1,connected,,", "aruba 2930 table");
+            Eq(Show(ComwareBrand.ParseBrief("GE1/0/3              UP   1G(a)   F(a)   A    1    Desk 4\nGE1/0/4              ADM  auto    A      A    10\nXGE1/0/49            DOWN 10G     F      T    1    Core\nVlan1                UP   UP       10.0.0.12\n")), "Gi1/0/3,connected,1,Desk 4|Gi1/0/4,disabled,10,|XGE1/0/49,notconnect,trunk,Core", "comware table");
+            Eq(Show(Dell10Brand.ParseStates("Eth 1/1/1                       up       10G      full     A    1    -\nEth 1/1/2       To core         down     0        auto     T    1    10,20\n")), "Et1/1/1,connected,1,|Et1/1/2,notconnect,trunk,To core", "dell table");
+
+            ConfigFile f = ConfigFile.Parse("! VLAN:\nvlan 1 admin-state enable\nvlan 101-103 admin-state enable\nvlan 101 name \"Wifi guests\"\nvlan 101 members port 1/1/10-11 untagged\nvlan 102 members port 1/1/10 tagged\nvlan 102 members linkagg 1 tagged\ninterfaces port 1/1/10 admin-state disable\n");
+            Ok(f.Vlans.Count == 3 && f.Vlans[101] == "Wifi guests", "alcatel vlans");
+            PortFacts x = PortFacts.Of(f.Ports["1/1/10"], null, Brand.Ale8, f.Vlans);
+            Eq(x.Mode + " " + x.Vlan + " " + x.Untagged, "trunk 102 101", "alcatel tagged port");
+            f = ConfigFile.Parse("vlan 10 enable name \"Data\"\nvlan 10 port default 1/25\nvlan 20 enable name \"VLAN 20\"\nvlan 20 802.1q 1/25 \"TAG PORT 1/25 VLAN 20\"\ninterfaces 1/25 alias \"Up\"\n");
+            x = PortFacts.Of(f.Ports["1/25"], null, Brand.Ale6, f.Vlans);
+            Eq(x.Mode + " " + x.Vlan + " " + x.Untagged + " " + x.Description + " " + f.Vlans[10], "trunk 20 10 Up Data", "alcatel 6 configuration");
+            f = ConfigFile.Parse("create vlan \"vlan12\"\nconfigure vlan vlan12 tag 12\nconfigure vlan vlan12 add ports 1, 3-5 tagged\nconfigure vlan Default add ports 1-2 untagged\ndisable port 3\n");
+            Eq(f.Vlans[12] + " / " + Port(f, "1") + " / " + Port(f, "3"), "vlan12 / configure vlan vlan12 add ports 1 tagged|configure vlan Default add ports 1 untagged / configure vlan vlan12 add ports 3 tagged|disable port 3", "extreme configuration");
+            f = ConfigFile.Parse("; JL322A Configuration Editor; Created on release #WC.16.10.0012\ninterface 1/A1\n   name \"CORE\"\n   exit\nvlan 1\n   name \"DEFAULT_VLAN\"\n   no untagged 1/48\n   untagged 1/1-1/47,1/A1-1/A4\n   exit\nvlan 20\n   name \"Voix IP\"\n   tagged 1/47-1/48\n   exit\n");
+            Eq(Port(f, "1/A1") + " / " + Port(f, "1/47") + " / " + Port(f, "1/48") + " / " + f.Vlans[20], "name \"CORE\"|untagged vlan 1 / untagged vlan 1|tagged vlan 20 / tagged vlan 20 / Voix IP", "aruba 2930 configuration");
+            f = ConfigFile.Parse("interface vlan10\n description Data\n no shutdown\n!\ninterface Vlan30\n description Cisco\n!\ninterface ethernet1/1/2\n switchport trunk allowed vlan 10,11\n!\n");
+            Ok(f.Vlans.Count == 1 && f.Vlans[10] == "Data" && f.Ports["Et1/1/2"].Count == 1, "dell configuration");
+            Eq(PortFacts.Of(new List<string> { "port link-type trunk", "undo port trunk permit vlan 1", "port trunk permit vlan 2 6 to 8" }, null, Brand.Comware, null).Vlan, "2,6-8", "comware trunk");
+            Ok(Brand.FromVersion("Image stamp:    /ws/swbuildm\n                WC.16.10.0012") == Brand.Procurve && Brand.FromVersion("Dell EMC Networking OS10 Enterprise") == Brand.Dell10 && Brand.FromVersion("Cisco IOS XE Software") == Brand.Cisco, "brands from the version");
+            Eq(Catalog.ModelIn("cisco WS-C2960X-24PS-L (APM86XXX) processor with 524288K bytes", Brand.Cisco) + " " + Catalog.ModelIn("  Description:  Alcatel-Lucent Enterprise OS6360-PH24 8.9.73.R03 GA,", Brand.Ale8), "WS-C2960X-24PS-L OS6360-PH24", "model from the version");
+
+            foreach (Brand b in Brand.All)
+            {
+                Template t = new Template { Body = b.Starter };
+                Ok(b.Understands(t.Target), b.Name + " commands are recognised");
+                Ok(Cisco.Variables(b.Starter).Count == 2, b.Name + " starter values");
+            }
+            Ok(new Template { Body = "description {{x}}\nshutdown" }.Target == null, "simple commands fit any brand");
+            Host cisco = new Host { Kind = "demo", DemoModel = "C9300-48P" }, omni = new Host { Kind = "demo", DemoModel = "OS6360-PH48" }, dell = new Host { Kind = "demo", DemoModel = "S4148T-ON" }, fresh = new Host { Kind = "ssh" };
+            Template plain = new Template { Body = Brand.Cisco.Starter };
+            Ok(plain.WrongFor(cisco) == null && plain.WrongFor(omni) != null && plain.WrongFor(dell) == null && plain.WrongFor(fresh) == null, "automatic brand check");
+            plain.Brand = "any";
+            Ok(plain.WrongFor(omni) == null, "any brand never warns");
+            plain.Brand = "cisco";
+            plain.Model = "WS-C2960X-24PS-L";
+            Template copy = plain.Clone();
+            Ok(copy.Brand == "cisco" && copy.Model == plain.Model && copy.WrongFor(cisco) != null && copy.WrongFor(dell) != null && copy.WrongFor(new Host { Kind = "demo", DemoModel = copy.Model }) == null, "chosen model is kept and checked");
+            Template older = Template.FromJson(Json.ParseObj("{\"name\":\"Old\",\"body\":\"switchport mode access\"}"));
+            Ok(older.Brand == "" && older.Target == Brand.Cisco, "older templates still open");
+            HashSet<string> ids = new HashSet<string>();
+            foreach (SwitchModel m in Catalog.Models) Ok(ids.Add(m.Id) && DemoSwitch.Factory(m.Id).Find(m.Uplink.Length > 0 ? m.Uplink : "Gi1/0/1") != null, m.Id + " can be created");
+        }
+
+        private static Template Lines(string name, params string[] lines) { return new Template { Name = name, Body = string.Join("\n", lines) }; }
+
+        private static void TryBrand(SwitchModel m, bool buttons)
+        {
+            Brand b = m.Brand;
+            Session s = DemoSession(m.Id);
+            List<string> expected = Ports.Sorted(DemoSwitch.Factory(m.Id).Ifs.ConvertAll(delegate(DemoIf i) { return i.Name; }));
+            List<PortStatus> status = Deployer.Detect(s);
+            Ok(s.Brand == b, m.Id + " brand recognised");
+            Eq(string.Join(" ", Ports.Sorted(status.ConvertAll(delegate(PortStatus p) { return p.Port; })).ToArray()), string.Join(" ", expected.ToArray()), m.Id + " ports");
+            PortStatus up = status.Find(delegate(PortStatus p) { return p.Port == m.Uplink; });
+            Ok(up.Status == "connected" && up.Vlan == "trunk" && up.Name == "Uplink-Core", m.Id + " uplink is read");
+            s.EnsureEnable();
+
+            const string junos = "set unit 0 family ethernet-switching ";
+            bool listed = b is TagBrand || b == Brand.Dell10;
+            string all = listed ? "2,10,20,30,999" : "1-4094", several = listed ? "10,20,999" : "10,20-22";
+            Template wifi, office, wrong;
+            string rename;
+            if (b == Brand.Arista)
+            {
+                wifi = Lines("Wifi", "description Wifi hall", "switchport mode trunk", "switchport trunk allowed vlan 2,10", "no shutdown");
+                office = Lines("Office", "description {{port}}", "switchport mode access", "switchport access vlan 10", "spanning-tree portfast", "no shutdown");
+                wrong = Lines("Wrong", "port link-type access");
+                rename = "configure terminal\nhostname RENAMED\nvlan 777\nname Lab\nexit\ninterface " + expected[2] + "\ndescription Changed\nend";
+            }
+            else if (b == Brand.Aruba)
+            {
+                wifi = Lines("Wifi", "description Wifi hall", "vlan trunk native 1", "vlan trunk allowed 2,10", "no shutdown");
+                office = Lines("Office", "description {{port}}", "vlan access 10", "spanning-tree port-type admin-edge", "no shutdown");
+                wrong = Lines("Wrong", "switchport mode access");
+                rename = "configure terminal\nhostname RENAMED\nvlan 777\nname Lab\nexit\ninterface 1/1/3\ndescription Changed\nend";
+            }
+            else if (b == Brand.Huawei)
+            {
+                wifi = Lines("Wifi", "description Wifi hall", "port link-type trunk", "port trunk allow-pass vlan 2 10", "undo shutdown");
+                office = Lines("Office", "description {{port}}", "port link-type access", "port default vlan 10", "stp edged-port enable", "undo shutdown");
+                wrong = Lines("Wrong", "switchport mode access");
+                rename = "system-view\nsysname RENAMED\nvlan 777\nname Lab\nquit\ninterface GigabitEthernet0/0/3\ndescription Changed\nreturn";
+            }
+            else if (b == Brand.Ale8)
+            {
+                wifi = Lines("Wifi", "interfaces port {{port}} alias \"Wifi hall\"", "vlan 2 members port {{port}} tagged", "vlan 10 members port {{port}} tagged", "interfaces port {{port}} admin-state enable");
+                office = Lines("Office", "interfaces port {{port}} alias \"{{port}}\"", "vlan 10 members port {{port}} untagged", "interfaces port {{port}} admin-state enable");
+                wrong = Lines("Wrong", "switchport mode access");
+                rename = "session prompt default \"RENAMED->\"\nvlan 777 name \"Lab\"\ninterfaces port 1/1/3 alias \"Changed\"";
+            }
+            else if (b == Brand.Ale6)
+            {
+                wifi = Lines("Wifi", "interfaces {{port}} alias \"Wifi hall\"", "vlan 2 802.1q {{port}}", "vlan 10 802.1q {{port}}", "interfaces {{port}} admin up");
+                office = Lines("Office", "interfaces {{port}} alias \"{{port}}\"", "vlan 10 port default {{port}}", "interfaces {{port}} admin up");
+                wrong = Lines("Wrong", "interfaces port {{port}} admin-state enable");
+                rename = "session prompt default \"RENAMED->\"\nvlan 777 enable name \"Lab\"\ninterfaces 1/3 alias \"Changed\"";
+            }
+            else if (b == Brand.Exos)
+            {
+                wifi = Lines("Wifi", "configure ports {{port}} description-string \"Wifi hall\"", "configure vlan 2 add ports {{port}} tagged", "configure vlan OFFICE add ports {{port}} tagged", "enable ports {{port}}");
+                office = Lines("Office", "configure ports {{port}} description-string \"{{port}}\"", "configure vlan 10 add ports {{port}} untagged", "enable ports {{port}}");
+                wrong = Lines("Wrong", "switchport mode access");
+                rename = "configure snmp sysname \"RENAMED\"\ncreate vlan \"Lab\" tag 777\nconfigure ports " + expected[2] + " description-string \"Changed\"";
+            }
+            else if (b == Brand.Procurve)
+            {
+                wifi = Lines("Wifi", "name \"Wifi hall\"", "tagged vlan 2,10", "enable");
+                office = Lines("Office", "name \"{{port}}\"", "untagged vlan 10", "enable");
+                wrong = Lines("Wrong", "switchport mode access");
+                rename = "configure terminal\nhostname \"RENAMED\"\nvlan 777\nname \"Lab\"\nexit\ninterface " + expected[2] + "\nname \"Changed\"\nend";
+            }
+            else if (b == Brand.Comware)
+            {
+                wifi = Lines("Wifi", "description Wifi hall", "port link-type trunk", "port trunk permit vlan 2 10", "undo shutdown");
+                office = Lines("Office", "description {{port}}", "port link-type access", "port access vlan 10", "stp edged-port", "undo shutdown");
+                wrong = Lines("Wrong", "port default vlan 10");
+                rename = "system-view\nsysname RENAMED\nvlan 777\nname Lab\nquit\ninterface GigabitEthernet1/0/3\ndescription Changed\nreturn";
+            }
+            else if (b == Brand.Dell10)
+            {
+                wifi = Lines("Wifi", "description \"Wifi hall\"", "switchport mode trunk", "switchport trunk allowed vlan 2,10", "no shutdown");
+                office = Lines("Office", "description {{port}}", "switchport mode access", "switchport access vlan 10", "spanning-tree port type edge", "no shutdown");
+                wrong = Lines("Wrong", "vlan access 10");
+                rename = "configure terminal\nhostname RENAMED\ninterface vlan 777\ndescription Lab\nexit\ninterface ethernet1/1/3\ndescription Changed\nend";
+            }
+            else
+            {
+                wifi = Lines("Wifi", "set description \"Wifi hall\"", junos + "interface-mode trunk", junos + "vlan members 2", junos + "vlan members 10", "delete disable");
+                office = Lines("Office", "set description {{port}}", junos + "interface-mode access", junos + "vlan members OFFICE");
+                wrong = Lines("Wrong", "switchport mode access");
+                rename = "configure\nset system host-name RENAMED\nset vlans Lab vlan-id 777\nset interfaces ge-0/0/3 description Changed\ncommit and-quit";
+            }
+            wifi.ResetFirst = office.ResetFirst = true;
+
+            List<string> pick = new List<string>();
+            foreach (string n in expected) if (n != m.Uplink && (pick.Count < 11 || Ports.Parse(n).GroupKey != Ports.Parse(pick[pick.Count - 1]).GroupKey)) pick.Add(n);
+            string running, one = pick[2];
+            Deployer d, back;
+            PortFacts facts;
+            string after;
+            if (buttons)
+            {
+                string clean = b.Running(s);
+                d = Deploy(s, wifi, pick, "range", m, "trunk range");
+                Ok(b.OpenScript.Count == 0 ? !d.Entry.Commands.Contains("interface ") && !d.Entry.Commands.Contains("{{") : d.Entry.Commands.Contains(b.OpenScript[0]), m.Id + " shows its own commands");
+                facts = Read(s, pick[4]);
+                Ok(facts.Mode == "trunk" && facts.Description == "Wifi hall" && ConfigFile.VlanList(facts.Vlan).Contains(10) && !ConfigFile.VlanList(facts.Vlan).Contains(30), m.Id + " trunk facts " + facts.Mode + " " + facts.Vlan + " " + facts.Description);
+                back = new Deployer(s, Deployer.RollbackPlan(d.Entry, s.Host));
+                back.Run();
+                Eq(back.Entry.Overall, "ok", m.Id + " port roll back " + back.Entry.Summary + Why(back));
+                after = b.Running(s);
+                Ok(after == clean, m.Id + " ports are back" + Difference(clean, after));
+
+                Try(s, m, "vlan", "20", one);
+                facts = Read(s, one);
+                Ok(facts.Mode == "access" && facts.Vlan == "20", m.Id + " vlan button " + facts.Mode + " " + facts.Vlan);
+                Try(s, m, "trunk", "", one);
+                facts = Read(s, one);
+                Ok(facts.Mode == "trunk" && Members(facts) == Joined(all), m.Id + " trunk button " + facts.Mode + " " + facts.Vlan);
+                Try(s, m, "allowed", several, one);
+                facts = Read(s, one);
+                Eq(Members(facts), Joined(several), m.Id + " allowed vlans");
+                Try(s, m, "allowed", "10,30", one);
+                Eq(Joined(Read(s, one).Vlan), "10 30", m.Id + " other allowed vlans");
+                if (b is TagBrand) Eq(Read(s, one).Untagged, "20", m.Id + " untagged vlan is kept");
+                Try(s, m, "allowed", "all", one);
+                Eq(Members(Read(s, one)), Joined(all), m.Id + " all vlans");
+                Try(s, m, "access", "", one);
+                Eq(Read(s, one).Mode, "access", m.Id + " access button");
+                Try(s, m, "vlan", "30", one);
+                Eq(Read(s, one).Vlan, "30", m.Id + " vlan after a trunk");
+                Try(s, m, "desc", "Front desk 2", one);
+                Eq(Read(s, one).Description, "Front desk 2", m.Id + " description button");
+                Try(s, m, "desc", "", one);
+                Eq(Read(s, one).Description, "", m.Id + " description removed");
+                Try(s, m, "off", "", one);
+                Eq(State(s, one), "disabled", m.Id + " port off");
+                Try(s, m, "on", "", one);
+                Ok(State(s, one) != "disabled", m.Id + " port on");
+                Try(s, m, "restart", "", one);
+                Ok(State(s, one) != "disabled", m.Id + " port restarted");
+                s.Dispose();
+                return;
+            }
+
+            Deploy(s, office, pick, "single", m, "access one by one");
+            facts = Read(s, pick[1]);
+            Ok(facts.Mode == "access" && facts.Vlan == "10" && facts.Description == pick[1], m.Id + " access facts " + facts.Mode + " " + facts.Vlan + " " + facts.Description);
+            ConfigFile kept = Deployer.Read(s, out running);
+            ConfigFile saved = ConfigFile.Parse(kept.Write(null)), full = ConfigFile.Parse(kept.Write(running));
+            Ok(saved.Ports.Count == expected.Count && saved.Vlans.Count == 5 && full.Vlans.Count == 5, m.Id + " backup files " + saved.Ports.Count + " ports, " + saved.Vlans.Count + " and " + full.Vlans.Count + " vlans");
+            string before;
+            Try(s, m, "vlan", "20", pick[2], pick[5], pick[6], pick[7], pick[8]);
+            Eq(Read(s, pick[8]).Vlan, "20", m.Id + " several ports at once");
+
+            ConfigDiff diff = saved.Against(Deployer.Read(s, out running));
+            Ok(diff.Changed.Count == 5 && diff.Missing.Count == 0, m.Id + " differences with the backup " + diff.Changed.Count + " " + diff.Missing.Count);
+            diff.Vlans[60] = "GUESTS";
+            DeployPlan import = saved.Plan(s.Host, diff.Changed, diff.Vlans);
+            d = new Deployer(s, import);
+            d.Run();
+            Ok(d.Entry.Overall == "ok" && d.Entry.VlanErrors.Count == 0, m.Id + " import " + d.Entry.Summary + string.Join(" ", d.Entry.VlanErrors.ToArray()) + Why(d));
+            kept = Deployer.Read(s, out running);
+            Ok(kept.Vlans.ContainsKey(60) && kept.Vlans[60] == "GUESTS" && saved.Against(kept).Changed.Count == 0, m.Id + " import is on the switch");
+
+            before = b.Running(s);
+            DeployPlan bad = DeployPlan.FromTemplate(s.Host, wrong, null, pick.GetRange(0, 2), "range");
+            bad.Backup = bad.Verify = true;
+            d = new Deployer(s, bad);
+            d.Run();
+            Ok(d.Entry.Overall != "ok" && d.Entry.Results[0].Message.Length > 0, m.Id + " a command from another brand is reported: " + d.Entry.Results[0].Message);
+            Ok(s.AtPrompt && !b.InConfig(s.CursorLine) && b.Running(s) == before, m.Id + " nothing changed and the console is ready");
+            if (b == Brand.Juniper)
+            {
+                bad = DeployPlan.FromTemplate(s.Host, Lines("Refused", "set description Oops", junos + "vlan members NOWHERE"), null, pick.GetRange(0, 2), "range");
+                d = new Deployer(s, bad);
+                d.Run();
+                Ok(d.Entry.Overall != "ok" && d.Entry.Summary.Contains("NOWHERE"), m.Id + " a refused commit is explained: " + d.Entry.Summary);
+                Ok(s.AtPrompt && !b.InConfig(s.CursorLine) && b.Running(s) == before, m.Id + " a refused commit changes nothing");
+                s.Run("configure", 5000);
+                s.Run("set system host-name HALF", 5000);
+                string told = null;
+                try { Deployer.Detect(s); } catch (Exception ex) { told = ex.Message; }
+                Eq(told, L.T("leaveConfig"), m.Id + " unfinished work in the console is not lost");
+                s.Run("rollback 0", 5000);
+                s.Run("exit", 5000);
+            }
+            else if (b.OpenScript.Count > 0)
+            {
+                s.Run(b.OpenScript[0], 5000);
+                Ok(Deployer.Detect(s).Count == expected.Count, m.Id + " leaves configuration mode by itself");
+            }
+
+            Template whole = new Template { Name = "Whole", ForSwitch = true, Body = rename };
+            DeployPlan plan = DeployPlan.FromTemplate(s.Host, whole, null, new List<string>(), "single");
+            plan.Backup = plan.WriteMemory = true;
+            d = new Deployer(s, plan);
+            d.Run();
+            Ok(s.Hostname == "RENAMED" && d.Entry.WroteMemory && d.Entry.Results.TrueForAll(delegate(PortResult r) { return r.Status == "ok"; }), m.Id + " switch template " + d.Entry.Summary + Why(d));
+            Eq(d.Entry.CanGoBack, b.CopiesWhole, m.Id + " says if the switch can go back");
+            if (b.CopiesWhole)
+            {
+                back = new Deployer(s, Deployer.RollbackPlan(d.Entry, s.Host));
+                back.Run();
+                Eq(back.Entry.Overall, "ok", m.Id + " switch roll back " + back.Entry.Summary + Why(back));
+                after = b.Running(s);
+                Ok(after == before, m.Id + " switch is back" + Difference(before, after));
+            }
+            s.Dispose();
+        }
+
+        private static string Members(PortFacts f)
+        {
+            if (f.Vlan == "all") return Joined("1-4094");
+            List<int> l = ConfigFile.VlanList(f.Vlan + (f.Untagged.Length > 0 ? "," + f.Untagged : ""));
+            l.Sort();
+            return string.Join(" ", l.ConvertAll(delegate(int v) { return v.ToString(); }).ToArray());
+        }
+
+        private static string Joined(string vlans) { return string.Join(" ", ConfigFile.VlanList(vlans).ConvertAll(delegate(int v) { return v.ToString(); }).ToArray()); }
+
+        private static string Why(Deployer d)
+        {
+            foreach (PortResult r in d.Entry.Results) if (r.Status != "ok") return " [" + r.Port + " " + r.Status + " " + r.Message + "]";
+            return "";
+        }
+
+        private static PortFacts Read(Session s, string port)
+        {
+            string running;
+            ConfigFile f = Deployer.Read(s, out running);
+            return PortFacts.Of(f.Ports[port], null, s.Brand, f.Vlans);
+        }
+
+        private static string State(Session s, string port)
+        {
+            return Deployer.Detect(s).Find(delegate(PortStatus p) { return p.Port == port; }).Status;
+        }
+
+        private static void Try(Session s, SwitchModel m, string what, string value, params string[] ports)
+        {
+            DeployPlan plan = DeployPlan.ForAction(s.Host, what, ports);
+            foreach (string p in plan.Ports) plan.Lines[p] = s.Brand.Action(what, value, Read(s, p));
+            plan.Verify = what != "restart";
+            plan.WriteMemory = what != "restart";
+            Deployer d = new Deployer(s, plan);
+            d.Run();
+            Eq(d.Entry.Overall, "ok", m.Id + " " + what + " " + value + " " + d.Entry.Summary + Why(d));
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
+
+namespace Switchsmith
+{
+    internal sealed class SwitchModel
+    {
+        public string Id = "", Name = "", Covers = "", Software = "", Version = "", Hostname = "", Flash = "flash:", Uplink = "";
+        public string[] Layout = new string[0];
+        public int Members = 1, First = 1;
+        public bool NeedsEncapsulation, ConsoleOnly;
+        public Brand Brand = Brand.Cisco;
+
+        public string Title
+        {
+            get { return L.Lang == "fr" ? Name.Replace(" stack of ", ", stack de ").Replace(" chassis", ", châssis").Replace(" pair", ", paire") : Name; }
+        }
+
+        public string Family { get { return Regex.Replace(Name, @" (stack of \d+|pair|chassis|multigigabit)$", ""); } }
+
+        public bool OldTable { get { return Id.StartsWith("WS-") && !Id.StartsWith("WS-C3850"); } }
+    }
+
+    internal static class Catalog
+    {
+        public static readonly List<SwitchModel> Models = new List<SwitchModel>
+        {
+            new SwitchModel { Id = "C9300-48P", Name = "Catalyst 9300", Covers = "9200, 9300, 9300L", Software = "IOS XE" },
+            new SwitchModel { Id = "C9300-48UXM", Name = "Catalyst 9300 multigigabit", Covers = "9300UXM, 9300UN, 9300X", Software = "IOS XE", Version = "17.9.4a", Hostname = "SW-MGIG-01",
+                Layout = new[] { "Tw1/0/1-36", "Te1/0/37-48", "Te1/1/1-8", "Fo1/1/1-2", "Twe1/1/1-2", "Ap1/0/1" }, Uplink = "Te1/1/1" },
+            new SwitchModel { Id = "C9200L-48P-4X", Name = "Catalyst 9200L", Covers = "9200L", Software = "IOS XE" },
+            new SwitchModel { Id = "C9200L-48P-4X-STACK", Name = "Catalyst 9200L stack of 2", Covers = "9200, 9200L, 9300", Software = "IOS XE", Members = 2 },
+            new SwitchModel { Id = "C9407R", Name = "Catalyst 9400 chassis", Covers = "9404R, 9407R, 9410R", Software = "IOS XE", Version = "17.9.4a", Hostname = "SW-CHASSIS-01", Flash = "bootflash:",
+                Layout = new[] { "Gi1/0/1-48", "Gi2/0/1-48", "Te3/0/1-8", "Fo3/0/9-10" }, Uplink = "Te3/0/1" },
+            new SwitchModel { Id = "C9500-48Y4C-STACK", Name = "Catalyst 9500 pair", Covers = "9500, 9600", Software = "IOS XE", Version = "16.12.4", Hostname = "SW-CORE-VSL", Members = 2,
+                Layout = new[] { "Twe{0}/0/1-48", "Hu{0}/0/49-52" }, Uplink = "Hu1/0/49" },
+            new SwitchModel { Id = "WS-C3850-48U-STACK", Name = "Catalyst 3850 stack of 4", Covers = "3650, 3850", Software = "IOS XE 3", Version = "03.06.05E", Hostname = "SW-3850", Members = 4,
+                Layout = new[] { "Gi{0}/0/1-48", "Gi{0}/1/1-4", "Te{0}/1/1-4" }, Uplink = "Te1/1/1" },
+            new SwitchModel { Id = "WS-C2960X-24PS-L", Name = "Catalyst 2960X", Covers = "2960S, 2960X, 2960XR, 1000", Software = "IOS 15" },
+            new SwitchModel { Id = "WS-C2960-24TT-L", Name = "Catalyst 2960", Covers = "2960, 2960 Plus, 2960C, 2960L", Software = "IOS 12.2", Version = "12.2(55)SE12", Hostname = "SW-2960",
+                Layout = new[] { "Fa0/1-24", "Gi0/1-2" }, Uplink = "Gi0/1" },
+            new SwitchModel { Id = "WS-C3560-24PS-S", Name = "Catalyst 3560", Covers = "3560, 3560G, 3560X", Software = "IOS 12.2", Version = "12.2(55)SE12", Hostname = "SW-3560", NeedsEncapsulation = true,
+                Layout = new[] { "Fa0/1-24", "Gi0/1-2" }, Uplink = "Gi0/1" },
+            new SwitchModel { Id = "WS-C3750-48PS-S-STACK", Name = "Catalyst 3750 stack of 2", Covers = "3750, 3750G, 3750X", Software = "IOS 12.2", Version = "12.2(55)SE12", Hostname = "SW-3750", NeedsEncapsulation = true, Members = 2,
+                Layout = new[] { "Fa{0}/0/1-48", "Gi{0}/0/1-4" }, Uplink = "Gi1/0/1" },
+            new SwitchModel { Id = "WS-C4948E", Name = "Catalyst 4948E", Covers = "4500, 4900", Software = "IOS 12.2", Version = "12.2(54)SG1", Hostname = "SW-4948", NeedsEncapsulation = true, Flash = "bootflash:",
+                Layout = new[] { "Gi1/1-48", "Te1/49-52" }, Uplink = "Te1/49" },
+            new SwitchModel { Id = "WS-C6509-E", Name = "Catalyst 6509-E chassis", Covers = "6500, 6800", Software = "IOS 15", Version = "15.1(2)SY11", Hostname = "SW-6509", NeedsEncapsulation = true, Flash = "sup-bootdisk:",
+                Layout = new[] { "Gi1/1-48", "Gi2/1-48", "Te5/4-5" }, Uplink = "Te5/4" },
+            new SwitchModel { Id = "N9K-C93180YC-EX", Name = "Nexus 9000", Covers = "Nexus", Software = "NX-OS", Version = "9.3(8)", Hostname = "NX-LEAF-01", Flash = "bootflash:", ConsoleOnly = true,
+                Layout = new[] { "Et1/1-54" }, Uplink = "Et1/49" },
+            new SwitchModel { Id = "C1300-24T-4G", Name = "Catalyst 1300", Covers = "1200, 1300, CBS, SG", Software = "Small Business", Version = "4.1.3.36", Hostname = "SW-1300", ConsoleOnly = true,
+                Layout = new[] { "Gi1/0/1-28" }, Uplink = "Gi1/0/25" },
+            new SwitchModel { Id = "OS6360-PH48", Name = "OmniSwitch 6360", Covers = "6360, 6465, 6560, 6570", Software = "AOS 8", Version = "8.9.73.R03", Hostname = "SW-OMNI-01", Brand = Brand.Ale8,
+                Layout = new[] { "1/1/1-52" }, Uplink = "1/1/49" },
+            new SwitchModel { Id = "OS6860E-48-STACK", Name = "OmniSwitch 6860 stack of 2", Covers = "6860, 6860E, 6870, 6900, 9900", Software = "AOS 8", Version = "8.9.73.R03", Hostname = "SW-OMNI-CORE", Brand = Brand.Ale8, Members = 2,
+                Layout = new[] { "{0}/1/1-52" }, Uplink = "1/1/49" },
+            new SwitchModel { Id = "OS6350-24", Name = "OmniSwitch 6350", Covers = "6250, 6350", Software = "AOS 6", Version = "6.7.2.191.R04", Hostname = "SW-OMNI-6350", Brand = Brand.Ale6,
+                Layout = new[] { "1/1-28" }, Uplink = "1/25" },
+            new SwitchModel { Id = "OS6450-P48-STACK", Name = "OmniSwitch 6450 stack of 2", Covers = "6400, 6450, 6850E", Software = "AOS 6", Version = "6.7.2.191.R04", Hostname = "SW-OMNI-6450", Brand = Brand.Ale6, Members = 2,
+                Layout = new[] { "{0}/1-50" }, Uplink = "1/49" },
+            new SwitchModel { Id = "6200F-48G", Name = "Aruba CX 6200", Covers = "6000, 6100, 6200", Software = "AOS-CX", Version = "ML.10.13.1000", Hostname = "SW-CX-6200", Brand = Brand.Aruba,
+                Layout = new[] { "1/1/1-52" }, Uplink = "1/1/49" },
+            new SwitchModel { Id = "6300M-48G-STACK", Name = "Aruba CX 6300 stack of 2", Covers = "6300, 6400, 8320, 8325, 8360", Software = "AOS-CX", Version = "FL.10.13.1000", Hostname = "SW-ARUBA-01", Brand = Brand.Aruba, Members = 2,
+                Layout = new[] { "{0}/1/1-52" }, Uplink = "1/1/49" },
+            new SwitchModel { Id = "2530-48G", Name = "Aruba 2530", Covers = "2510, 2530, 2540, 2610, 2620", Software = "AOS-S", Version = "YA.16.11.0015", Hostname = "SW-2530", Brand = Brand.Procurve,
+                Layout = new[] { "1-52" }, Uplink = "49" },
+            new SwitchModel { Id = "2930M-48G-STACK", Name = "Aruba 2930M stack of 2", Covers = "2920, 2930F, 2930M, 3800, 3810M", Software = "AOS-S", Version = "WC.16.11.0015", Hostname = "SW-2930", Brand = Brand.Procurve, Members = 2,
+                Layout = new[] { "{0}/1-48", "{0}/A1-4" }, Uplink = "1/A1" },
+            new SwitchModel { Id = "5406R", Name = "Aruba 5406R chassis", Covers = "5406R, 5412R", Software = "AOS-S", Version = "KB.16.11.0015", Hostname = "SW-5406", Brand = Brand.Procurve,
+                Layout = new[] { "A1-24", "B1-24", "F1-8" }, Uplink = "F1" },
+            new SwitchModel { Id = "5130-48G-4SFP+", Name = "HPE 5130", Covers = "5120, 5130, 5140, 5500, 5510", Software = "Comware 7", Version = "3208P16", Hostname = "SW-HPE-01", Brand = Brand.Comware,
+                Layout = new[] { "Gi1/0/1-48", "XGE1/0/49-52" }, Uplink = "XGE1/0/49" },
+            new SwitchModel { Id = "5130-48G-4SFP+-STACK", Name = "HPE 5130 stack of 2", Covers = "5130, 5510, 5900, 5940", Software = "Comware 7", Version = "3208P16", Hostname = "SW-HPE-IRF", Brand = Brand.Comware, Members = 2,
+                Layout = new[] { "Gi{0}/0/1-48", "XGE{0}/0/49-52" }, Uplink = "XGE1/0/49" },
+            new SwitchModel { Id = "S5735-L48T4X-A", Name = "Huawei S5735", Covers = "S5700, S5720, S5735, S6720, S6730", Software = "VRP 5", Version = "V200R021C00SPC100", Hostname = "SW-HUAWEI-01", Brand = Brand.Huawei,
+                Layout = new[] { "Gi0/0/1-48", "XG0/0/1-4" }, Uplink = "XG0/0/1" },
+            new SwitchModel { Id = "S5735-S48T4X-STACK", Name = "Huawei S5735 stack of 2", Covers = "S5720, S5731, S5735, S6720, S6730", Software = "VRP 5", Version = "V200R021C00SPC100", Hostname = "SW-HUAWEI-STK", Brand = Brand.Huawei, First = 0, Members = 2,
+                Layout = new[] { "Gi{0}/0/1-48", "XG{0}/0/1-4" }, Uplink = "XG0/0/1" },
+            new SwitchModel { Id = "EX3400-48T", Name = "Juniper EX3400", Covers = "EX2300, EX3400, EX4100, EX4300, EX4400", Software = "Junos", Version = "21.4R3.15", Hostname = "SW-JUNIPER-01", Brand = Brand.Juniper,
+                Layout = new[] { "ge-0/0/0-47", "xe-0/2/0-3" }, Uplink = "xe-0/2/0" },
+            new SwitchModel { Id = "EX4300-48T-STACK", Name = "Juniper EX4300 stack of 2", Covers = "EX3400, EX4100, EX4300, EX4400", Software = "Junos", Version = "21.4R3.15", Hostname = "SW-JUNIPER-VC", Brand = Brand.Juniper, First = 0, Members = 2,
+                Layout = new[] { "ge-{0}/0/0-47", "xe-{0}/2/0-3" }, Uplink = "xe-0/2/0" },
+            new SwitchModel { Id = "X440-G2-48t", Name = "Extreme X440-G2", Covers = "X435, X440-G2, X450-G2, X460-G2", Software = "EXOS", Version = "31.7.1.4", Hostname = "SW-EXTREME-01", Brand = Brand.Exos,
+                Layout = new[] { "1-52" }, Uplink = "49" },
+            new SwitchModel { Id = "X465-48T-STACK", Name = "Extreme X465 stack of 2", Covers = "X460-G2, X465, X590, X620, X690", Software = "EXOS", Version = "31.7.1.4", Hostname = "SW-EXTREME-STK", Brand = Brand.Exos, Members = 2,
+                Layout = new[] { "{0}:1-52" }, Uplink = "1:49" },
+            new SwitchModel { Id = "S4148T-ON", Name = "Dell S4148T", Covers = "S4100, S4148, S5200, Z9264", Software = "OS10", Version = "10.5.2.3", Hostname = "SW-DELL-01", Brand = Brand.Dell10,
+                Layout = new[] { "Et1/1/1-54" }, Uplink = "Et1/1/49" },
+            new SwitchModel { Id = "CCS-720XP-48Y6", Name = "Arista 720XP", Covers = "710, 720, 750, 7050", Software = "EOS", Version = "4.29.2F", Hostname = "SW-ARISTA-01", Brand = Brand.Arista,
+                Layout = new[] { "Et1-54" }, Uplink = "Et49" },
+            new SwitchModel { Id = "CCS-755", Name = "Arista 750 chassis", Covers = "750, 7300, 7500", Software = "EOS", Version = "4.29.2F", Hostname = "SW-ARISTA-CH", Brand = Brand.Arista,
+                Layout = new[] { "Et1/1-4", "Et3/1-48", "Et4/1-48" }, Uplink = "Et1/1" },
+        };
+
+        public static bool Matches(SwitchModel m, string model)
+        {
+            foreach (string c in m.Covers.Split(','))
+                if (Regex.IsMatch(model, @"(?<![0-9])" + Regex.Escape(c.Trim()) + @"(?!\d)", RegexOptions.IgnoreCase)) return true;
+            return false;
+        }
+
+        public static string ModelIn(string version, Brand brand)
+        {
+            string only = brand == Brand.Cisco ? @"(?im)^\s*(?:cisco|model number\s*:)\s+([A-Z0-9][A-Z0-9\-]*\d[A-Z0-9\-]*)" : @"(?i)(?<=^|\s)([A-Z0-9][A-Z0-9+\-]*\d{3}[A-Z0-9+\-]*)(?=\s|$)";
+            foreach (Match found in Regex.Matches(version ?? "", only))
+                if (Models.Exists(delegate(SwitchModel m) { return m.Brand == brand && Matches(m, found.Groups[1].Value); })) return found.Groups[1].Value;
+            return "";
+        }
+
+        public static List<SwitchModel> Families(Brand brand)
+        {
+            HashSet<string> seen = new HashSet<string>();
+            return Models.FindAll(delegate(SwitchModel m) { return m.Brand == brand && seen.Add(m.Family); });
+        }
+
+        public static SwitchModel Find(string id)
+        {
+            return Models.Find(delegate(SwitchModel m) { return m.Id == id; });
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -112,20 +1526,24 @@ namespace Switchsmith
 
     internal static class Cisco
     {
-        public static readonly Regex PromptRx = new Regex(@"^([A-Za-z0-9_.:\-/]{1,64})(\((config[^)]*)\))?([>#])\s?$", RegexOptions.Compiled);
+        public static readonly Regex PromptRx = new Regex(@"^([A-Za-z0-9_.:\-/]{1,64})(\(((?:config|conf-|eth-|vlan-)[^)]*)\))?([>#])\s?$", RegexOptions.Compiled);
         private static readonly Regex VarRx = new Regex(@"\{\{\s*([A-Za-z_][A-Za-z0-9_\-]*)(\.code)?\s*\}\}", RegexOptions.Compiled);
-        private static readonly string[] StatusWords = { "connected", "notconnect", "disabled", "err-disabled", "inactive", "monitoring", "suspended", "sfpAbsent", "xcvrAbsent", "noXcvr", "faulty", "notpresent", "routed" };
+        private static readonly string[] StatusWords = { "connected", "notconnect", "disabled", "err-disabled", "errdisabled", "inactive", "monitoring", "suspended", "sfpAbsent", "xcvrAbsent", "noXcvr", "faulty", "notpresent", "routed" };
 
         public static bool IsPrompt(string line)
         {
             if (line == null) return false;
-            return PromptRx.IsMatch(line.TrimEnd());
+            return PromptRx.IsMatch(line.TrimEnd()) || Brand.FromPrompt(line) != null;
         }
 
         public static string Mode(string promptLine)
         {
             Match m = PromptRx.Match((promptLine ?? "").TrimEnd());
-            if (!m.Success) return "";
+            if (!m.Success || Brand.FromPrompt(promptLine) != null)
+            {
+                Brand b = Brand.FromPrompt(promptLine);
+                return b == null ? "" : b.InConfig(promptLine.TrimEnd()) ? "config" : "enable";
+            }
             if (m.Groups[3].Success) return m.Groups[3].Value;
             return m.Groups[4].Value == "#" ? "enable" : "user";
         }
@@ -133,14 +1551,23 @@ namespace Switchsmith
         public static string Hostname(string promptLine)
         {
             Match m = PromptRx.Match((promptLine ?? "").TrimEnd());
-            return m.Success ? m.Groups[1].Value : "";
+            return m.Success && Brand.FromPrompt(promptLine) == null ? m.Groups[1].Value : Brand.PromptName(promptLine);
         }
+
+        public static bool NeedsEnable(string promptLine) { return Mode(promptLine) == "user"; }
 
         public static bool IsError(string line)
         {
             string t = line.TrimStart();
             if (t.StartsWith("% ") || t.StartsWith("%Error") || t.StartsWith("%Invalid")) return !t.StartsWith("% Note") && !t.StartsWith("% Warning");
             return t.StartsWith("Command rejected") || t.StartsWith("Command authorization failed");
+        }
+
+        public const string Dot1q = "switchport trunk encapsulation dot1q";
+
+        public static bool WantsEncapsulation(string output)
+        {
+            return output != null && Regex.IsMatch(output, @"Command rejected:.*trunk\s+encapsulation\s+is\s+""?Auto", RegexOptions.IgnoreCase | RegexOptions.Singleline);
         }
 
         public static string FirstError(string output)
@@ -306,7 +1733,7 @@ namespace Switchsmith
             {
                 string n = Norm(e);
                 if (n.Length == 0) continue;
-                if (n.StartsWith("default ") || n.StartsWith("do ") || n == "exit" || n == "end") continue;
+                if (n.StartsWith("default ") || n.StartsWith("do ") || n == "exit" || n == "end" || n == Dot1q) continue;
                 if (n == "no shutdown" || n == "no shut")
                 {
                     if (have.Contains("shutdown")) missing.Add(e);
@@ -359,6 +1786,7 @@ namespace Switchsmith
             ConfigFile f = new ConfigFile();
             List<string> body = null;
             List<int> vlans = null;
+            int dell = 0;
             foreach (string raw in Cisco.SplitLines(text))
             {
                 string line = raw.TrimEnd();
@@ -368,20 +1796,41 @@ namespace Switchsmith
                 if (line[0] == ' ')
                 {
                     string l = line.Trim();
-                    if (l.Length == 0 || l.StartsWith("!")) continue;
+                    if (l.Length == 0 || l.StartsWith("!") || l == "exit") continue;
                     if (body != null) body.Add(l);
-                    else if (vlans != null && vlans.Count == 1 && l.StartsWith("name ")) f.Vlans[vlans[0]] = l.Substring(5).Trim();
+                    else if (vlans != null && vlans.Count == 1 && l.StartsWith("name ")) f.AddName(vlans[0], l.Substring(5).Trim().Trim('"'));
+                    else if (dell > 0 && l.StartsWith("description ")) f.AddName(dell, l.Substring(12).Trim().Trim('"'));
+                    else if (vlans != null && vlans.Count == 1 && (l.StartsWith("untagged ") || l.StartsWith("tagged "))) f.Each(l.Substring(l.IndexOf(' ') + 1), l.Substring(0, l.IndexOf(' ')) + " vlan " + vlans[0].ToString(CultureInfo.InvariantCulture), "", false);
                     continue;
                 }
                 body = null;
                 vlans = null;
+                dell = 0;
+                Match svi = Regex.Match(line, @"^interface vlan(\d{1,4})$");
+                if (svi.Success)
+                {
+                    dell = int.Parse(svi.Groups[1].Value, CultureInfo.InvariantCulture);
+                    f.AddVlan(dell, "");
+                    continue;
+                }
+                if (f.Flat(line)) continue;
+                if (line.StartsWith("set "))
+                {
+                    f.Junos(line);
+                    continue;
+                }
+                if (line.StartsWith("vlan batch "))
+                {
+                    foreach (int v in VlanList(Regex.Replace(Regex.Replace(line.Substring(11).Trim(), @"\s+to\s+", "-"), @"\s+", ","))) f.AddVlan(v, "");
+                    continue;
+                }
                 if (line.StartsWith("interface ", StringComparison.OrdinalIgnoreCase))
                 {
                     string name = line.Substring(10).Trim();
                     if (Switchsmith.Ports.IsVirtual(name)) continue;
                     string port = Switchsmith.Ports.Normalize(name);
                     if (port == null) continue;
-                    body = new List<string>();
+                    if (!f.fromVlans.Contains(port) || !f.Ports.TryGetValue(port, out body)) body = new List<string>();
                     f.Ports[port] = body;
                     continue;
                 }
@@ -391,6 +1840,62 @@ namespace Switchsmith
                 foreach (int v in vlans) f.AddVlan(v, "");
             }
             return f;
+        }
+
+        private static readonly Regex[] FlatRx =
+        {
+            new Regex(@"^(interfaces (?:port )?)(\d+/\S+)( (?:admin-state|admin|alias) .+)$", RegexOptions.Compiled),
+            new Regex(@"^(vlan \d+ (?:members port|port default|802\.1q) )(\d+/\S+)(.*)$", RegexOptions.Compiled),
+            new Regex(@"^(configure vlan \S+ add ports )(\d.*?)( (?:tagged|untagged))$", RegexOptions.Compiled),
+            new Regex(@"^((?:enable|disable) ports? )(\d.*)()$", RegexOptions.Compiled),
+            new Regex(@"^(configure ports )(\d.*?)( (?:description-string|display-string) .+)$", RegexOptions.Compiled),
+        };
+        private readonly HashSet<string> fromVlans = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private void AddName(int id, string name) { if (Vlans.ContainsKey(id)) Vlans[id] = name; }
+
+        private void Each(string spec, string before, string after, bool withPort)
+        {
+            foreach (string port in Switchsmith.Ports.Expand(Regex.Replace(spec, @"\s+", ""), null))
+            {
+                List<string> lines;
+                if (!Ports.TryGetValue(port, out lines)) { Ports[port] = lines = new List<string>(); fromVlans.Add(port); }
+                lines.Add(withPort ? before + port + after : before);
+            }
+        }
+
+        private bool Flat(string line)
+        {
+            foreach (Regex rx in FlatRx)
+            {
+                Match m = rx.Match(line);
+                if (!m.Success) continue;
+                Each(m.Groups[2].Value, m.Groups[1].Value.Replace("\"", ""), m.Groups[3].Value, true);
+                return true;
+            }
+            Match v = Regex.Match(line, @"^vlan ([\d,\-]+) (?:(?:admin-state )?(?:enable|disable))?\s*(?:name ""?([^""]*)""?)?$");
+            if (v.Success)
+            {
+                foreach (int id in VlanList(v.Groups[1].Value)) AddVlan(id, v.Groups[2].Value.Trim());
+                return true;
+            }
+            v = Regex.Match(line, @"^(?:create|configure) vlan ""?([^""\s]+)""? tag (\d+)$");
+            if (v.Success) AddVlan(int.Parse(v.Groups[2].Value, CultureInfo.InvariantCulture), v.Groups[1].Value);
+            return v.Success;
+        }
+
+        private void Junos(string line)
+        {
+            Match m = Regex.Match(line, @"^set interfaces (\S+) (.+)$");
+            string port = m.Success ? Switchsmith.Ports.Normalize(m.Groups[1].Value) : null;
+            if (port != null)
+            {
+                List<string> lines;
+                if (!Ports.TryGetValue(port, out lines)) Ports[port] = lines = new List<string>();
+                lines.Add("set " + m.Groups[2].Value.Trim());
+            }
+            m = Regex.Match(line, @"^set vlans (\S+) vlan-id (\d+)$");
+            if (m.Success) AddVlan(int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture), m.Groups[1].Value);
         }
 
         internal static List<int> VlanList(string text)
@@ -407,7 +1912,7 @@ namespace Switchsmith
             return r;
         }
 
-        private void AddVlan(int id, string name)
+        public void AddVlan(int id, string name)
         {
             if (id < 2 || id > 4094 || (id >= 1002 && id <= 1005)) return;
             string known;
@@ -485,7 +1990,7 @@ namespace Switchsmith
             foreach (string port in Switchsmith.Ports.Sorted(ports))
             {
                 p.Ports.Add(port);
-                p.Lines[port] = new List<string>(Ports[port]);
+                p.Lines[port] = Brand.Of(host).BackLines(new List<string>(Ports[port]));
             }
             foreach (KeyValuePair<int, string> v in vlans) p.Vlans[v.Key] = v.Value;
             return p;
@@ -953,6 +2458,7 @@ namespace Switchsmith
         public string Icon;
         public string Subtitle;
         public Color Fill = Color.Empty;
+        public Action<Graphics> Behind;
         public readonly List<int> Dividers = new List<int>();
         public int HeaderHeight { get { return Title == null ? 0 : Ui.D(Subtitle == null ? 54 : 68); } }
 
@@ -966,7 +2472,8 @@ namespace Switchsmith
             Graphics g = e.Graphics;
             Palette p = Theme.P;
             Color under = Parent != null ? Parent.BackColor : p.Bg;
-            g.Clear(under);
+            if (Behind == null) g.Clear(under);
+            else Behind(g);
             Icons.Smooth(g);
             float sc = Ui.Sc;
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
@@ -1901,6 +3408,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace Switchsmith
@@ -1929,6 +3437,7 @@ namespace Switchsmith
         public string Version;
         public List<DemoIf> Ifs = new List<DemoIf>();
         public SortedDictionary<int, string> Vlans = new SortedDictionary<int, string>();
+        public List<string> Extra = new List<string>();
 
         public DemoState Clone()
         {
@@ -1936,6 +3445,7 @@ namespace Switchsmith
             s.Hostname = Hostname; s.Model = Model; s.Serial = Serial; s.Version = Version;
             foreach (DemoIf i in Ifs) s.Ifs.Add(i.Clone());
             foreach (KeyValuePair<int, string> kv in Vlans) s.Vlans[kv.Key] = kv.Value;
+            s.Extra.AddRange(Extra);
             return s;
         }
 
@@ -1964,6 +3474,7 @@ namespace Switchsmith
             JObj v = new JObj();
             foreach (KeyValuePair<int, string> kv in Vlans) v[kv.Key.ToString(CultureInfo.InvariantCulture)] = kv.Value;
             o["vlans"] = v;
+            if (Extra.Count > 0) o["extra"] = new List<object>(Extra.ToArray());
             return o;
         }
 
@@ -1979,6 +3490,7 @@ namespace Switchsmith
                 i.Lines = j.Strs("lines");
                 s.Ifs.Add(i);
             }
+            s.Extra = o.Strs("extra");
             foreach (KeyValuePair<string, object> kv in o.Obj("vlans"))
             {
                 int id;
@@ -2016,6 +3528,10 @@ namespace Switchsmith
         private Queue<string> pager;
         private bool pagerActive;
 
+        private LabCli cli;
+        private int Page { get { return cli == null ? termLength : cli.PageLength; } }
+        private bool Waiting { get { return askingEnable || pagerActive || onEnter != null || smallPages != null || cli != null && cli.Answer != null; } }
+
         public DemoSwitch(string id, string model, string enableSecret)
         {
             this.id = id;
@@ -2041,8 +3557,18 @@ namespace Switchsmith
                     running[id] = st;
                 }
             }
+            cli = LabCli.For(Known == null ? Brand.Cisco : Known.Brand);
+            if (cli != null)
+            {
+                cli.Key = id;
+                cli.St = st;
+                cli.Out = Out;
+                cli.Print = Print;
+                cli.Save = SaveStartup;
+                cli.Quit = delegate { Action q = Quit; if (q != null) q(); };
+            }
             Out("\r\n");
-            Out("User Access Verification\r\n\r\n");
+            if (cli == null) Out("User Access Verification\r\n\r\n");
             Thread.Sleep(120);
             Out("*** " + st.Model + " lab switch, simulated by Switchsmith ***\r\n\r\n");
             Prompt();
@@ -2085,7 +3611,28 @@ namespace Switchsmith
             s.Vlans[20] = "VOICE";
             s.Vlans[30] = "PRINTERS";
             s.Vlans[999] = "PARKING";
-            if (model.StartsWith("WS-C2960"))
+            SwitchModel known = Catalog.Find(model);
+            if (known != null && known.Layout.Length > 0)
+            {
+                s.Hostname = known.Hostname;
+                s.Serial = "FOC2" + rnd.Next(100, 999) + "X" + rnd.Next(100, 999);
+                s.Version = known.Version;
+                for (int m = known.First; m < known.First + known.Members; m++)
+                    foreach (string part in known.Layout)
+                        foreach (string name in Ports.Expand(string.Format(part, m), null)) s.Ifs.Add(Make(name, rnd.NextDouble() < 0.5));
+                if (LabCli.For(known.Brand) != null)
+                {
+                    LabCli.Prefill(s, known);
+                    s.Find(known.Uplink).Link = true;
+                    return s;
+                }
+                DemoIf uplink = s.Find(known.Uplink);
+                uplink.Link = true;
+                uplink.Lines.Add("description Uplink-Core");
+                if (known.NeedsEncapsulation) uplink.Lines.Add("switchport trunk encapsulation dot1q");
+                uplink.Lines.Add("switchport mode trunk");
+            }
+            else if (model.StartsWith("WS-C2960"))
             {
                 s.Hostname = "SW-FLOOR2";
                 s.Serial = "FOC1932X0" + rnd.Next(10, 99) + "K";
@@ -2130,7 +3677,8 @@ namespace Switchsmith
 
         public static int StackSize(string model)
         {
-            return model != null && model.EndsWith("-STACK") ? 2 : 1;
+            SwitchModel known = Catalog.Find(model);
+            return known == null ? 1 : known.Members;
         }
 
         public static string RealModel(string model)
@@ -2157,6 +3705,10 @@ namespace Switchsmith
             get
             {
                 string h = st.Hostname;
+                if (cli != null) return cli.Prompt;
+                if (mode == "range" && Arista) return h + "(config-if-" + currentLabel + ")#";
+                if (mode == "if" && Arista) return h + "(config-if-" + currentLabel + ")#";
+                if (mode == "vlan" && Arista) return h + "(config-vlan-" + vlanEditing + ")#";
                 switch (mode)
                 {
                     case "user": return h + ">";
@@ -2180,6 +3732,14 @@ namespace Switchsmith
             if (pagerActive)
             {
                 PagerKey(c);
+                return;
+            }
+            if (smallPages != null)
+            {
+                Out("\r" + new string(' ', 56) + "\r");
+                if (c != ' ') smallPages = null;
+                else SmallPage();
+                if (smallPages == null) Prompt();
                 return;
             }
             if (escState == 1) { escState = c == '[' || c == 'O' ? 2 : 0; return; }
@@ -2225,8 +3785,15 @@ namespace Switchsmith
                             if (history.Count > 30) history.RemoveAt(0);
                         }
                         if (Latency > 0 && cmd.Trim().Length > 0) Thread.Sleep(Latency);
-                        Execute(cmd);
-                        if (!askingEnable && !pagerActive && onEnter == null) Prompt();
+                        if (cli == null) Execute(cmd);
+                        else if (cli.Answer != null)
+                        {
+                            Action<string> reply = cli.Answer;
+                            cli.Answer = null;
+                            reply(cmd);
+                        }
+                        else if (cmd.Trim().Length > 0) cli.Run(cmd.Trim());
+                        if (!Waiting) Prompt();
                         return;
                     }
                 case '\b':
@@ -2239,12 +3806,14 @@ namespace Switchsmith
                 case '\x03':
                     line.Length = 0;
                     Out("^C\r\n");
+                    if (cli != null) cli.Answer = null;
                     if (mode != "user" && mode != "enable") mode = "enable";
                     Prompt();
                     return;
                 case '\x1a':
                     line.Length = 0;
                     Out("^Z\r\n");
+                    if (cli != null) { cli.Answer = null; cli.Leave(); }
                     if (mode != "user" && mode != "enable") mode = "enable";
                     Prompt();
                     return;
@@ -2253,11 +3822,12 @@ namespace Switchsmith
                 case '\x10': History(-1); return;
                 case '\x0e': History(1); return;
                 case '\t':
-                    Complete();
+                    if (cli == null) Complete();
                     return;
                 case '?':
                     Out("?\r\n");
-                    Help(line.ToString());
+                    if (cli == null) Help(line.ToString());
+                    else foreach (string c1 in cli.Commands) if (c1.StartsWith(line.ToString(), StringComparison.OrdinalIgnoreCase)) Out("  " + c1 + "\r\n");
                     Prompt();
                     Out(line.ToString());
                     return;
@@ -2310,8 +3880,8 @@ namespace Switchsmith
 
         private void PagerKey(char c)
         {
-            Out("\r          \r");
-            if (c == ' ') ShowPage(termLength - 1);
+            Out("\r" + new string(' ', cli == null ? 10 : cli.More.Length) + "\r");
+            if (c == ' ') ShowPage(Page - 1);
             else if (c == '\r' || c == '\n') ShowPage(1);
             else
             {
@@ -2323,7 +3893,7 @@ namespace Switchsmith
 
         private void Print(List<string> lines)
         {
-            if (termLength <= 0 || lines.Count < termLength)
+            if (Page <= 0 || lines.Count < Page)
             {
                 StringBuilder sb = new StringBuilder();
                 foreach (string l in lines) sb.Append(l).Append("\r\n");
@@ -2331,7 +3901,7 @@ namespace Switchsmith
                 return;
             }
             pager = new Queue<string>(lines);
-            ShowPage(termLength - 1);
+            ShowPage(Page - 1);
         }
 
         private void ShowPage(int n)
@@ -2342,7 +3912,7 @@ namespace Switchsmith
             if (pager != null && pager.Count > 0)
             {
                 pagerActive = true;
-                Out(" --More-- ");
+                Out(cli == null ? " --More-- " : cli.More);
             }
             else
             {
@@ -2408,12 +3978,14 @@ namespace Switchsmith
                 yield return "enable|Turn on privileged commands";
                 yield return "exit|Exit from the EXEC";
                 yield return "logout|Exit from the EXEC";
+                yield return "dir|List files on a filesystem";
                 yield return "ping <word>|Send echo messages";
                 yield return "show version|System hardware and software status";
                 yield return "show clock|Display the system clock";
                 yield return "show interfaces status|Show interface line status";
                 yield return "show interfaces <if>|Interface status and configuration";
                 yield return "show interfaces <if> status|Show interface line status";
+                yield return "show vlan|VTP VLAN status";
                 yield return "show vlan brief|VTP all VLAN status in brief";
                 yield return "show ip interface brief|Brief summary of IP status and configuration";
                 yield return "show inventory|Show the physical inventory";
@@ -2645,6 +4217,7 @@ namespace Switchsmith
             string pipe = null;
             int bar = text.IndexOf(" | ", StringComparison.Ordinal);
             if (bar > 0) { pipe = text.Substring(bar + 3).Trim(); text = text.Substring(0, bar); }
+            if (Foreign(text)) return;
             ParseResult p = ParseCmd(text, Tree(TreeMode));
             if (p.Error == "invalid" && mode == "vlan")
             {
@@ -2668,6 +4241,92 @@ namespace Switchsmith
             else IfMode(p, text);
         }
 
+        private bool Arista { get { return Known != null && Known.Brand == Brand.Arista; } }
+        private SwitchModel Known { get { return Catalog.Find(st.Model); } }
+        private string FlashName { get { return Known == null ? "flash:" : Known.Flash; } }
+
+        private bool Foreign(string text)
+        {
+            SwitchModel known = Known;
+            string t = Cisco.Norm(text);
+            if (known == null) return false;
+            if (Arista && AristaOnly(t, text)) return true;
+            if (!known.ConsoleOnly)
+            {
+                if (TreeMode != "if" || known.NeedsEncapsulation || !t.StartsWith("switchport trunk encap")) return false;
+                Invalid(text, 17);
+                return true;
+            }
+            if (known.Software == "NX-OS")
+            {
+                if (t != "show interfaces status" && t != "write memory" && t != "show interfaces" && !t.StartsWith("interface range")) return false;
+                Out(new string(' ', PromptText.Length + 5) + "^\r\n% Invalid command at '^' marker.\r\n");
+                return true;
+            }
+            if (t.StartsWith("terminal "))
+            {
+                Out("% Unrecognized command\r\n");
+                return true;
+            }
+            if (t != "show interfaces status") return false;
+            StringBuilder sb = new StringBuilder();
+            sb.Append("                                             Flow Link          Back   Mdix\r\n");
+            sb.Append("Port     Type         Duplex  Speed Neg      ctrl State       Pressure Mode\r\n");
+            sb.Append("-------- ------------ ------  ----- -------- ---- ----------- -------- -------\r\n");
+            foreach (DemoIf i in st.Ifs)
+                sb.Append(i.Name.ToLowerInvariant().PadRight(9)).Append(i.Link ? "1G-Copper    Full    1000  Enabled  Off  Up          Disabled On\r\n" : "1G-Copper      --      --     --     --  Down           --     --\r\n");
+            smallPages = new Queue<string>(sb.ToString().Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries));
+            SmallPage();
+            return true;
+        }
+
+        private bool AristaOnly(string t, string text)
+        {
+            if (TreeMode == "if" && (t.StartsWith("switchport trunk encap") || t.StartsWith("switchport mode dynamic") || t.StartsWith("spanning-tree portfast trunk")) || t.StartsWith("interface range") || t.StartsWith("default interface range") || t == "dir" && mode == "user")
+            {
+                Out("% Invalid input\r\n");
+                return true;
+            }
+            Match m = Regex.Match(text.Trim(), @"^(default )?interface (\S+-\d+)$", RegexOptions.IgnoreCase);
+            if (m.Success && (TreeMode == "if" || mode == "config"))
+            {
+                ParseResult p = new ParseResult();
+                p.Words.AddRange(m.Groups[1].Success ? new[] { "default", "interface", "range", "<range>" } : new[] { "interface", "range", "<range>" });
+                p.Values.AddRange(p.Words);
+                p.Values[p.Values.Count - 1] = m.Groups[2].Value;
+                Interfaces(p);
+                return true;
+            }
+            if (mode != "enable") return false;
+            m = Regex.Match(t, @"^(copy running-config|configure replace|delete) (flash:\S+)$");
+            string key = id + "|" + m.Groups[2].Value;
+            DemoState from;
+            if (t == "write memory" || t == "copy running-config startup-config") { Thread.Sleep(200); SaveStartup(); Out("Copy completed successfully.\r\n"); }
+            else if (!m.Success) return false;
+            else if (t.StartsWith("copy")) { lock (flash) flash[key] = st.Clone(); Out("Copy completed successfully.\r\n"); }
+            else
+            {
+                lock (flash) flash.TryGetValue(key, out from);
+                if (from == null) { Out("% Error opening " + m.Groups[2].Value + " (No such file or directory)\r\n"); return true; }
+                if (t.StartsWith("delete")) { lock (flash) flash.Remove(key); return true; }
+                from = from.Clone();
+                st.Hostname = from.Hostname;
+                foreach (DemoIf i in from.Ifs) st.Find(i.Name).Lines = i.Lines;
+                st.Vlans.Clear();
+                foreach (KeyValuePair<int, string> v in from.Vlans) st.Vlans[v.Key] = v.Value;
+            }
+            return true;
+        }
+
+        private Queue<string> smallPages;
+
+        private void SmallPage()
+        {
+            for (int i = 0; i < 20 && smallPages.Count > 0; i++) Out(smallPages.Dequeue() + "\r\n");
+            if (smallPages.Count > 0) Out("More: <space>,  Quit: q or CTRL+Z, One line: <return> ");
+            else smallPages = null;
+        }
+
         private void Exec(ParseResult p, string pipe)
         {
             string w0 = p.Words[0];
@@ -2686,6 +4345,9 @@ namespace Switchsmith
                     Out("\r\n");
                     Action q = Quit;
                     if (q != null) q();
+                    return;
+                case "dir":
+                    Out("Directory of " + FlashName + "/\r\n\r\n    2  -rwx        2072  Mar 1 2024 00:01:07 +00:00  vlan.dat\r\n\r\n122185728 bytes total (76021760 bytes free)\r\n");
                     return;
                 case "delete":
                     lock (flash) flash.Remove(id + "|" + p.Values[2]);
@@ -2716,6 +4378,11 @@ namespace Switchsmith
                     if (w0 == "copy" && p.Words[2] != "startup-config")
                     {
                         string target = p.Values[2], key = id + "|" + target;
+                        if (!target.StartsWith(FlashName))
+                        {
+                            Out("%Error opening " + target + " (No such device)\r\n");
+                            return;
+                        }
                         Action save = delegate
                         {
                             lock (flash) flash[key] = st.Clone();
@@ -2784,6 +4451,11 @@ namespace Switchsmith
             if (w1 == "version")
             {
                 bool old = st.Model.StartsWith("WS-");
+                if (Arista)
+                {
+                    o.AddRange(new[] { "Arista " + st.Model, "Hardware version: 11.01", "Serial number: " + st.Serial, "", "Software image version: " + st.Version, "Architecture: i686", "", "Uptime: 12 weeks, 3 days, 4 hours and 18 minutes", "Simulated by Switchsmith" });
+                    return o;
+                }
                 if (old)
                 {
                     o.Add("Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M), Version " + st.Version + ", RELEASE SOFTWARE (fc1)");
@@ -2817,6 +4489,12 @@ namespace Switchsmith
                 o.Add("NAME: \"c" + st.Model.Substring(st.Model.StartsWith("WS-") ? 4 : 1, 4) + "xx Stack\", DESCR: \"c" + st.Model + " Stack\"");
                 o.Add("PID: " + st.Model.PadRight(18) + ", VID: V02  , SN: " + st.Serial);
                 o.Add("");
+                return o;
+            }
+            if (w1 == "vlan" && Arista)
+            {
+                o.AddRange(new[] { "VLAN  Name                             Status    Ports", "----- -------------------------------- --------- -------------------------------" });
+                foreach (KeyValuePair<int, string> kv in st.Vlans) o.Add(kv.Key.ToString().PadRight(6) + kv.Value.PadRight(33) + "active");
                 return o;
             }
             if (w1 == "vlan")
@@ -2932,7 +4610,8 @@ namespace Switchsmith
         {
             List<string> o = new List<string>();
             o.Add("");
-            o.Add("Port         Name               Status       Vlan       Duplex  Speed Type");
+            int portW = Known != null && Known.OldTable && Known.Layout.Length > 0 ? 10 : 13;
+            o.Add("Port".PadRight(portW) + "Name               Status       Vlan       Duplex  Speed Type");
             foreach (DemoIf i in list)
             {
                 string status = Status(i);
@@ -2942,7 +4621,7 @@ namespace Switchsmith
                 string type = pn.Type == "Te" ? (up ? "SFP-10GBase-SR" : "Not Present") : (i.Name == "Fa0" ? "10/100BaseTX" : (pn.Number > 24 && st.Model.StartsWith("WS-") ? (up ? "1000BaseSX SFP" : "Not Present") : "10/100/1000BaseTX"));
                 string desc = Value(i, "description");
                 if (desc.Length > 18) desc = desc.Substring(0, 18);
-                o.Add(i.Name.PadRight(13) + desc.PadRight(19) + status.PadRight(13) + vlan.PadRight(11) + (up ? "a-full" : "  auto").PadRight(8) + (up ? (pn.Type == "Te" ? " a-10G" : "a-1000") : "  auto").PadRight(6) + " " + type);
+                o.Add(i.Name.PadRight(portW) + desc.PadRight(19) + status.PadRight(13) + vlan.PadRight(11) + (up ? "a-full" : "  auto").PadRight(8) + (up ? (pn.Type == "Te" ? " a-10G" : "a-1000") : "  auto").PadRight(6) + " " + type);
             }
             return o;
         }
@@ -3037,6 +4716,7 @@ namespace Switchsmith
                     Out("                    ^\r\n% Invalid input detected at '^' marker.\r\n\r\n");
                     return;
                 }
+                currentLabel = i.Name;
                 targets.Add(i);
             }
             if (isDefault)
@@ -3095,6 +4775,7 @@ namespace Switchsmith
             if (cmd == "cdp enable") { i.Lines.Remove("no cdp enable"); return; }
             if (cmd == "lldp transmit" || cmd == "lldp receive") { i.Lines.Remove("no " + cmd); return; }
             if (cmd == "switchport") return;
+            if (Arista && cmd == "switchport mode access") { i.Lines.RemoveAll(delegate(string l) { return l.StartsWith("switchport mode "); }); return; }
             if (cmd == "spanning-tree bpduguard disable") { i.Lines.RemoveAll(delegate(string l) { return l.StartsWith("spanning-tree bpduguard"); }); return; }
             if (cmd == "speed auto" || cmd == "duplex auto" || cmd == "power inline auto")
             {
@@ -3119,6 +4800,7 @@ namespace Switchsmith
             {
                 cmd = "switchport trunk allowed vlan " + (words[4] == "none" ? "none" : VlanText(VlanSet(words[4])));
             }
+            if (Arista && cmd == "switchport access vlan 1") { i.Lines.RemoveAll(delegate(string l) { return l.StartsWith("switchport access vlan "); }); return; }
             if (key == "switchport access vlan" || key == "switchport voice vlan")
             {
                 int v = int.Parse(words[words.Count - 1]);
@@ -3127,6 +4809,11 @@ namespace Switchsmith
                     st.Vlans[v] = "VLAN" + v.ToString("0000");
                     Out("% Access VLAN does not exist. Creating vlan " + v + "\r\n");
                 }
+            }
+            if (cmd == "switchport mode trunk" && Known != null && Known.NeedsEncapsulation && Value(i, "switchport trunk encapsulation").Length == 0)
+            {
+                Out("Command rejected: An interface whose trunk encapsulation is \"Auto\" can not be configured to \"trunk\" mode.\r\n");
+                return;
             }
             if (key != null)
             {
@@ -3308,6 +4995,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Switchsmith
 {
@@ -3320,6 +5008,8 @@ namespace Switchsmith
         public string Kind = "deploy";
         public bool Global;
         public HistoryEntry Undo;
+        private Brand brand;
+        public Brand Brand { get { return brand ?? Brand.Of(Host); } set { brand = value; } }
         public readonly List<string> Steps = new List<string>();
         public readonly List<string> Ports = new List<string>();
         public readonly SortedDictionary<int, string> Vlans = new SortedDictionary<int, string>();
@@ -3369,7 +5059,7 @@ namespace Switchsmith
 
         public bool Configures
         {
-            get { return Steps.Exists(delegate(string s) { return Cisco.Norm(s).StartsWith("conf"); }); }
+            get { return Brand.Flat || Steps.Exists(delegate(string s) { return Cisco.Norm(s).StartsWith("conf"); }); }
         }
 
         public string Dangerous
@@ -3380,8 +5070,8 @@ namespace Switchsmith
                 {
                     string n = Cisco.Norm(s);
                     if (n.StartsWith("do ")) n = n.Substring(3);
-                    foreach (string w in new[] { "reload", "erase", "write erase", "wr erase", "delete", "format", "factory-reset" })
-                        if (n == w || n.StartsWith(w + " ")) return true;
+                    foreach (string w in new[] { "reload", "erase", "write erase", "wr erase", "delete /", "delete flash:", "format", "factory-reset", "reboot", "reset saved-configuration", "boot system", "request system", "unconfigure switch" })
+                        if (n == w || n.StartsWith(w + " ") || w.StartsWith("delete ") && n.StartsWith(w)) return true;
                     return false;
                 });
             }
@@ -3416,11 +5106,16 @@ namespace Switchsmith
             {
                 if (Mode == "range")
                 {
-                    foreach (string spec in Switchsmith.Ports.RangeCommands(g.Key))
-                        blocks.Add(new KeyValuePair<string, List<string>>("range " + spec, g.Value));
+                    foreach (string spec in Brand.Ranges(g.Key)) blocks.Add(new KeyValuePair<string, List<string>>(spec, g.Value));
                 }
                 else blocks.Add(new KeyValuePair<string, List<string>>(g.Key[0], g.Value));
             }
+            if (Brand.Flat)
+                for (int i = 0; i < blocks.Count; i++)
+                {
+                    string port = blocks[i].Key;
+                    blocks[i] = new KeyValuePair<string, List<string>>(port, blocks[i].Value.ConvertAll(delegate(string l) { return l.Replace("{{port}}", port); }));
+                }
             return blocks;
         }
 
@@ -3430,25 +5125,25 @@ namespace Switchsmith
             if (Global)
             {
                 s.AddRange(Steps);
-                if (WriteMemory) s.Add("write memory");
+                if (WriteMemory) s.AddRange(Brand.SaveScript);
                 return s;
             }
-            s.Add("configure terminal");
+            s.AddRange(Brand.OpenScript);
             foreach (KeyValuePair<int, string> v in Vlans)
             {
-                s.Add("vlan " + v.Key.ToString(CultureInfo.InvariantCulture));
-                if (v.Value.Length > 0) s.Add(" name " + v.Value);
-                s.Add(" exit");
+                List<string> lines = Brand.VlanScript(v.Key, v.Value);
+                for (int i = 0; i < lines.Count; i++) s.Add((i > 0 ? " " : "") + lines[i]);
             }
             foreach (KeyValuePair<string, List<string>> b in Blocks())
             {
-                if (Reset) s.Add("default interface " + b.Key);
-                s.Add("interface " + b.Key);
+                if (Reset) s.AddRange(Brand.ResetScript(b.Key));
+                if (Brand.Flat) { s.AddRange(b.Value); continue; }
+                s.Add(Brand.EnterCommand(b.Key));
                 foreach (string l in b.Value) s.Add(" " + l);
-                s.Add(" exit");
+                s.Add(" " + Brand.LeavePort);
             }
-            s.Add("end");
-            if (WriteMemory) s.Add("write memory");
+            s.AddRange(Brand.CloseScript);
+            if (WriteMemory) s.AddRange(Brand.SaveScript);
             return s;
         }
 
@@ -3463,7 +5158,6 @@ namespace Switchsmith
     {
         private readonly Session s;
         private readonly DeployPlan plan;
-        private const string FlashCopy = "flash:switchsmith-before.cfg";
         private bool inConfig;
         public readonly HistoryEntry Entry = new HistoryEntry();
         public event Action<string> Step;
@@ -3537,6 +5231,8 @@ namespace Switchsmith
                 s.WaitReady(s.State == SessionState.Connected ? 20000 : 120000);
                 s.Prepare();
                 s.EnsureEnable();
+                plan.Brand = s.Brand;
+                Entry.Commands = string.Join("\n", plan.Script().ToArray());
 
                 if (plan.Backup) KeepCopy();
                 if (plan.Global)
@@ -3551,26 +5247,19 @@ namespace Switchsmith
                     foreach (string p in plan.Ports)
                     {
                         Say(L.F("stepRead", p, ++i, plan.Ports.Count));
-                        Result(p).Before = Cisco.InterfaceBody(s.Run("show running-config interface " + LongName(p), 20000));
+                        Result(p).Before = s.Brand.PortLines(s, p);
                     }
                 }
 
                 Say(L.T("stepConfig"));
-                string o = s.Run("configure terminal", 10000);
-                if (!s.CursorLine.Contains("(config")) throw new InvalidOperationException(Cisco.FirstError(o) ?? L.T("noConfigMode"));
+                s.Brand.Open(s);
                 inConfig = true;
 
                 foreach (KeyValuePair<int, string> v in plan.Vlans)
                 {
                     string id = v.Key.ToString(CultureInfo.InvariantCulture);
                     Say(L.F("stepVlan", id));
-                    string error = Cisco.FirstError(s.Run("vlan " + id, 10000));
-                    if (error == null && v.Value.Length > 0) error = Cisco.FirstError(s.Run("name " + v.Value, 10000));
-                    if (s.CursorLine.Contains("(config-vlan"))
-                    {
-                        string leaving = Cisco.FirstError(s.Run("exit", 10000));
-                        if (error == null) error = leaving;
-                    }
+                    string error = s.Brand.AddVlan(s, v.Key, v.Value);
                     if (error != null) Entry.VlanErrors.Add("VLAN " + id + ": " + error);
                 }
 
@@ -3583,27 +5272,17 @@ namespace Switchsmith
                     foreach (string p in ports) Mark(p, "running", null);
                     Say(plan.Mode == "range" ? L.F("stepRange", Ports.Compact(ports), n, blocks.Count) : L.F("stepPort", b.Key, n, blocks.Count));
                     string error = null;
-                    if (plan.Reset)
-                    {
-                        string r = s.Run("default interface " + b.Key, 20000);
-                        error = Cisco.FirstError(r);
-                    }
-                    if (error == null)
-                    {
-                        string r = s.Run("interface " + b.Key, 10000);
-                        error = Cisco.FirstError(r);
-                        if (error == null && !s.CursorLine.Contains("(config-if")) error = L.T("noIfMode");
-                    }
+                    if (plan.Reset) error = s.Brand.Reset(s, b.Key);
+                    if (error == null) error = s.Brand.Enter(s, b.Key);
                     List<string> lineErrors = new List<string>();
                     if (error == null)
                     {
                         foreach (string line in b.Value)
                         {
-                            string r = s.Run(line, 15000);
-                            string e = Cisco.FirstError(r);
+                            string e = s.Brand.Send(s, line);
                             if (e != null) lineErrors.Add(line + ": " + e);
                         }
-                        s.Run("exit", 5000);
+                        if (!s.Brand.Flat) s.Run(s.Brand.LeavePort, 5000);
                     }
                     foreach (string p in ports)
                     {
@@ -3613,8 +5292,14 @@ namespace Switchsmith
                     }
                 }
                 Say(L.T("stepEnd"));
-                s.Run("end", 10000);
+                string refused = s.Brand.Close(s);
                 inConfig = false;
+                if (refused != null)
+                {
+                    Entry.Summary = refused;
+                    foreach (string p in plan.Ports) Mark(p, "failed", refused);
+                    return;
+                }
 
                 if (plan.Verify)
                 {
@@ -3623,9 +5308,9 @@ namespace Switchsmith
                     {
                         PortResult r = Result(p);
                         Say(L.F("stepVerify", p, ++i, plan.Ports.Count));
-                        r.After = Cisco.InterfaceBody(s.Run("show running-config interface " + LongName(p), 20000));
+                        r.After = s.Brand.PortLines(s, p);
                         if (r.Status == "failed") continue;
-                        string missing = Cisco.CheckApplied(plan.Lines[p], r.After);
+                        string missing = s.Brand.Check(s.Brand.Exact(s, plan.Lines[p]), r.After);
                         if (missing == null) Mark(p, "ok", "");
                         else Mark(p, "warn", L.T("notVisible") + "\n" + missing);
                     }
@@ -3665,9 +5350,10 @@ namespace Switchsmith
         private void KeepCopy()
         {
             Say(L.T("stepBackup"));
-            string running = s.Run("show running-config", 120000);
+            string running = s.Brand.Running(s);
             ConfigFile all = ConfigFile.Parse(running);
-            if (all.Ports.Count == 0) throw new InvalidOperationException(L.T("backupFailed") + ". " + (Cisco.FirstError(running) ?? L.T("noPortsFound")));
+            s.Brand.AddVlans(s, all);
+            if (all.Ports.Count == 0) throw new InvalidOperationException(L.T("backupFailed") + ". " + (s.Brand.FirstError(running) ?? L.T("noPortsFound")));
             ConfigFile kept = new ConfigFile();
             kept.Host = plan.Host.Name;
             kept.Date = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
@@ -3685,11 +5371,12 @@ namespace Switchsmith
                 Entry.Backup = SaveBackup(kept.Write(null));
                 return;
             }
-            Entry.VlansBefore = ReadVlans();
+            Entry.VlansBefore = all.Vlans;
             foreach (KeyValuePair<int, string> v in Entry.VlansBefore) kept.Vlans[v.Key] = v.Value;
             Entry.Backup = SaveBackup(kept.Write(running));
-            string o = s.Run("copy running-config " + FlashCopy, 120000, true);
-            if (o.IndexOf("copied", StringComparison.OrdinalIgnoreCase) >= 0 && Cisco.FirstError(o) == null) Entry.CanGoBack = true;
+            string o;
+            if (!s.Brand.CopiesWhole) Entry.Summary = L.F("noWayBackBrand", s.Brand.Name);
+            else if (s.Brand.Keep(s, out o)) Entry.CanGoBack = true;
             else
             {
                 Entry.Summary = L.T("noWayBack");
@@ -3699,8 +5386,8 @@ namespace Switchsmith
 
         private SortedDictionary<int, string> ReadVlans()
         {
-            ConfigFile f = new ConfigFile();
-            f.AddVlans(s.Run("show vlan brief", 30000));
+            ConfigFile f = s.Brand.VlansInConfig ? ConfigFile.Parse(s.Brand.Running(s)) : new ConfigFile();
+            s.Brand.AddVlans(s, f);
             return f.Vlans;
         }
 
@@ -3714,13 +5401,24 @@ namespace Switchsmith
                 Say(L.F("stepCommand", r.Label, i + 1, plan.Steps.Count));
                 inConfig = true;
                 string o = s.Run(r.Label, 120000, true);
-                inConfig = s.CursorLine.Contains("(");
+                inConfig = s.Brand.InConfig(s.CursorLine);
                 r.After = o.Trim();
-                string error = Cisco.FirstError(o);
+                string error = s.Brand.FirstError(o);
                 failed = error != null;
                 Mark(r.Port, failed ? "failed" : "applied", error ?? "");
             }
-            if (inConfig) { s.Run("end", 10000); inConfig = false; }
+            string refused = null;
+            if (inConfig)
+            {
+                if (failed) s.Brand.GiveUp(s);
+                else refused = s.Brand.Close(s);
+                inConfig = false;
+            }
+            if (refused != null)
+            {
+                failed = true;
+                Mark(Entry.Results[plan.Steps.Count - 1].Port, "failed", refused);
+            }
             if (plan.Backup) Entry.VlansAfter = ReadVlans();
             if (failed) Entry.Summary = (L.T("stoppedAtError") + " " + Entry.Summary).Trim();
             else WriteStartup();
@@ -3731,61 +5429,60 @@ namespace Switchsmith
             PortResult whole = Entry.Results[0], vlans = Entry.Results[1];
             Mark(whole.Port, "running", null);
             Say(L.T("restoreConfig"));
-            string o = s.Run("configure replace " + FlashCopy + " force", 300000, true);
+            string o;
+            bool ok = s.Brand.Restore(s, plan.Undo.Backup, out o);
             whole.After = o.Trim();
-            bool ok = o.IndexOf("Rollback Done", StringComparison.OrdinalIgnoreCase) >= 0;
-            Mark(whole.Port, ok ? "applied" : "failed", ok ? "" : Cisco.FirstError(o) ?? L.T("restoreFailed"));
+            Mark(whole.Port, ok ? "applied" : "failed", ok ? "" : s.Brand.FirstError(o) ?? L.T("restoreFailed"));
 
             Mark(vlans.Port, "running", null);
             Say(L.T("restoreVlans"));
             SortedDictionary<int, string> now = ReadVlans(), before = plan.Undo.VlansBefore, after = plan.Undo.VlansAfter ?? now;
             List<string> lines = new List<string>();
             foreach (KeyValuePair<int, string> v in now)
-                if (after.ContainsKey(v.Key) && !before.ContainsKey(v.Key)) lines.Add("no vlan " + v.Key.ToString(CultureInfo.InvariantCulture));
+                if (after.ContainsKey(v.Key) && !before.ContainsKey(v.Key)) lines.Add(s.Brand.RemoveVlan(v.Key));
             foreach (KeyValuePair<int, string> v in before)
             {
                 string changed, live;
                 if (after != now && after.TryGetValue(v.Key, out changed) && changed == v.Value) continue;
                 if (now.TryGetValue(v.Key, out live) && live == v.Value) continue;
-                lines.Add("vlan " + v.Key.ToString(CultureInfo.InvariantCulture));
-                lines.Add("name " + v.Value);
-                lines.Add("exit");
+                lines.AddRange(s.Brand.VlanScript(v.Key, v.Value));
             }
             List<string> errors = new List<string>();
             if (lines.Count > 0)
             {
                 inConfig = true;
-                s.Run("configure terminal", 10000);
+                s.Brand.Open(s);
                 foreach (string l in lines)
                 {
-                    string e = Cisco.FirstError(s.Run(l, 15000));
+                    string e = s.Brand.FirstError(s.Run(l, 15000));
                     if (e != null) errors.Add(l + ": " + e);
                 }
-                s.Run("end", 10000);
+                string refused = s.Brand.Close(s);
+                if (refused != null) errors.Add(refused);
                 inConfig = false;
             }
             vlans.After = string.Join("\n", lines.ToArray());
             Mark(vlans.Port, errors.Count == 0 ? "applied" : "failed", string.Join("\n", errors.ToArray()));
             if (!ok || errors.Count > 0) { Entry.WroteMemory = false; return; }
             WriteStartup();
-            s.Run("delete /force " + FlashCopy, 20000, true);
+            s.Brand.DropCopy(s);
         }
 
         private void WriteStartup()
         {
             if (!plan.WriteMemory) return;
             Say(L.T("stepWrite"));
-            string w = s.Run("write memory", 120000, true);
-            Entry.WroteMemory = w.Contains("[OK]");
-            if (!Entry.WroteMemory) Entry.Summary = (Entry.Summary + " " + L.T("writeFailed") + " " + (Cisco.FirstError(w) ?? "")).Trim();
+            string w;
+            Entry.WroteMemory = s.Brand.Save(s, out w);
+            if (!Entry.WroteMemory) Entry.Summary = (Entry.Summary + " " + L.T("writeFailed") + " " + (s.Brand.FirstError(w) ?? "")).Trim();
         }
 
         private void SafeExit()
         {
-            if (!inConfig || s.Dropped) return;
+            if (!inConfig || s.Dropped || s.Brand.Escape.Length == 0) return;
             try
             {
-                s.RawSend("\x1a");
+                s.RawSend(s.Brand.Escape);
                 System.Threading.Thread.Sleep(300);
             }
             catch { }
@@ -3824,10 +5521,7 @@ namespace Switchsmith
             {
                 s.WaitReady(s.State == SessionState.Connected ? 20000 : 120000);
                 s.Prepare();
-                string o = s.Run("show interfaces status", 30000);
-                List<PortStatus> list = Cisco.ParseStatus(o);
-                if (list.Count == 0) throw new InvalidOperationException(Cisco.FirstError(o) ?? L.T("noPortsFound"));
-                return list;
+                return s.Brand.Status(s);
             }
             finally { s.EndBusy(); }
         }
@@ -3843,11 +5537,11 @@ namespace Switchsmith
                 StringBuilder sb = new StringBuilder();
                 foreach (string p in ports)
                 {
-                    string o = s.Run("show running-config interface " + LongName(p), 20000);
-                    string error = Cisco.FirstError(o);
+                    string error;
+                    string body = s.Brand.PortLines(s, p, out error);
                     if (sb.Length > 0) sb.Append('\n');
-                    sb.Append("interface ").Append(LongName(p)).Append('\n');
-                    foreach (string l in Cisco.SplitLines(error ?? Cisco.InterfaceBody(o))) sb.Append(' ').Append(l).Append('\n');
+                    if (!s.Brand.Flat) sb.Append("interface ").Append(LongName(p)).Append('\n');
+                    foreach (string l in Cisco.SplitLines(error ?? body)) sb.Append(s.Brand.Flat ? "" : " ").Append(l).Append('\n');
                 }
                 return sb.ToString().TrimEnd('\n');
             }
@@ -3862,11 +5556,11 @@ namespace Switchsmith
                 s.WaitReady(s.State == SessionState.Connected ? 20000 : 120000);
                 s.Prepare();
                 s.EnsureEnable();
-                running = s.Run("show running-config", 120000);
-                string error = Cisco.FirstError(running);
+                running = s.Brand.Running(s);
+                string error = s.Brand.FirstError(running);
                 ConfigFile f = ConfigFile.Parse(running);
+                s.Brand.AddVlans(s, f);
                 if (f.Ports.Count == 0) throw new InvalidOperationException(error ?? L.T("noPortsFound"));
-                f.AddVlans(s.Run("show vlan brief", 30000));
                 f.Host = s.Host.Name;
                 f.Date = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
                 return f;
@@ -3899,7 +5593,7 @@ namespace Switchsmith
                 List<string> lines = new List<string>();
                 foreach (string l in Cisco.SplitLines(r.Before)) if (l.Trim().Length > 0) lines.Add(l.Trim());
                 p.Ports.Add(r.Port);
-                p.Lines[r.Port] = lines;
+                p.Lines[r.Port] = Brand.Of(host).BackLines(lines);
             }
             return p;
         }
@@ -4193,6 +5887,7 @@ namespace Switchsmith
             {
                 DropItem d = new DropItem(t.Name, t.Id);
                 d.Dot = Theme.Accents[Math.Max(0, Math.Min(Theme.Accents.Length - 1, t.Color))];
+                if (t.TargetLabel.Length > 0) d.Sub = t.TargetLabel;
                 templatePick.Items.Add(d);
             }
             templatePick.SelectValue(template == null ? null : template.Id);
@@ -4267,12 +5962,21 @@ namespace Switchsmith
             if (t == null || template == null || t.Id != template.Id) answers.Clear();
             template = t;
             templatePick.SelectValue(t == null ? null : t.Id);
-            templateInfo.Text = t == null ? "" : (t.Description.Length > 0 ? t.Description : L.F("linesCount", t.Lines.Count));
+            ShowTemplateInfo();
             plate.Single = t != null && t.OnePort && !t.ForSwitch;
             steps.Rename(1, L.T(Whole ? "stepCommands" : "stepPorts"));
             SelectionToText();
             ApplyMode();
             UpdateContinue();
+        }
+
+        private void ShowTemplateInfo()
+        {
+            Template t = template;
+            string wrong = t == null ? null : t.WrongFor(host);
+            templateInfo.Text = wrong ?? (t == null ? "" : t.Description.Length > 0 ? t.Description : L.F("linesCount", t.Lines.Count));
+            templateInfo.ForeColor = wrong == null ? Theme.P.Muted : Theme.P.Danger;
+            Tips.Set(templateInfo, wrong);
         }
 
         private void ApplyMode()
@@ -4290,6 +5994,7 @@ namespace Switchsmith
         private void UpdateContinue()
         {
             continueBtn.Enabled = host != null && template != null;
+            ShowTemplateInfo();
         }
 
         private Dictionary<string, string> Values()
@@ -4456,11 +6161,13 @@ namespace Switchsmith
             Session existing = Sessions.For(host.Id);
             if (existing != null && existing.Busy) { main.Notify(L.T("busyWait"), "warn"); return; }
             string danger = plan.Dangerous;
-            if (ask && (Store.Settings.ConfirmDeploy || danger != null) && !Program.Rendering)
+            if (ask && (Store.Settings.ConfirmDeploy || danger != null || template.WrongFor(host) != null) && !Program.Rendering)
             {
                 string text = plan.Global ? L.F("confirmSwitch", template.Name, host.Name, plan.Steps.Count) : L.F("confirmText", template.Name, plan.Ports.Count, host.Name, Ports.Compact(plan.Ports), plan.Script().Count);
                 if (plan.WriteMemory) text += "\n\n" + L.T("confirmWrite");
                 if (danger != null) text += "\n\n" + L.F("confirmDanger", danger);
+                string wrong = template.WrongFor(host);
+                if (wrong != null) text = wrong + "\n\n" + text;
                 string yes = plan.Global ? L.T("deployOnSwitch") : plan.Ports.Count == 1 ? L.T("deployToOne") : L.F("deployTo", plan.Ports.Count);
                 if (!Dialogs.Ask(main, L.T("confirmTitle"), text, yes, L.T("cancel"), "rocket_launch", danger != null)) return;
             }
@@ -5274,7 +6981,7 @@ namespace Switchsmith
                 if (!byKey.TryGetValue(key, out sec))
                 {
                     sec = new Section();
-                    sec.Label = s.P == null ? L.T("otherPorts") : s.P.Type + s.P.Prefix.TrimEnd('/');
+                    sec.Label = s.P == null ? L.T("otherPorts") : s.P.Type + s.P.Prefix.TrimEnd('/', ':');
                     byKey[key] = sec;
                     groups.Add(sec);
                 }
@@ -5297,6 +7004,13 @@ namespace Switchsmith
                     List<Slot> chunk = grp.Slots.GetRange(start, Math.Min(perChunk, grp.Slots.Count - start));
                     int ccols = (chunk.Count + 1) / 2;
                     int w = ccols * (PortW + Gap) - Gap;
+                    if (start == 0)
+                    {
+                        string speed = chunk[0].P == null ? "" : Ports.Speed(chunk[0].P.Type);
+                        int labelW = Ui.Measure(grp.Label, Fonts.Strong(12f * Sc)).Width;
+                        if (speed.Length > 0) labelW += D(6) + Ui.Measure(speed, Fonts.Body(11.5f * Sc)).Width;
+                        w = Math.Max(w, Math.Min(width, labelW));
+                    }
                     int h = labelH + PortH * 2 + Gap;
                     if (x > 0 && x + w > width)
                     {
@@ -5542,7 +7256,7 @@ namespace Switchsmith
             }
             Ui.FillRound(g, r, 6 * Sc, fill);
             Ui.StrokeRound(g, r, 6 * Sc, border, (result != null || sel) ? 1.5f * Sc : Math.Max(1f, Sc));
-            bool sfp = s.P != null && (s.P.Type == "Te" || s.P.Type == "Twe" || s.P.Type == "Fo" || s.P.Type == "Hu");
+            bool sfp = s.P != null && (s.P.Type == "Te" || s.P.Type == "Twe" || s.P.Type == "Fo" || s.P.Type == "Fif" || s.P.Type == "Hu" || s.P.Type == "Fou" || s.P.Type == "XG" || s.P.Type == "xe-" || s.P.Type == "et-" || s.P.Type.EndsWith("0GE") || s.P.Type == "25GE");
             if (!sfp && s.P != null && s.P.Type != "Po")
             {
                 float nw = r.Width * 0.36f, nh = D(4);
@@ -5603,7 +7317,7 @@ namespace Switchsmith
         private readonly bool isNew;
         private TextField name, address, port, user, pass, ports;
         private Segmented kind;
-        private Dropdown com, baud, model, folder;
+        private Dropdown com, baud, make, model, folder;
         private Pane sshPane, serialPane, demoPane, rdpPane;
         private Dropdown size;
         private Check startFull, clip;
@@ -5706,15 +7420,19 @@ namespace Switchsmith
             c.Controls.Add(serialPane);
 
             demoPane = new Pane { BackColor = Theme.P.Surface, Bounds = new Rectangle(0, y, D(620), D(70)) };
-            Caption(demoPane, L.T("fieldModel"), L0, 0);
+            Caption(demoPane, L.T("fieldBrand"), L0, 0);
+            Caption(demoPane, L.T("fieldModel"), L0 + half + D(16), 0);
+            make = new Dropdown();
+            make.Bounds = new Rectangle(L0, D(24), half, D(40));
+            foreach (Brand b in Brand.All) make.Items.Add(new DropItem(b.Name, b.Id) { Icon = "router" });
+            make.Changed += delegate { FillModels(null); ShowKind(); };
+            demoPane.Controls.Add(make);
             model = new Dropdown();
-            model.Bounds = new Rectangle(L0, D(24), W, D(40));
-            model.Items.Add(new DropItem("Catalyst 9300 48 ports", "C9300-48P") { Sub = "IOS XE", Icon = "router" });
-            model.Items.Add(new DropItem("Catalyst 2960X 24 ports", "WS-C2960X-24PS-L") { Sub = "IOS 15", Icon = "router" });
-            model.Items.Add(new DropItem("Catalyst 9200L 48 ports", "C9200L-48P-4X") { Sub = "IOS XE", Icon = "router" });
-            model.Items.Add(new DropItem("Catalyst 9200L stack of 2", "C9200L-48P-4X-STACK") { Sub = "IOS XE", Icon = "router" });
-            model.SelectValue(string.IsNullOrEmpty(host.DemoModel) ? "C9300-48P" : host.DemoModel);
+            model.Bounds = new Rectangle(L0 + half + D(16), D(24), half, D(40));
             demoPane.Controls.Add(model);
+            SwitchModel chosen = Catalog.Find(host.DemoModel) ?? Catalog.Models[0];
+            make.SelectValue(chosen.Brand.Id);
+            FillModels(chosen.Id);
             c.Controls.Add(demoPane);
             y += D(80);
 
@@ -5760,6 +7478,15 @@ namespace Switchsmith
             ShowKind();
         }
 
+        private void FillModels(string id)
+        {
+            model.Items.Clear();
+            foreach (SwitchModel m in Catalog.Models)
+                if (!m.ConsoleOnly && m.Brand.Id == make.Value as string) model.Items.Add(new DropItem(m.Title, m.Id) { Sub = m.Software });
+            model.SelectValue(id);
+            if (model.SelectedIndex < 0) model.SelectedIndex = 0;
+        }
+
         private static readonly string[] Kinds = { "ssh", "telnet", "serial", "rdp", "demo" };
 
         private string KindValue { get { return Kinds[kind.SelectedIndex]; } }
@@ -5783,6 +7510,11 @@ namespace Switchsmith
             pass.Left = px;
             passLabel.Left = px;
             passHint.Text = L.T(k == "demo" ? "demoPasswordHint" : k == "rdp" ? "rdpPasswordHint" : k == "telnet" ? "telnetPasswordHint" : "passwordHint");
+            Brand lab = Brand.Get(make.Value as string);
+            bool open = k == "demo" && lab != Brand.Cisco && lab != Brand.Arista;
+            pass.Visible = passLabel.Visible = !open;
+            if (open) passHint.Text = L.T("labNoPassword");
+            passHint.Top = open ? passLabel.Top : pass.Bottom + D(4);
         }
 
         private void Advanced()
@@ -5893,6 +7625,7 @@ namespace Switchsmith
             { "difference", 0xEB7D }, { "compare_arrows", 0xE915 }, { "wrap_text", 0xE25B }, { "text_fields", 0xE262 },
             { "pin", 0xF045 }, { "numbers", 0xEAC7 }, { "priority_high", 0xE645 }, { "restart_alt", 0xF053 },
             { "unfold_more", 0xE5D7 }, { "open_in_full", 0xF1CE },
+            { "map", 0xE55B }, { "image", 0xE3F4 }, { "fit_screen", 0xEA10 }, { "remove", 0xE15B },
         };
 
         public static string Glyph(string name)
@@ -6248,6 +7981,7 @@ namespace Switchsmith
     {
         public string Text;
         public string Sub;
+        public string Short;
         public string Icon;
         public Color Dot = Color.Empty;
         public object Value;
@@ -6360,8 +8094,9 @@ namespace Switchsmith
             else
             {
                 Font f = Fonts.Body(14f * Sc);
-                int tw = Ui.Measure(d.Text, f).Width;
-                Ui.Text(g, d.Text, f, new Rectangle(x, 0, Width - x - D(36), Height), tc, Ui.Left);
+                string shown = d.Short ?? d.Text;
+                int tw = Ui.Measure(shown, f).Width;
+                Ui.Text(g, shown, f, new Rectangle(x, 0, Width - x - D(36), Height), tc, Ui.Left);
                 if (d.Sub != null && x + tw + D(10) < Width - D(60))
                     Ui.Text(g, d.Sub, Fonts.Body(12.5f * Sc), new Rectangle(x + tw + D(10), 0, Width - x - tw - D(46), Height), p.Faint, Ui.Left);
             }
@@ -7499,6 +9234,1709 @@ namespace Switchsmith
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Switchsmith
+{
+    internal abstract class LabCli
+    {
+        private static readonly Dictionary<string, DemoState> files = new Dictionary<string, DemoState>();
+        public string Key = "";
+        public DemoState St;
+        public Action<string> Out;
+        public Action<List<string>> Print;
+        public Action Save, Quit;
+        public Action<string> Answer;
+        public int PageLength = 24;
+
+        public abstract string Prompt { get; }
+        public abstract string More { get; }
+        public abstract string[] Commands { get; }
+        public abstract void Run(string text);
+        public abstract void Leave();
+
+        public static LabCli For(Brand b)
+        {
+            if (b == Brand.Aruba) return new ArubaLab();
+            if (b == Brand.Huawei) return new HuaweiLab();
+            if (b == Brand.Ale8 || b == Brand.Ale6) return new AleLab(b == Brand.Ale6);
+            if (b == Brand.Exos) return new ExosLab();
+            if (b == Brand.Procurve) return new ProcurveLab();
+            if (b == Brand.Comware) return new ComwareLab();
+            if (b == Brand.Dell10) return new DellLab();
+            return b == Brand.Juniper ? new JuniperLab() : null;
+        }
+
+        public static void Prefill(DemoState s, SwitchModel m)
+        {
+            List<string> free = s.Ifs.ConvertAll(delegate(DemoIf i) { return i.Name; });
+            foreach (DemoIf i in s.Ifs)
+            {
+                bool uplink = i.Name == m.Uplink, office = i.Name == free[4], off = i.Name == free[9];
+                if (m.Brand is TagBrand) TagLab.Fill(i, uplink, office, off);
+                else if (m.Brand == Brand.Comware)
+                {
+                    if (uplink) i.Lines.AddRange(new[] { "description Uplink-Core", "port link-type trunk", "port trunk permit vlan all" });
+                    if (office) i.Lines.AddRange(new[] { "description Meeting-Room", "port access vlan 10" });
+                    if (off) i.Lines.Add("shutdown");
+                }
+                else if (m.Brand == Brand.Dell10)
+                {
+                    if (uplink) i.Lines.AddRange(new[] { "description Uplink-Core", "switchport mode trunk", "switchport trunk allowed vlan 2,10,20,30,999" });
+                    if (office) i.Lines.AddRange(new[] { "description Meeting-Room", "switchport access vlan 10" });
+                    if (off) i.Lines.Add("shutdown");
+                }
+                else if (m.Brand == Brand.Aruba)
+                {
+                    if (uplink) i.Lines.Add("description Uplink-Core");
+                    if (office) i.Lines.Add("description Meeting-Room");
+                    if (!off) i.Lines.Add("no shutdown");
+                    if (uplink) i.Lines.AddRange(new[] { "vlan trunk native 1", "vlan trunk allowed all" });
+                    else i.Lines.Add("vlan access " + (office ? "10" : "1"));
+                }
+                else if (m.Brand == Brand.Huawei)
+                {
+                    if (uplink) i.Lines.AddRange(new[] { "description Uplink-Core", "port link-type trunk", "port trunk allow-pass vlan 2 to 4094" });
+                    if (office) i.Lines.AddRange(new[] { "description Meeting-Room", "port link-type access", "port default vlan 10" });
+                    if (off) i.Lines.Add("shutdown");
+                }
+                else if (m.Brand == Brand.Juniper)
+                {
+                    if (uplink) i.Lines.AddRange(new[] { "set description Uplink-Core", "set unit 0 family ethernet-switching interface-mode trunk", "set unit 0 family ethernet-switching vlan members all" });
+                    if (office) i.Lines.AddRange(new[] { "set description Meeting-Room", "set unit 0 family ethernet-switching interface-mode access", "set unit 0 family ethernet-switching vlan members OFFICE" });
+                    if (off) i.Lines.Add("set disable");
+                }
+            }
+        }
+
+        protected void Say(params string[] lines) { foreach (string l in lines) Out(l + "\r\n"); }
+        protected static string[] Words(string text) { return text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries); }
+        protected static string Long(DemoIf i) { return Ports.Parse(i.Name).Long; }
+
+        protected DemoIf Named(string name)
+        {
+            PortName p = Ports.Parse(name);
+            DemoIf i = p == null ? null : St.Find(name);
+            return i != null && (name.Equals(p.Long, StringComparison.OrdinalIgnoreCase) || name.Equals(p.Short, StringComparison.OrdinalIgnoreCase)) ? i : null;
+        }
+
+        protected void Store(string name, DemoState s) { lock (files) files[Key + "|" + name] = s.Clone(); }
+        protected bool Remove(string name) { lock (files) return files.Remove(Key + "|" + name); }
+
+        protected DemoState Load(string name)
+        {
+            DemoState s;
+            lock (files) return files.TryGetValue(Key + "|" + name, out s) ? s.Clone() : null;
+        }
+
+        protected void Become(DemoState s)
+        {
+            St.Hostname = s.Hostname;
+            St.Extra = s.Extra;
+            foreach (DemoIf i in s.Ifs) St.Find(i.Name).Lines = i.Lines;
+            St.Vlans.Clear();
+            foreach (KeyValuePair<int, string> v in s.Vlans) St.Vlans[v.Key] = v.Value;
+        }
+
+        protected static int Vlan(string text)
+        {
+            int v;
+            return int.TryParse(text, out v) && v >= 1 && v <= 4094 ? v : 0;
+        }
+
+        protected static SortedSet<int> Set(string text) { return new SortedSet<int>(ConfigFile.VlanList(text)); }
+
+        protected static string Text(SortedSet<int> set, string dash, string comma)
+        {
+            List<string> parts = new List<string>();
+            int start = 0, prev = 0;
+            foreach (int v in set)
+            {
+                if (start > 0 && v == prev + 1) { prev = v; continue; }
+                if (start > 0) parts.Add(start == prev ? "" + start : start + dash + prev);
+                start = prev = v;
+            }
+            if (start > 0) parts.Add(start == prev ? "" + start : start + dash + prev);
+            return string.Join(comma, parts.ToArray());
+        }
+
+        protected static void Put(DemoIf i, string key, string line, string[] order)
+        {
+            if (key != null) i.Lines.RemoveAll(delegate(string l) { return l == key || l.StartsWith(key + " "); });
+            if (line == null || i.Lines.Contains(line)) return;
+            int rank = Rank(line, order), at = i.Lines.Count;
+            for (int k = 0; k < i.Lines.Count; k++) if (Rank(i.Lines[k], order) > rank) { at = k; break; }
+            i.Lines.Insert(at, line);
+        }
+
+        private static int Rank(string line, string[] order)
+        {
+            for (int k = 0; k < order.Length; k++) if (line.StartsWith(order[k])) return k;
+            return order.Length;
+        }
+
+        protected static string Get(DemoIf i, string key)
+        {
+            string l = i.Lines.Find(delegate(string s) { return s.StartsWith(key + " "); });
+            return l == null ? "" : l.Substring(key.Length + 1);
+        }
+    }
+
+    internal sealed class ArubaLab : LabCli
+    {
+        private static readonly string[] Order = { "description", "no shutdown", "shutdown", "no routing", "vlan access", "vlan trunk native", "vlan trunk allowed", "spanning-tree bpdu-guard", "spanning-tree port-type" };
+        private string mode = "exec", label = "";
+        private int vlan;
+        private List<DemoIf> on = new List<DemoIf>();
+
+        public override string More { get { return "-- MORE --, next page: Space, next line: Enter, quit: q"; } }
+
+        public override string[] Commands
+        {
+            get
+            {
+                if (mode == "exec") return new[] { "configure terminal", "show interface brief", "show running-config", "show running-config interface <PORT>", "show vlan", "show version", "copy running-config checkpoint <NAME>", "checkpoint rollback <NAME>", "erase checkpoint <NAME>", "write memory", "no page", "exit" };
+                if (mode == "config") return new[] { "hostname <NAME>", "vlan <ID>", "no vlan <ID>", "interface <PORT>", "interface <PORT>-<PORT>", "exit", "end" };
+                if (mode == "vlan") return new[] { "name <NAME>", "exit", "end" };
+                return new[] { "description <TEXT>", "shutdown", "no shutdown", "vlan access <ID>", "vlan trunk native <ID>", "vlan trunk allowed <LIST>", "spanning-tree port-type admin-edge", "spanning-tree bpdu-guard", "no <COMMAND>", "exit", "end" };
+            }
+        }
+
+        public override string Prompt
+        {
+            get { return St.Hostname + (mode == "exec" ? "# " : mode == "config" ? "(config)# " : mode == "vlan" ? "(config-vlan-" + vlan + ")# " : label.Length > 0 ? "(config-if-<" + label + ">)# " : "(config-if)# "); }
+        }
+
+        public override void Leave() { mode = "exec"; }
+        private void Bad(string word) { Say("Invalid input: " + word); }
+
+        public override void Run(string text)
+        {
+            string[] w = Words(text);
+            string t = string.Join(" ", w);
+            if (t.StartsWith("!")) return;
+            if (w[0] == "show") { Show(w, t); return; }
+            if (t == "no page") { PageLength = 0; return; }
+            if (t == "page") { PageLength = 24; return; }
+            if (t == "write memory" || t == "copy running-config startup-config")
+            {
+                System.Threading.Thread.Sleep(200);
+                Save();
+                Say("Copying configuration: [Success]");
+                return;
+            }
+            if (mode == "exec")
+            {
+                if (t == "configure terminal" || t == "configure") mode = "config";
+                else if (t == "exit") Quit();
+                else if (t.StartsWith("copy running-config checkpoint ") && w.Length == 4) { Store(w[3], St); Say("Copying configuration: [Success]"); }
+                else if (t.StartsWith("checkpoint rollback ") && w.Length == 3)
+                {
+                    DemoState s = Load(w[2]);
+                    if (s == null) Say("Checkpoint " + w[2] + " does not exist");
+                    else { Become(s); Say("Copying configuration: [Success]"); }
+                }
+                else if (t.StartsWith("erase checkpoint ") && w.Length == 3) { if (!Remove(w[2])) Say("Checkpoint " + w[2] + " does not exist"); }
+                else Bad(w[0]);
+                return;
+            }
+            if (t == "end") { mode = "exec"; return; }
+            if (t == "exit") { mode = mode == "config" ? "exec" : "config"; return; }
+            if (w[0] == "interface" && w.Length == 2) { Interface(w[1]); return; }
+            if (w[0] == "vlan" && w.Length == 2)
+            {
+                int v = Vlan(w[1]);
+                if (v == 0) { Bad(w[1]); return; }
+                if (!St.Vlans.ContainsKey(v)) St.Vlans[v] = "VLAN" + v;
+                vlan = v;
+                mode = "vlan";
+                return;
+            }
+            if (mode == "config" || mode == "vlan" && w[0] != "name")
+            {
+                if (w[0] == "hostname" && w.Length == 2) St.Hostname = w[1];
+                else if (t.StartsWith("no vlan ") && w.Length == 3 && Vlan(w[2]) > 1) St.Vlans.Remove(Vlan(w[2]));
+                else Bad(w[0]);
+                return;
+            }
+            if (mode == "vlan")
+            {
+                if (w.Length == 2) St.Vlans[vlan] = w[1];
+                else Bad(w.Length > 2 ? w[2] : "name");
+                return;
+            }
+            foreach (DemoIf i in on) if (!Apply(i, w, t)) return;
+        }
+
+        private void Interface(string spec)
+        {
+            List<string> names = new List<string>();
+            foreach (string part in spec.Split(','))
+            {
+                string[] ends = part.Split('-');
+                DemoIf a = Named(ends[0]), b = ends.Length == 2 ? Named(ends[1]) : a;
+                if (a == null || b == null || ends.Length > 2) { Bad(spec); return; }
+                for (int i = St.Ifs.IndexOf(a); i <= St.Ifs.IndexOf(b); i++) names.Add(St.Ifs[i].Name);
+            }
+            on = names.ConvertAll(delegate(string n) { return St.Find(n); });
+            label = on.Count > 1 ? spec : "";
+            mode = "if";
+        }
+
+        private bool Apply(DemoIf i, string[] w, string t)
+        {
+            bool no = w[0] == "no";
+            string c = no ? t.Substring(2).Trim() : t;
+            if (c == "shutdown")
+            {
+                i.Lines.Remove("shutdown");
+                Put(i, "no shutdown", no ? "no shutdown" : null, Order);
+            }
+            else if (c == "description" && no || c.StartsWith("description ")) Put(i, "description", no ? null : c, Order);
+            else if (c == "spanning-tree port-type admin-edge" || c == "spanning-tree bpdu-guard") Put(i, c, no ? null : c, Order);
+            else if (c == "routing") { if (!no) { Say("Error: routing is not available on the lab switch"); return false; } }
+            else if (Regex.IsMatch(c, @"^vlan access \d+$"))
+            {
+                int v = Vlan(c.Substring(12));
+                if (!no && !St.Vlans.ContainsKey(v)) { Say("VLAN " + c.Substring(12) + " does not exist"); return false; }
+                if (no && Get(i, "vlan access") != "" + v) { Bad(c); return false; }
+                Clear(i);
+                Put(i, null, "vlan access " + (no ? 1 : v), Order);
+            }
+            else if (Regex.IsMatch(c, @"^vlan trunk native \d+$"))
+            {
+                if (no) { if (Get(i, "vlan trunk allowed").Length == 0) { Clear(i); Put(i, null, "vlan access 1", Order); } else Put(i, "vlan trunk native", "vlan trunk native 1", Order); }
+                else Trunk(i, "" + Vlan(c.Substring(18)), null);
+            }
+            else if (Regex.IsMatch(c, @"^vlan trunk allowed (all|[\d,\-]+)$"))
+            {
+                string list = c.Substring(19), old = Get(i, "vlan trunk allowed");
+                if (!no) Trunk(i, null, list == "all" ? "all" : old == "all" ? "all" : Text(Set((old.Length > 0 ? old + "," : "") + list), "-", ","));
+                else
+                {
+                    SortedSet<int> set = Set(old == "all" ? "1-4094" : old);
+                    set.ExceptWith(Set(list == "all" ? "1-4094" : list));
+                    Put(i, "vlan trunk allowed", set.Count == 0 ? null : "vlan trunk allowed " + Text(set, "-", ","), Order);
+                }
+            }
+            else { Bad(no && w.Length > 1 ? w[1] : w[0]); return false; }
+            return true;
+        }
+
+        private static void Clear(DemoIf i) { i.Lines.RemoveAll(delegate(string l) { return l.StartsWith("vlan "); }); }
+
+        private static void Trunk(DemoIf i, string native, string allowed)
+        {
+            string had = Get(i, "vlan trunk native"), list = allowed ?? Get(i, "vlan trunk allowed");
+            Clear(i);
+            Put(i, null, "vlan trunk native " + (native ?? (had.Length > 0 ? had : "1")), Order);
+            if (list.Length > 0) Put(i, null, "vlan trunk allowed " + list, Order);
+        }
+
+        private void Show(string[] w, string t)
+        {
+            List<string> o = new List<string>();
+            string rule = new string('-', 110);
+            if (t == "show version") o.AddRange(new[] { new string('-', 77), "ArubaOS-CX", "(c) Copyright 2017-2024 Hewlett Packard Enterprise Development LP", new string('-', 77), "Version      : " + St.Version, "Active Image : primary", "", "Simulated by Switchsmith" });
+            else if (t == "show interface brief")
+            {
+                o.AddRange(new[] { rule, "Port      Native  Mode   Type           Enabled Status  Reason                  Speed   Description", "          VLAN                                                                  (Mb/s)", rule });
+                foreach (DemoIf i in St.Ifs)
+                {
+                    bool trunk = Get(i, "vlan trunk native").Length > 0, enabled = i.Lines.Contains("no shutdown"), up = enabled && i.Link;
+                    string d = Get(i, "description");
+                    o.Add(i.Name.PadRight(10) + (trunk ? Get(i, "vlan trunk native") : Get(i, "vlan access")).PadRight(8) + (trunk ? "trunk" : "access").PadRight(7) + (Ports.Parse(i.Name).Number > 48 ? "SFP+SR" : "1GbT").PadRight(15)
+                        + (enabled ? "yes" : "no").PadRight(8) + (up ? "up" : "down").PadRight(8) + (up ? "" : enabled ? "Waiting for link" : "Administratively down").PadRight(24) + (up ? "1000" : "--").PadRight(8) + (d.Length == 0 ? "--" : d));
+                }
+            }
+            else if (t == "show vlan")
+            {
+                o.AddRange(new[] { rule, "VLAN  Name                              Status  Reason                  Type        Interfaces", rule });
+                foreach (KeyValuePair<int, string> v in St.Vlans) o.Add(("" + v.Key).PadRight(6) + v.Value.PadRight(34) + "up      ok                      " + (v.Key == 1 ? "default" : "static"));
+            }
+            else if (t == "show running-config")
+            {
+                o.AddRange(new[] { "Current configuration:", "!", "!Version ArubaOS-CX " + St.Version, "hostname " + St.Hostname, "ssh server vrf default", "vlan 1" });
+                foreach (KeyValuePair<int, string> v in St.Vlans) if (v.Key > 1) o.AddRange(new[] { "vlan " + v.Key, "    name " + v.Value });
+                o.AddRange(new[] { "spanning-tree", "interface mgmt", "    no shutdown", "    ip dhcp" });
+                foreach (DemoIf i in St.Ifs) Port(o, i);
+                o.AddRange(new[] { "interface vlan 1", "    ip dhcp", "!", "https-server vrf default" });
+            }
+            else if (t.StartsWith("show running-config interface ") && w.Length == 4 && Named(w[3]) != null) { Port(o, Named(w[3])); o.Add("    exit"); }
+            else { Bad(w.Length > 1 ? w[w.Length - 1] : "show"); return; }
+            Print(o);
+        }
+
+        private static void Port(List<string> o, DemoIf i)
+        {
+            o.Add("interface " + i.Name);
+            foreach (string l in i.Lines) o.Add("    " + l);
+        }
+    }
+
+    internal sealed class HuaweiLab : LabCli
+    {
+        private static readonly string[] Order = { "description", "shutdown", "port link-type", "port default vlan", "port trunk pvid", "undo port trunk allow-pass", "port trunk allow-pass", "stp" };
+        private string mode = "user", label = "";
+        private int vlan;
+        private List<DemoIf> on = new List<DemoIf>();
+
+        public override string More { get { return "  ---- More ----"; } }
+
+        public override string[] Commands
+        {
+            get
+            {
+                if (mode == "user") return new[] { "system-view", "display interface description", "display interface brief", "display port vlan", "display vlan", "display current-configuration", "display current-configuration interface <PORT>", "display version", "save", "screen-length 0 temporary", "quit" };
+                if (mode == "system") return new[] { "sysname <NAME>", "vlan <ID>", "vlan batch <LIST>", "undo vlan <ID>", "interface <PORT>", "port-group group-member <PORT> to <PORT>", "clear configuration interface <PORT>", "quit", "return" };
+                if (mode == "vlan") return new[] { "name <NAME>", "description <TEXT>", "quit", "return" };
+                return new[] { "description <TEXT>", "shutdown", "undo shutdown", "port link-type access", "port link-type trunk", "port default vlan <ID>", "port trunk pvid vlan <ID>", "port trunk allow-pass vlan <LIST>", "stp edged-port enable", "undo <COMMAND>", "quit", "return" };
+            }
+        }
+
+        public override string Prompt
+        {
+            get { return mode == "user" ? "<" + St.Hostname + ">" : "[" + St.Hostname + (mode == "system" ? "" : mode == "vlan" ? "-vlan" + vlan : "-" + label) + "]"; }
+        }
+
+        public override void Leave() { mode = "user"; }
+
+        private bool Bad(string text, int at)
+        {
+            Say(new string(' ', Prompt.Length + Math.Max(0, at)) + "^", "Error: Unrecognized command found at '^' position.");
+            return false;
+        }
+
+        public override void Run(string text)
+        {
+            string[] w = Words(text);
+            string t = string.Join(" ", w);
+            if (w[0] == "display") { Display(w, t); return; }
+            if (t == "return" && mode != "user") { mode = "user"; return; }
+            if (mode == "user")
+            {
+                if (t == "system-view") { Say("Enter system view, return user view with Ctrl+Z."); mode = "system"; }
+                else if (t == "quit") Quit();
+                else if (t == "screen-length 0 temporary") { PageLength = 0; Say("Info: The configuration takes effect on the current user terminal interface only."); }
+                else if (t == "save")
+                {
+                    Out("The current configuration will be written to the device.\r\nAre you sure to continue?[Y/N]");
+                    Answer = delegate(string a)
+                    {
+                        if (!a.Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase)) return;
+                        Save();
+                        Say("Now saving the current configuration to the slot 0.", "Save the configuration successfully.");
+                    };
+                }
+                else Bad(text, 0);
+                return;
+            }
+            if (t == "quit") { mode = mode == "system" ? "user" : "system"; return; }
+            if (w[0] == "interface" && w.Length == 2)
+            {
+                DemoIf i = Named(w[1]);
+                if (i == null) { Say("Error: Wrong parameter found at '^' position."); return; }
+                on = new List<DemoIf> { i };
+                label = Long(i);
+                mode = "if";
+                return;
+            }
+            if (w[0] == "vlan" && w.Length == 2 && Vlan(w[1]) > 0)
+            {
+                vlan = Vlan(w[1]);
+                if (!St.Vlans.ContainsKey(vlan)) St.Vlans[vlan] = "";
+                mode = "vlan";
+                return;
+            }
+            if (mode == "system") { System(w, t, text); return; }
+            if (mode == "vlan")
+            {
+                if (w[0] == "name" && w.Length == 2) St.Vlans[vlan] = w[1];
+                else if (w[0] != "description" || w.Length < 2) Bad(text, 0);
+                return;
+            }
+            foreach (DemoIf i in on) if (!Apply(i, w, t, text)) return;
+        }
+
+        private void System(string[] w, string t, string text)
+        {
+            if (w[0] == "sysname" && w.Length == 2) St.Hostname = w[1];
+            else if (t.StartsWith("vlan batch ")) { foreach (int v in Set(List(t.Substring(11)))) if (!St.Vlans.ContainsKey(v)) St.Vlans[v] = ""; Say("Info: This operation may take a few seconds. Please wait for a moment...done."); }
+            else if (t.StartsWith("undo vlan ") && w.Length == 3 && Vlan(w[2]) > 1) St.Vlans.Remove(Vlan(w[2]));
+            else if (t.StartsWith("port-group group-member ") && w.Length == 5 && w[3] == "to" && Named(w[2]) != null && Named(w[4]) != null)
+            {
+                int a = St.Ifs.IndexOf(Named(w[2])), b = St.Ifs.IndexOf(Named(w[4]));
+                if (b < a) { Bad(text, 0); return; }
+                on = St.Ifs.GetRange(a, b - a + 1);
+                label = "port-group";
+                mode = "group";
+            }
+            else if (t.StartsWith("clear configuration interface ") && w.Length == 4 && Named(w[3]) != null)
+            {
+                DemoIf i = Named(w[3]);
+                Out("Warning: All configurations of the interface will be cleared, and its state will be shutdown. Continue? [Y/N] :");
+                Answer = delegate(string a)
+                {
+                    if (!a.Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase)) return;
+                    i.Lines.Clear();
+                    i.Lines.Add("shutdown");
+                    Say("Info: Total " + "1 command(s) executed, 1 successful, 0 failed.");
+                };
+            }
+            else Bad(text, 0);
+        }
+
+        private static string List(string text) { return Regex.Replace(Regex.Replace(text.Trim(), @"\s+to\s+", "-"), @"\s+", ","); }
+
+        private static SortedSet<int> Allowed(DemoIf i)
+        {
+            SortedSet<int> s = Set(List(Get(i, "port trunk allow-pass vlan")));
+            if (!i.Lines.Contains("undo port trunk allow-pass vlan 1")) s.Add(1);
+            return s;
+        }
+
+        private bool Apply(DemoIf i, string[] w, string t, string text)
+        {
+            bool undo = w[0] == "undo";
+            string c = undo ? t.Substring(4).Trim() : t, type = Get(i, "port link-type");
+            if (undo && w.Length < 2) { Say("Error:Incomplete command found at '^' position."); return false; }
+            if (c == "shutdown") Put(i, "shutdown", undo ? null : "shutdown", Order);
+            else if (undo && c == "description" || !undo && c.StartsWith("description ")) Put(i, "description", undo ? null : c, Order);
+            else if (c == "stp edged-port enable" && !undo || c == "stp edged-port" && undo) Put(i, "stp edged-port", undo ? null : c, Order);
+            else if (Regex.IsMatch(c, undo ? "^port link-type$" : "^port link-type (access|trunk|hybrid)$"))
+            {
+                string next = undo ? "" : w[2];
+                if (next == type) return true;
+                if (i.Lines.Exists(delegate(string l) { return l.StartsWith("port ") && !l.StartsWith("port link-type") || l.StartsWith("undo port "); })) { Say("Error: Please renew the default configurations."); return false; }
+                Put(i, "port link-type", undo ? null : c, Order);
+            }
+            else if (Regex.IsMatch(c, undo ? "^port default vlan$" : @"^port default vlan \d+$"))
+            {
+                if (type != "access") { Say("Error: The port link-type is not access."); return false; }
+                int v = undo ? 1 : Vlan(w[3]);
+                if (!St.Vlans.ContainsKey(v)) { Say("Error: The VLAN does not exist."); return false; }
+                Put(i, "port default vlan", v == 1 ? null : "port default vlan " + v, Order);
+            }
+            else if (Regex.IsMatch(c, undo ? "^port trunk pvid vlan$" : @"^port trunk pvid vlan \d+$"))
+            {
+                if (type != "trunk") { Say("Error: The port link-type is not trunk."); return false; }
+                Put(i, "port trunk pvid", undo || w[4] == "1" ? null : c, Order);
+            }
+            else if (Regex.IsMatch(c, @"^port trunk allow-pass vlan (all|\d+( to \d+)?( \d+( to \d+)?)*)$"))
+            {
+                if (type != "trunk") { Say("Error: The port link-type is not trunk."); return false; }
+                string list = c.Substring(27);
+                if (Regex.Matches(list.Replace(" to ", "-"), @"\S+").Count > 10) { Say("Error: Too many parameters found at '^' position."); return false; }
+                SortedSet<int> now = Allowed(i), delta = Set(list == "all" ? "1-4094" : List(list));
+                if (undo) now.ExceptWith(delta); else now.UnionWith(delta);
+                Put(i, "undo port trunk allow-pass vlan", now.Contains(1) ? null : "undo port trunk allow-pass vlan 1", Order);
+                now.Remove(1);
+                Put(i, "port trunk allow-pass vlan", now.Count == 0 ? null : "port trunk allow-pass vlan " + Text(now, " to ", " "), Order);
+            }
+            else return Bad(text, 0);
+            return true;
+        }
+
+        private static string Shorter(DemoIf i)
+        {
+            return Long(i).Replace("XGigabitEthernet", "XGE").Replace("GigabitEthernet", "GE");
+        }
+
+        private void Display(string[] w, string t)
+        {
+            List<string> o = new List<string>();
+            if (t == "display version") o.AddRange(new[] { "Huawei Versatile Routing Platform Software", "VRP (R) software, Version 5.170 (S5735 " + St.Version + ")", "Copyright (C) 2000-2021 HUAWEI TECH Co., Ltd.", "HUAWEI " + St.Model + " Routing Switch uptime is 12 weeks, 3 days, 4 hours, 18 minutes", "Simulated by Switchsmith" });
+            else if (t == "display interface description" || t == "display interface brief")
+            {
+                bool brief = w[2] == "brief";
+                o.AddRange(new[] { "PHY: Physical", "*down: administratively down", "(l): loopback", "(s): spoofing", "(b): BFD down", "(e): ETHOAM down" });
+                o.Add(brief ? "Interface                   PHY   Protocol  InUti OutUti   inErrors  outErrors" : "Interface                     PHY     Protocol Description");
+                foreach (DemoIf i in St.Ifs)
+                {
+                    string phy = i.Lines.Contains("shutdown") ? "*down" : i.Link ? "up" : "down", line = phy == "up" ? "up" : "down";
+                    o.Add(brief ? Long(i).PadRight(28) + phy.PadRight(6) + line.PadRight(8) + "     0%     0%          0          0" : (Shorter(i).PadRight(30) + phy.PadRight(8) + line.PadRight(9) + Get(i, "description")).TrimEnd());
+                }
+                o.Add(brief ? "NULL0                       up    up(s)        0%     0%          0          0" : "NULL0                         up      up(s)");
+                o.Add(brief ? "Vlanif1                     up    up           --     --          0          0" : "Vlanif1                       up      up");
+            }
+            else if (t == "display port vlan")
+            {
+                o.AddRange(new[] { "Port                        Link Type    PVID  Trunk VLAN List", new string('-', 79) });
+                foreach (DemoIf i in St.Ifs)
+                {
+                    string type = Get(i, "port link-type"), v = Get(i, "port default vlan");
+                    o.Add(Long(i).PadRight(28) + (type.Length > 0 ? type : "auto").PadRight(13) + (v.Length > 0 ? v : "1").PadRight(6) + (type == "trunk" ? Text(Allowed(i), "-", " ") : type.Length == 0 ? "1-4094" : "-"));
+                }
+            }
+            else if (t == "display vlan")
+            {
+                o.AddRange(new[] { "The total number of vlans is : " + St.Vlans.Count, new string('-', 80), "VID  Type    Ports", new string('-', 80) });
+                foreach (int v in St.Vlans.Keys) o.Add(("" + v).PadRight(5) + "common");
+            }
+            else if (t == "display current-configuration")
+            {
+                o.AddRange(new[] { "!Software Version " + St.Version, "#", "sysname " + St.Hostname, "#", "vlan batch " + Text(new SortedSet<int>(new List<int>(St.Vlans.Keys).FindAll(delegate(int v) { return v > 1; })), " to ", " "), "#" });
+                foreach (KeyValuePair<int, string> v in St.Vlans) if (v.Key > 1 && v.Value.Length > 0) o.AddRange(new[] { "vlan " + v.Key, " name " + v.Value });
+                o.AddRange(new[] { "#", "interface Vlanif1", " ip address 10.0.1.2 255.255.255.0", "#", "interface MEth0/0/1", "#" });
+                foreach (DemoIf i in St.Ifs) Port(o, i);
+                o.AddRange(new[] { "interface NULL0", "#", "user-interface con 0", " authentication-mode aaa", "#", "return" });
+            }
+            else if (t.StartsWith("display current-configuration interface ") && w.Length == 4 && Named(w[3]) != null) { o.Add("#"); Port(o, Named(w[3])); o.Add("return"); }
+            else { Bad(t, 8); return; }
+            Print(o);
+        }
+
+        private static void Port(List<string> o, DemoIf i)
+        {
+            o.Add("interface " + Long(i));
+            foreach (string l in i.Lines) o.Add(" " + l);
+            o.Add("#");
+        }
+    }
+
+    internal sealed class JuniperLab : LabCli
+    {
+        private static readonly Regex[] Known =
+        {
+            new Regex(@"^interfaces (ge|xe|et|mge)-\d+/\d+/\d+ (description (""[^""]*""|\S+)|disable|unit 0 family ethernet-switching( interface-mode (access|trunk)| vlan members \S+)?|unit 0 family inet address \S+)$", RegexOptions.Compiled),
+            new Regex(@"^vlans [A-Za-z][\w\-]* (vlan-id \d+|description (""[^""]*""|\S+))$", RegexOptions.Compiled),
+            new Regex(@"^system (host-name \S+|services ssh)$", RegexOptions.Compiled),
+            new Regex(@"^protocols rstp( interface \S+( edge| no-root-port)?| bpdu-block-on-edge)?$", RegexOptions.Compiled),
+        };
+        private static readonly Regex Single = new Regex(@"^(.* (?:description|interface-mode|vlan-id|host-name)) \S.*$", RegexOptions.Compiled);
+        private bool config;
+        private string path = "";
+        private List<string> draft = new List<string>();
+
+        public override string More { get { return "---(more)---"; } }
+
+        public override string[] Commands
+        {
+            get
+            {
+                if (!config) return new[] { "configure", "configure exclusive", "show interfaces terse", "show interfaces descriptions", "show vlans", "show configuration", "show configuration | display set", "show configuration interfaces <port> | display set", "show version", "file delete <file>", "exit" };
+                return new[] { "set <statement>", "delete <statement>", "edit <path>", "top", "up", "show", "show | display set", "rename vlans <name> to <name>", "commit", "commit and-quit", "rollback 0", "save <file>", "load override <file>", "exit" };
+            }
+        }
+
+        public override string Prompt
+        {
+            get { return "\r\n{master:0}" + (config ? "[edit" + (path.Length > 0 ? " " + path : "") + "]" : "") + "\r\nadmin@" + St.Hostname + (config ? "# " : "> "); }
+        }
+
+        public override void Leave() { }
+
+        private static List<string> Lines(DemoState s)
+        {
+            List<string> o = new List<string> { "system host-name " + s.Hostname };
+            foreach (string l in s.Extra) if (l.StartsWith("system ")) o.Add(l);
+            foreach (DemoIf i in s.Ifs) foreach (string l in i.Lines) o.Add("interfaces " + i.Name + " " + l.Substring(4));
+            foreach (string l in s.Extra) if (l.StartsWith("protocols ")) o.Add(l);
+            foreach (KeyValuePair<int, string> v in s.Vlans) o.Add("vlans " + v.Value + " vlan-id " + v.Key);
+            foreach (string l in s.Extra) if (l.StartsWith("vlans ")) o.Add(l);
+            return o;
+        }
+
+        private static bool Under(string line, string start) { return start.Length == 0 || line == start || line.StartsWith(start + " "); }
+        private string Full(string rest) { return path.Length > 0 ? path + " " + rest : rest; }
+
+        public override void Run(string text)
+        {
+            string t = Regex.Replace(text.Trim(), @"\s+", " ");
+            if (config) Config(t); else Operate(t);
+        }
+
+        private bool Known1(string line) { return Array.Exists(Known, delegate(Regex r) { return r.IsMatch(line); }); }
+
+        private void Syntax(string t, bool command)
+        {
+            Say(new string(' ', ("admin@" + St.Hostname + "> ").Length) + "^", command ? "unknown command." : "syntax error.");
+        }
+
+        private void Operate(string t)
+        {
+            Match m;
+            if (t == "configure" || t == "configure exclusive" || t == "configure private")
+            {
+                if (t.EndsWith("exclusive")) Say("warning: uncommitted changes will be discarded on exit");
+                Say("Entering configuration mode");
+                draft = Lines(St);
+                path = "";
+                config = true;
+            }
+            else if (t == "exit" || t == "quit") Quit();
+            else if (t == "set cli screen-length 0") { PageLength = 0; Say("Screen length set to 0"); }
+            else if ((m = Regex.Match(t, @"^set cli screen-width (\d+)$")).Success) Say("Screen width set to " + m.Groups[1].Value);
+            else if (t == "set cli complete-on-space off") Say("Disabling complete-on-space");
+            else if ((m = Regex.Match(t, @"^file delete (\S+)$")).Success) { if (!Remove(m.Groups[1].Value)) Say("rm: " + m.Groups[1].Value + ": No such file or directory"); }
+            else if (t == "show version") Print(new List<string> { "fpc0:", new string('-', 74), "Hostname: " + St.Hostname, "Model: " + St.Model.ToLowerInvariant(), "Junos: " + St.Version, "JUNOS OS Kernel 64-bit", "Simulated by Switchsmith" });
+            else if (t == "show interfaces terse")
+            {
+                List<string> o = new List<string> { "Interface               Admin Link Proto    Local                 Remote" };
+                foreach (DemoIf i in St.Ifs)
+                {
+                    bool off = i.Lines.Contains("set disable"), up = i.Link && !off;
+                    o.Add(i.Name.PadRight(24) + (off ? "down " : "up   ") + " " + (up ? "up" : "down"));
+                    if (i.Lines.Exists(delegate(string l) { return l.StartsWith("set unit 0"); })) o.Add((i.Name + ".0").PadRight(24) + "up    " + (up ? "up  " : "down") + " eth-switch");
+                }
+                o.AddRange(new[] { "irb                     up    up", "me0                     up    down", "vme                     up    down" });
+                Print(o);
+            }
+            else if (t == "show interfaces descriptions")
+            {
+                List<string> o = new List<string> { "Interface       Admin Link Description" };
+                foreach (DemoIf i in St.Ifs) { string d = Get(i, "set description"); if (d.Length > 0) o.Add(i.Name.PadRight(16) + (i.Lines.Contains("set disable") ? "down " : "up   ") + " " + (i.Link ? "up  " : "down") + " " + d.Trim('"')); }
+                Print(o);
+            }
+            else if (t == "show vlans")
+            {
+                List<string> o = new List<string> { "", "Routing instance        VLAN name             Tag          Interfaces" };
+                foreach (KeyValuePair<int, string> v in St.Vlans) o.Add("default-switch          " + v.Value.PadRight(22) + v.Key);
+                Print(o);
+            }
+            else if (t == "show configuration" || t.StartsWith("show configuration ")) Show(Lines(St), t.Substring(18), "", St);
+            else Syntax(t, !t.StartsWith("show ") && !t.StartsWith("set "));
+        }
+
+        private void Show(List<string> lines, string rest, string under, DemoState whole)
+        {
+            string[] pipes = rest.Split('|');
+            string where = pipes[0].Trim();
+            if (under.Length > 0) where = (under + " " + where).Trim();
+            List<string> got = lines.FindAll(delegate(string l) { return Under(l, where); });
+            string pipe = pipes.Length > 1 ? pipes[1].Trim() : "";
+            Match save = Regex.Match(pipe, @"^save (\S+)$");
+            if (pipes.Length > 2 || pipe.Length > 0 && pipe != "display set" && !save.Success) { Syntax(rest, false); return; }
+            if (save.Success) { Store(save.Groups[1].Value, whole); Say("Wrote " + got.Count + " lines of output to '" + save.Groups[1].Value + "'"); return; }
+            Print(pipe == "display set" ? got.ConvertAll(delegate(string l) { return "set " + l; }) : Tree(got, where));
+        }
+
+        private static List<string> Parts(string line)
+        {
+            List<string> r = new List<string>();
+            MatchCollection w = Regex.Matches(line, @"""[^""]*""|\S+");
+            for (int i = 0; i < w.Count; i++)
+            {
+                string v = w[i].Value;
+                bool pair = v == "unit" || v == "family" || v == "interface" || i == w.Count - 2;
+                if (pair && i + 1 < w.Count) v += " " + w[++i].Value;
+                r.Add(v);
+            }
+            return r;
+        }
+
+        private static List<string> Tree(List<string> lines, string under)
+        {
+            List<string> o = new List<string>(), open = new List<string>();
+            foreach (string l in lines)
+            {
+                string rest = l.Length > under.Length ? l.Substring(under.Length).Trim() : "";
+                if (rest.Length == 0) continue;
+                List<string> parts = Parts(rest);
+                int same = 0;
+                while (same < open.Count && same < parts.Count - 1 && open[same] == parts[same]) same++;
+                while (open.Count > same) { open.RemoveAt(open.Count - 1); o.Add(new string(' ', open.Count * 4) + "}"); }
+                while (open.Count < parts.Count - 1) { o.Add(new string(' ', open.Count * 4) + parts[open.Count] + " {"); open.Add(parts[open.Count]); }
+                o.Add(new string(' ', open.Count * 4) + parts[parts.Count - 1] + ";");
+            }
+            while (open.Count > 0) { open.RemoveAt(open.Count - 1); o.Add(new string(' ', open.Count * 4) + "}"); }
+            return o;
+        }
+
+        private void Config(string t)
+        {
+            Match m;
+            if (t == "top") path = "";
+            else if (t == "up") path = path.Contains(" ") ? path.Substring(0, path.LastIndexOf(' ')) : "";
+            else if ((m = Regex.Match(t, @"^edit ((interfaces|vlans|protocols|system)( \S.*)?)$")).Success && path.Length == 0) path = m.Groups[1].Value;
+            else if (t == "exit configuration-mode" || t == "exit" && path.Length == 0 || t == "quit" && path.Length == 0)
+            {
+                if (string.Join("\n", draft.ToArray()) == string.Join("\n", Lines(St).ToArray())) { Close(); return; }
+                Out("The configuration has been changed but not committed\r\nDiscard uncommitted changes? [yes,no] (yes) ");
+                Answer = delegate(string a) { if (!a.Trim().StartsWith("n")) Close(); };
+            }
+            else if (t == "exit" || t == "quit") path = "";
+            else if (t.StartsWith("set ")) Set1(Full(t.Substring(4)), t);
+            else if (t.StartsWith("delete ") || t == "delete" && path.Length > 0)
+            {
+                string what = t == "delete" ? path : Full(t.Substring(7));
+                if (draft.RemoveAll(delegate(string l) { return Under(l, what); }) == 0) Say("warning: statement not found");
+            }
+            else if ((m = Regex.Match(t, @"^rename vlans (\S+) to (\S+)$")).Success && path.Length == 0)
+            {
+                string from = "vlans " + m.Groups[1].Value + " ";
+                if (!draft.Exists(delegate(string l) { return l.StartsWith(from); })) Say("error: statement not found");
+                for (int i = 0; i < draft.Count; i++) if (draft[i].StartsWith(from)) draft[i] = "vlans " + m.Groups[2].Value + " " + draft[i].Substring(from.Length);
+            }
+            else if (t == "rollback" || t == "rollback 0") { draft = Lines(St); Say("load complete"); }
+            else if (t == "commit" || t == "commit and-quit" || t == "commit check") Commit(t);
+            else if ((m = Regex.Match(t, @"^load override (\S+)$")).Success)
+            {
+                DemoState s = Load(m.Groups[1].Value);
+                if (s == null) Say("error: cannot open " + m.Groups[1].Value + ": No such file or directory");
+                else { draft = Lines(s); Say("load complete"); }
+            }
+            else if (t == "show" || t.StartsWith("show ")) Show(draft, t.Substring(4), path, St);
+            else Syntax(t, true);
+        }
+
+        private void Close()
+        {
+            config = false;
+            path = "";
+            Say("Exiting configuration mode");
+        }
+
+        private void Set1(string line, string t)
+        {
+            Match list = Regex.Match(line, @"^(.* vlan members) \[ (.+) \]$");
+            if (list.Success)
+            {
+                foreach (string v in Words(list.Groups[2].Value)) Set1(list.Groups[1].Value + " " + v, t);
+                return;
+            }
+            if (!Known1(line)) { Syntax(t, false); return; }
+            Match one = Single.Match(line);
+            int at = -1;
+            if (one.Success)
+            {
+                at = draft.FindIndex(delegate(string l) { return l.StartsWith(one.Groups[1].Value + " "); });
+                if (at >= 0) draft.RemoveAt(at);
+                Match quoted = Regex.Match(line, @"^(.* description) ""([^""\s;]+)""$");
+                if (quoted.Success) line = quoted.Groups[1].Value + " " + quoted.Groups[2].Value;
+            }
+            if (draft.Contains(line)) return;
+            if (at >= 0) draft.Insert(at, line); else draft.Add(line);
+        }
+
+        private string Refusal()
+        {
+            Dictionary<string, string> ids = new Dictionary<string, string>();
+            foreach (string l in draft)
+            {
+                Match v = Regex.Match(l, @"^vlans (\S+) vlan-id (\d+)$");
+                if (!v.Success) continue;
+                if (ids.ContainsValue(v.Groups[2].Value)) return "[edit vlans " + v.Groups[1].Value + "]\r\n  'vlan-id'\r\n    vlan-id " + v.Groups[2].Value + " is used by another VLAN";
+                ids[v.Groups[1].Value] = v.Groups[2].Value;
+            }
+            Dictionary<string, int> members = new Dictionary<string, int>();
+            foreach (string l in draft)
+            {
+                Match v = Regex.Match(l, @"^(interfaces \S+) unit 0 family ethernet-switching vlan members (\S+)$");
+                if (!v.Success) continue;
+                string p = v.Groups[1].Value, name = v.Groups[2].Value, head = "[edit " + p + " unit 0 family]\r\n  'ethernet-switching'\r\n    ";
+                if (!ids.ContainsKey(name) && name != "all" && !Regex.IsMatch(name, @"^\d+-\d+$") && !ids.ContainsValue(name)) return head + "VLAN " + name + " is not defined";
+                int n;
+                members.TryGetValue(p, out n);
+                members[p] = n + 1;
+                if (!draft.Contains(p + " unit 0 family ethernet-switching interface-mode trunk") && (n > 0 || name == "all" || name.Contains("-"))) return head + "Access interface can be part of only one VLAN";
+            }
+            return null;
+        }
+
+        private void Commit(string t)
+        {
+            System.Threading.Thread.Sleep(150);
+            string why = Refusal();
+            if (why != null) { Say(why, "error: commit failed: (statements constraint check failed)"); return; }
+            if (t == "commit check") { Say("configuration check succeeds"); return; }
+            DemoState next = St.Clone();
+            next.Extra.Clear();
+            next.Vlans.Clear();
+            foreach (DemoIf i in next.Ifs) i.Lines.Clear();
+            foreach (string l in draft)
+            {
+                Match m = Regex.Match(l, @"^interfaces (\S+) (.+)$");
+                DemoIf port = m.Success ? next.Find(m.Groups[1].Value) : null;
+                Match v = Regex.Match(l, @"^vlans (\S+) vlan-id (\d+)$");
+                if (port != null) port.Lines.Add("set " + m.Groups[2].Value);
+                else if (v.Success) next.Vlans[int.Parse(v.Groups[2].Value, CultureInfo.InvariantCulture)] = v.Groups[1].Value;
+                else if (l.StartsWith("system host-name ")) next.Hostname = l.Substring(17);
+                else if (!m.Success) next.Extra.Add(l);
+            }
+            Become(next);
+            draft = Lines(St);
+            Save();
+            Say("configuration check succeeds", "commit complete");
+            if (t.EndsWith("and-quit")) Close();
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
+
+namespace Switchsmith
+{
+    internal abstract class TagLab : LabCli
+    {
+        private static readonly string[] Order = { "desc", "off", "untag", "tag" };
+
+        public static void Fill(DemoIf i, bool uplink, bool office, bool off)
+        {
+            if (uplink) i.Lines.AddRange(new[] { "desc Uplink-Core", "tag 2,10,20,30,999" });
+            if (office) i.Lines.AddRange(new[] { "desc Meeting-Room", "untag 10" });
+            if (off) i.Lines.Add("off");
+        }
+
+        protected static string Desc(DemoIf i) { return Get(i, "desc"); }
+        protected static bool IsOff(DemoIf i) { return i.Lines.Contains("off"); }
+        protected static bool Up(DemoIf i) { return i.Link && !IsOff(i); }
+        protected static int Untag(DemoIf i) { string v = Get(i, "untag"); return v.Length == 0 ? 1 : int.Parse(v); }
+        protected static SortedSet<int> Tags(DemoIf i) { return Set(Get(i, "tag")); }
+        protected static void SetDesc(DemoIf i, string text) { Put(i, "desc", text.Length == 0 ? null : "desc " + text, Order); }
+        protected static void SetOff(DemoIf i, bool off) { Put(i, "off", off ? "off" : null, Order); }
+        protected static void SetUntag(DemoIf i, int v) { Put(i, "untag", v == 1 ? null : "untag " + v, Order); }
+        protected static void SetTags(DemoIf i, SortedSet<int> set) { Put(i, "tag", set.Count == 0 ? null : "tag " + Text(set, "-", ","), Order); }
+
+        protected static void Join(DemoIf i, int v, bool tagged, int home)
+        {
+            SortedSet<int> set = Tags(i);
+            if (tagged) { if (Untag(i) == v) SetUntag(i, home); set.Add(v); }
+            else { set.Remove(v); SetUntag(i, v); }
+            SetTags(i, set);
+        }
+
+        protected static bool Quit2(DemoIf i, int v, int home)
+        {
+            SortedSet<int> set = Tags(i);
+            if (Untag(i) == v) { SetUntag(i, home); return true; }
+            if (!set.Remove(v)) return false;
+            SetTags(i, set);
+            return true;
+        }
+
+        protected void Forget(int v, int home)
+        {
+            St.Vlans.Remove(v);
+            foreach (DemoIf i in St.Ifs) Quit2(i, v, home);
+        }
+
+        protected List<DemoIf> Pick(string spec)
+        {
+            List<string> bad = new List<string>();
+            List<DemoIf> r = new List<DemoIf>();
+            foreach (string n in Ports.Expand(spec, bad))
+            {
+                DemoIf i = St.Find(n);
+                if (i == null) return null;
+                r.Add(i);
+            }
+            return bad.Count > 0 || r.Count == 0 ? null : r;
+        }
+
+        protected List<string> Members(int v, bool tagged)
+        {
+            return St.Ifs.FindAll(delegate(DemoIf i) { return tagged ? Tags(i).Contains(v) : Untag(i) == v; }).ConvertAll(delegate(DemoIf i) { return i.Name; });
+        }
+    }
+
+    internal sealed class AleLab : TagLab
+    {
+        private readonly bool old;
+        public AleLab(bool old) { this.old = old; }
+
+        public override string Prompt { get { return St.Hostname + "-> "; } }
+        public override string More { get { return "More? [next screen <sp>, next line <cr>, filter pattern </>, quit <q>]"; } }
+        public override void Leave() { }
+
+        public override string[] Commands
+        {
+            get
+            {
+                if (old) return new[] { "show system", "show interfaces port", "show vlan", "show vlan port", "show configuration snapshot", "vlan <ID> enable name \"<NAME>\"", "no vlan <ID>", "vlan <ID> port default <PORT>", "vlan <ID> 802.1q <PORT>", "vlan <ID> no 802.1q <PORT>", "interfaces <PORT> admin up", "interfaces <PORT> admin down", "interfaces <PORT> alias \"<TEXT>\"", "write memory flash-synchro", "exit" };
+                return new[] { "show system", "show interfaces alias", "show interfaces status", "show vlan", "show vlan members", "show configuration snapshot", "vlan <ID> name \"<NAME>\"", "no vlan <ID>", "vlan <ID> members port <PORT> untagged", "vlan <ID> members port <PORT> tagged", "no vlan <ID> members port <PORT>", "interfaces port <PORT> admin-state enable", "interfaces port <PORT> admin-state disable", "interfaces port <PORT> alias \"<TEXT>\"", "write memory flash-synchro", "exit" };
+            }
+        }
+
+        private void Bad(string word) { Say("ERROR: Invalid entry: \"" + word + "\"", ""); }
+
+        public override void Run(string text)
+        {
+            string[] w = Words(text);
+            string t = string.Join(" ", w);
+            if (w[0].StartsWith("!")) return;
+            if (w[0] == "show") { Show(t, w); return; }
+            if (t == "exit") { Quit(); return; }
+            if (t == "write memory" || t == "write memory flash-synchro")
+            {
+                System.Threading.Thread.Sleep(200);
+                Save();
+                Say("File /flash/working/" + (old ? "boot.cfg" : "vcboot.cfg") + " replaced.", "");
+                return;
+            }
+            Match m = Regex.Match(t, "^session prompt default \"?([^\"\\s]+?)(?:->)?\"?$");
+            if (m.Success) { St.Hostname = m.Groups[1].Value; return; }
+            m = Regex.Match(t, old ? "^interfaces (\\S+) (admin|alias) (.+)$" : "^interfaces port (\\S+) (admin-state|alias) (.+)$");
+            if (m.Success)
+            {
+                List<DemoIf> on = Pick(m.Groups[1].Value);
+                string v = m.Groups[3].Value;
+                if (on == null) { Bad(m.Groups[1].Value); return; }
+                if (m.Groups[2].Value == "alias")
+                {
+                    if (!Regex.IsMatch(v, "^(\"[^\"]*\"|[^\\s\"]+)$")) { Bad(Words(v)[1]); return; }
+                    foreach (DemoIf i in on) SetDesc(i, v.Trim('"'));
+                }
+                else if (v == (old ? "up" : "enable") || v == (old ? "down" : "disable")) foreach (DemoIf i in on) SetOff(i, v == "down" || v == "disable");
+                else Bad(v);
+                return;
+            }
+            m = Regex.Match(t, old ? "^vlan (\\d+) (no )?(port default|802\\.1q) (\\S+)(?: \"[^\"]*\")?$" : "^(no )?vlan (\\d+) members port (\\S+)(?: (tagged|untagged))?$");
+            if (m.Success)
+            {
+                string id = m.Groups[old ? 1 : 2].Value, spec = m.Groups[old ? 4 : 3].Value, kind = old ? m.Groups[3].Value : m.Groups[4].Value;
+                bool no = m.Groups[old ? 2 : 1].Success;
+                List<DemoIf> on = Pick(spec);
+                int v = Vlan(id);
+                if (on == null) { Bad(spec); return; }
+                if (!St.Vlans.ContainsKey(v)) { Say("ERROR: VLAN " + id + " does not exist", ""); return; }
+                if (!old && !no && kind.Length == 0) { Bad("port"); return; }
+                foreach (DemoIf i in on)
+                    if (!no) Join(i, v, kind == "tagged" || kind == "802.1q", 1);
+                    else if (!Quit2(i, v, 1)) { Say("ERROR: Port " + i.Name + " is not a member of VLAN " + id, ""); return; }
+                return;
+            }
+            m = Regex.Match(t, old ? "^vlan ([\\d\\-]+)(?: (enable|disable))?(?: name \"?([^\"]+)\"?)?$" : "^vlan ([\\d\\-]+)(?: admin-state (enable|disable))?(?: name \"?([^\"]+)\"?)?$");
+            if (m.Success)
+            {
+                foreach (int v in Set(m.Groups[1].Value))
+                    if (m.Groups[3].Success || !St.Vlans.ContainsKey(v)) St.Vlans[v] = m.Groups[3].Success ? m.Groups[3].Value : "VLAN " + v;
+                return;
+            }
+            m = Regex.Match(t, "^no vlan (\\d+)$");
+            if (m.Success && Vlan(m.Groups[1].Value) > 1 && St.Vlans.ContainsKey(Vlan(m.Groups[1].Value))) { Forget(Vlan(m.Groups[1].Value), 1); return; }
+            Bad(w[0]);
+        }
+
+        private void Show(string t, string[] w)
+        {
+            List<string> o = new List<string>();
+            if (t == "show system")
+                o.AddRange(new[] { "System:", "  Description:  Alcatel-Lucent" + (old ? "" : " Enterprise") + " " + DemoSwitch.RealModel(St.Model) + " " + St.Version + " GA, January 15, 2024.,", "  Object ID:    1.3.6.1.4.1.6486.801.1.1.2.1.17.1.1,", "  Up Time:      84 days 3 hours 12 minutes and 40 seconds,", "  Name:         " + St.Hostname + ",", "Simulated by Switchsmith" });
+            else if (!old && t == "show interfaces alias")
+            {
+                o.AddRange(new[] { "Legends: WTR - Wait To Restore", "         WTS - Wait To Shutdown", " Chas/", " Slot/    Admin     Link    WTR   WTS   Alias", " Port     Status   Status  (sec) (msec)", "---------+---------+-------+-----+------+-----------------------------------" });
+                foreach (DemoIf i in St.Ifs) o.Add("  " + i.Name.PadRight(10) + (IsOff(i) ? "disable" : "enable").PadRight(9) + (Up(i) ? "up" : "down").PadRight(8) + "0     0      \"" + Desc(i) + "\"");
+            }
+            else if (!old && t == "show interfaces status")
+            {
+                o.AddRange(new[] { " Chas/                   DETECTED-VALUES            CONFIGURED-VALUES", " Slot/  Admin Auto Speed   Duplex Pause FEC Speed   Duplex Pause FEC Link", " Port  Status Nego (Mbps)                  (Mbps)                   Trap", "------+------+----+--------+------+-----+---+--------+------+-----+---+-----" });
+                foreach (DemoIf i in St.Ifs) o.Add(" " + i.Name.PadRight(8) + (IsOff(i) ? "dis" : "en") + "    en   " + (Up(i) ? "1000     Full" : "-        -   ") + "   -     DIS Auto     Auto   -     DIS dis");
+            }
+            else if (old && t == "show interfaces port")
+            {
+                o.AddRange(new[] { "Legends: WTR - Wait To Restore", "         #   - WTR Timer is Running & Port is in wait-to-restore state", "         *   - Permanent Shutdown", " Slot/    Admin     Link    Violations  Recovery   Recovery   WTR   Alias", " Port     Status   Status               Time       Max        (sec)", "---------+---------+-------+-----------+----------+----------+-----+---------" });
+                foreach (DemoIf i in St.Ifs) o.Add("  " + i.Name.PadRight(9) + (IsOff(i) ? "disable" : "enable").PadRight(9) + (Up(i) ? "up" : "down").PadRight(9) + "none        300        10         0   \"" + Desc(i) + "\"");
+            }
+            else if (t == "show vlan")
+            {
+                o.AddRange(new[] { " vlan    type   admin   oper    ip    mtu          name", "------+-------+-------+------+------+------+------------------" });
+                foreach (KeyValuePair<int, string> v in St.Vlans) o.Add(("" + v.Key).PadRight(8) + "std       Ena     Ena   Dis    1500    " + v.Value);
+            }
+            else if (t == (old ? "show vlan port" : "show vlan members"))
+            {
+                o.AddRange(new[] { "  vlan      port         type         status", "--------+------------+------------+--------------" });
+                foreach (int v in St.Vlans.Keys)
+                    foreach (DemoIf i in St.Ifs)
+                        if (Untag(i) == v || Tags(i).Contains(v)) o.Add(("     " + v).PadRight(10) + i.Name.PadRight(13) + (Untag(i) == v ? "default" : "qtagged").PadRight(13) + (Up(i) ? "forwarding" : "inactive"));
+            }
+            else if (t == "show configuration snapshot" || t == "show configuration snapshot all") Config(o);
+            else { Bad(w[w.Length - 1]); return; }
+            Print(o);
+        }
+
+        private void Config(List<string> o)
+        {
+            string port = old ? "" : "port ";
+            o.AddRange(new[] { old ? "! Chassis :" : "! Chassis:", "system name \"" + St.Hostname + "\"", "", old ? "! VLAN :" : "! Interface:" });
+            if (old) Vlans(o);
+            if (old) o.AddRange(new[] { "! 802.1Q :" });
+            foreach (DemoIf i in St.Ifs)
+            {
+                if (old) foreach (int v in Tags(i)) o.Add("vlan " + v + " 802.1q " + i.Name + " \"TAG PORT " + i.Name + " VLAN " + v + "\"");
+            }
+            if (old) o.Add("! Interface :");
+            foreach (DemoIf i in St.Ifs)
+            {
+                if (IsOff(i)) o.Add("interfaces " + port + i.Name + (old ? " admin down" : " admin-state disable"));
+                if (Desc(i).Length > 0) o.Add("interfaces " + port + i.Name + " alias \"" + Desc(i) + "\"");
+            }
+            if (old) { o.AddRange(new[] { "! IP :", "ip service all" }); return; }
+            o.Add("! VLAN:");
+            Vlans(o);
+            foreach (int v in St.Vlans.Keys)
+            {
+                foreach (string s in Ports.Segments(Members(v, true), false)) o.Add("vlan " + v + " members port " + s + " tagged");
+            }
+            o.AddRange(new[] { "! Spanning Tree:", "spantree vlan 1 admin-state enable" });
+        }
+
+        private void Vlans(List<string> o)
+        {
+            foreach (KeyValuePair<int, string> v in St.Vlans)
+            {
+                if (old) o.Add("vlan " + v.Key + " enable name \"" + v.Value + "\"");
+                else { o.Add("vlan " + v.Key + " admin-state enable"); if (v.Key > 1) o.Add("vlan " + v.Key + " name \"" + v.Value + "\""); }
+                if (v.Key == 1) continue;
+                foreach (string s in Ports.Segments(Members(v.Key, false), false)) o.Add(old ? "vlan " + v.Key + " port default " + s : "vlan " + v.Key + " members port " + s + " untagged");
+            }
+        }
+    }
+
+    internal sealed class ExosLab : TagLab
+    {
+        private int count = 1;
+        private bool dirty;
+
+        public override string Prompt { get { return (dirty ? "* " : "") + St.Hostname + "." + count + " # "; } }
+        public override string More { get { return "Press <SPACE> to continue or <Q> to quit:"; } }
+        public override void Leave() { }
+
+        public override string[] Commands
+        {
+            get { return new[] { "show switch", "show version", "show ports information", "show vlan", "show configuration", "create vlan \"<NAME>\" tag <ID>", "delete vlan <NAME>", "configure vlan <NAME> tag <ID>", "configure vlan <NAME> add ports <PORT> untagged", "configure vlan <NAME> add ports <PORT> tagged", "configure vlan <NAME> delete ports <PORT>", "configure ports <PORT> description-string \"<TEXT>\"", "unconfigure ports <PORT> description-string", "enable ports <PORT>", "disable ports <PORT>", "configure snmp sysname \"<NAME>\"", "save configuration", "disable clipaging", "logout" }; }
+        }
+
+        private void Bad(string word) { Say("%% Invalid input detected at '^' marker. (" + word + ")"); }
+
+        private int Find(string name)
+        {
+            foreach (KeyValuePair<int, string> v in St.Vlans) if (string.Equals(v.Value, name, StringComparison.OrdinalIgnoreCase)) return v.Key;
+            int id = Vlan(name);
+            return St.Vlans.ContainsKey(id) ? id : 0;
+        }
+
+        private string Title(int v) { return v == 1 ? "Default" : St.Vlans[v]; }
+
+        public override void Run(string text)
+        {
+            string t = string.Join(" ", Words(text));
+            if (t.StartsWith("#")) return;
+            count++;
+            if (t.StartsWith("show ")) { Show(t); return; }
+            if (t == "disable clipaging") { PageLength = 0; return; }
+            if (t == "enable clipaging") { PageLength = 24; return; }
+            if (t == "logout" || t == "exit" || t == "quit") { Quit(); return; }
+            if (t == "save configuration" || t == "save configuration primary")
+            {
+                Out("The configuration file primary.cfg already exists.\r\nDo you want to save configuration to primary.cfg and overwrite it? (y/N) ");
+                Answer = delegate(string a)
+                {
+                    if (!a.Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase)) { Say("Save configuration cancelled."); return; }
+                    Save();
+                    dirty = false;
+                    Say("Saving configuration on master ....... done!", "Configuration saved to primary.cfg successfully.");
+                };
+                return;
+            }
+            Match m = Regex.Match(t, "^(enable|disable) ports? (\\S+)$");
+            if (m.Success)
+            {
+                List<DemoIf> on = Pick(m.Groups[2].Value);
+                if (on == null) { Bad(m.Groups[2].Value); return; }
+                foreach (DemoIf i in on) SetOff(i, m.Groups[1].Value == "disable");
+                dirty = true;
+                return;
+            }
+            m = Regex.Match(t, "^(?:configure ports (\\S+) description-string (\"[^\"]*\"|[^\\s\"]+)|unconfigure ports (\\S+) description-string)$");
+            if (m.Success)
+            {
+                List<DemoIf> on = Pick(m.Groups[1].Value + m.Groups[3].Value);
+                if (on == null) { Bad("ports"); return; }
+                foreach (DemoIf i in on) SetDesc(i, m.Groups[2].Value.Trim('"'));
+                dirty = true;
+                return;
+            }
+            m = Regex.Match(t, "^create vlan \"?([^\"\\s]+)\"?(?: tag (\\d+))?$");
+            if (m.Success)
+            {
+                string name = m.Groups[1].Value;
+                if (Find(name) > 0) { Say("Error: VLAN " + name + " already exists."); return; }
+                int id = m.Groups[2].Success ? Vlan(m.Groups[2].Value) : 4094;
+                while (!m.Groups[2].Success && St.Vlans.ContainsKey(id)) id--;
+                St.Vlans[id] = name;
+                dirty = true;
+                return;
+            }
+            m = Regex.Match(t, "^configure vlan \"?([^\"\\s]+)\"? tag (\\d+)$");
+            if (m.Success)
+            {
+                int now = Find(m.Groups[1].Value), id = Vlan(m.Groups[2].Value);
+                if (now == 0) { Bad(m.Groups[1].Value); return; }
+                if (id == now) return;
+                if (id == 0 || St.Vlans.ContainsKey(id)) { Say("Error: 802.1Q Tag " + m.Groups[2].Value + " is assigned to VLAN " + (id == 0 ? "" : Title(id)) + "."); return; }
+                string name = St.Vlans[now];
+                St.Vlans.Remove(now);
+                St.Vlans[id] = name;
+                foreach (DemoIf i in St.Ifs)
+                {
+                    bool tagged = Tags(i).Contains(now), un = Untag(i) == now;
+                    if (tagged || un) { Quit2(i, now, 0); Join(i, id, tagged, 0); }
+                }
+                dirty = true;
+                return;
+            }
+            m = Regex.Match(t, "^delete vlan \"?([^\"\\s]+)\"?$");
+            if (m.Success)
+            {
+                int v = Find(m.Groups[1].Value);
+                if (v < 2) { Bad(m.Groups[1].Value); return; }
+                Forget(v, 0);
+                dirty = true;
+                return;
+            }
+            m = Regex.Match(t, "^configure vlan \"?([^\"\\s]+)\"? (add|delete) ports (.+?)(?: (tagged|untagged))?$");
+            if (m.Success)
+            {
+                int v = Find(m.Groups[1].Value);
+                List<DemoIf> on = m.Groups[3].Value == "all" ? St.Ifs : Pick(m.Groups[3].Value.Replace(" ", ""));
+                if (v == 0) { Bad(m.Groups[1].Value); return; }
+                if (on == null) { Bad(m.Groups[3].Value); return; }
+                foreach (DemoIf i in on)
+                {
+                    if (m.Groups[2].Value == "delete") { Quit2(i, v, 0); continue; }
+                    bool tagged = m.Groups[4].Value == "tagged";
+                    if (!tagged && Untag(i) != 0 && Untag(i) != v) { Say("Error: Protocol conflict when adding untagged port " + i.Name + ". Either add this port as tagged or assign another protocol to this VLAN."); return; }
+                    Join(i, v, tagged, 0);
+                }
+                dirty = true;
+                return;
+            }
+            m = Regex.Match(t, "^configure snmp sysname \"?([^\"\\s]+)\"?$");
+            if (m.Success) { St.Hostname = m.Groups[1].Value; dirty = true; return; }
+            Bad(Words(t)[0]);
+        }
+
+        private void Show(string t)
+        {
+            List<string> o = new List<string>();
+            if (t == "show switch") o.AddRange(new[] { "", "SysName:          " + St.Hostname, "SysLocation:", "System MAC:       00:04:96:9C:11:20", "System Type:      " + DemoSwitch.RealModel(St.Model), "", "Current State:    OPERATIONAL", "Image Selected:   primary", "Primary ver:      " + St.Version, "Simulated by Switchsmith" });
+            else if (t == "show version") o.AddRange(new[] { "Switch      : 800612-00-07 1717N-41234 Rev 7 BootROM: 1.0.2.1    IMG: " + St.Version, "", "Image   : ExtremeXOS version " + St.Version + " by release-manager" });
+            else if (t == "show ports information" || t == "show ports information port-number")
+            {
+                o.AddRange(new[] { "Port      Flags               Link      ELSM Link  Num Num  Num   Jumbo QOS     Load", "                              State     /OAM UPS   STP VLAN Proto Size  profile Master", "=====================================================================================" });
+                foreach (DemoIf i in St.Ifs) o.Add(i.Name.PadRight(10) + (IsOff(i) ? "D" : "E") + "m------e--fMB---x-  " + (Up(i) ? "active" : "ready").PadRight(10) + "-/-     0   1    " + (Tags(i).Count + (Untag(i) == 0 ? 0 : 1)) + "    0    9216  none");
+                o.AddRange(new[] { "=====================================================================================", "> indicates Port Display Name truncated past 8 characters", "Flags : a - Load Sharing Algorithm address-based, D - Port Disabled," });
+            }
+            else if (t == "show vlan")
+            {
+                o.AddRange(new[] { "Name            VID  Protocol Addr       Flags                         Proto  Ports  Virtual", "                                                                               Active router", "                                                                               /Total", new string('-', 95) });
+                foreach (int v in St.Vlans.Keys) o.Add(Title(v).PadRight(16) + ("" + v).PadRight(5) + "--------------------------------T------------  ANY    " + St.Ifs.FindAll(delegate(DemoIf i) { return Up(i) && (Untag(i) == v || Tags(i).Contains(v)); }).Count + " /" + (Members(v, false).Count + Members(v, true).Count) + "  VR-Default");
+            }
+            else if (t == "show configuration")
+            {
+                o.AddRange(new[] { "#", "# Module devmgr configuration.", "#", "configure snmp sysName \"" + St.Hostname + "\"", "", "#", "# Module vlan configuration.", "#", "configure vlan default delete ports all" });
+                foreach (int v in St.Vlans.Keys) if (v > 1) o.AddRange(new[] { "create vlan \"" + St.Vlans[v] + "\"", "configure vlan " + St.Vlans[v] + " tag " + v });
+                foreach (DemoIf i in St.Ifs) if (IsOff(i)) o.Add("disable port " + i.Name);
+                foreach (DemoIf i in St.Ifs) if (Desc(i).Length > 0) o.Add("configure ports " + i.Name + " description-string \"" + Desc(i) + "\"");
+                foreach (int v in St.Vlans.Keys)
+                {
+                    List<string> tagged = Members(v, true), plain = Members(v, false);
+                    if (tagged.Count > 0) o.Add("configure vlan " + Title(v) + " add ports " + Ports.Compact(tagged) + " tagged");
+                    if (plain.Count > 0) o.Add("configure vlan " + Title(v) + " add ports " + Ports.Compact(plain) + " untagged");
+                }
+                o.AddRange(new[] { "", "#", "# Module fdb configuration.", "#" });
+            }
+            else { Bad(t.Substring(5)); return; }
+            Print(o);
+        }
+    }
+
+    internal sealed class ProcurveLab : TagLab
+    {
+        private string mode = "exec", label = "";
+        private int vlan;
+        private List<DemoIf> on = new List<DemoIf>();
+
+        public override string Prompt { get { return St.Hostname + (mode == "exec" ? "# " : mode == "config" ? "(config)# " : mode == "vlan" ? "(vlan-" + vlan + ")# " : "(eth-" + label + ")# "); } }
+        public override string More { get { return "-- MORE --, next page: Space, next line: Enter, quit: Control-C"; } }
+        public override void Leave() { mode = "exec"; }
+
+        public override string[] Commands
+        {
+            get
+            {
+                if (mode == "exec") return new[] { "configure terminal", "show interfaces brief", "show running-config", "show vlans", "show version", "write memory", "no page", "exit" };
+                if (mode == "config") return new[] { "hostname \"<NAME>\"", "vlan <ID>", "no vlan <ID>", "interface <PORT>", "interface <PORT>-<PORT>", "exit", "end" };
+                if (mode == "vlan") return new[] { "name \"<NAME>\"", "untagged <PORT>", "tagged <PORT>", "no tagged <PORT>", "exit", "end" };
+                return new[] { "name \"<TEXT>\"", "no name", "enable", "disable", "untagged vlan <ID>", "tagged vlan <ID>", "no tagged vlan <ID>", "exit", "end" };
+            }
+        }
+
+        private void Bad(string word) { Say("Invalid input: " + word); }
+
+        public override void Run(string text)
+        {
+            string[] w = Words(text);
+            string t = string.Join(" ", w);
+            if (t.StartsWith(";") || t.StartsWith("!")) return;
+            if (w[0] == "show") { Show(t, w); return; }
+            if (t == "no page") { PageLength = 0; return; }
+            if (t == "page") { PageLength = 24; return; }
+            if (t == "write memory") { System.Threading.Thread.Sleep(200); Save(); return; }
+            if (mode == "exec")
+            {
+                if (t == "configure terminal" || t == "configure") mode = "config";
+                else if (t == "exit") Quit();
+                else Bad(w.Length > 1 ? w[1] : w[0]);
+                return;
+            }
+            if (t == "end") { mode = "exec"; return; }
+            if (t == "exit") { mode = mode == "config" ? "exec" : "config"; return; }
+            if (w[0] == "interface" && w.Length == 2)
+            {
+                List<DemoIf> found = Pick(w[1]);
+                if (found == null) { Say("Module not present for port or invalid port: " + w[1]); return; }
+                on = found;
+                label = w[1];
+                mode = "if";
+                return;
+            }
+            Match m = Regex.Match(t, "^vlan (\\d+)$");
+            if (m.Success && Vlan(w[1]) > 0)
+            {
+                vlan = Vlan(w[1]);
+                if (!St.Vlans.ContainsKey(vlan)) St.Vlans[vlan] = "VLAN" + vlan;
+                mode = "vlan";
+                return;
+            }
+            if (mode == "config")
+            {
+                m = Regex.Match(t, "^hostname \"?([^\"\\s]+)\"?$");
+                if (m.Success) St.Hostname = m.Groups[1].Value;
+                else if (Regex.IsMatch(t, "^no vlan \\d+$") && Vlan(w[2]) > 1) Forget(Vlan(w[2]), 1);
+                else Bad(w[0]);
+                return;
+            }
+            m = Regex.Match(t, "^name (\"[^\"]+\"|[^\\s\"]+)$");
+            if (mode == "vlan")
+            {
+                Match p = Regex.Match(t, "^(no )?(tagged|untagged) (\\S+)$");
+                List<DemoIf> found = p.Success ? Pick(p.Groups[3].Value) : null;
+                if (m.Success) St.Vlans[vlan] = m.Groups[1].Value.Trim('"');
+                else if (found == null) Bad(w[w.Length - 1]);
+                else foreach (DemoIf i in found) if (p.Groups[1].Success) Quit2(i, vlan, 0); else Join(i, vlan, p.Groups[2].Value == "tagged", 0);
+                return;
+            }
+            if (m.Success) foreach (DemoIf i in on) SetDesc(i, m.Groups[1].Value.Trim('"'));
+            else if (t == "no name") foreach (DemoIf i in on) SetDesc(i, "");
+            else if (t == "enable" || t == "disable") foreach (DemoIf i in on) SetOff(i, t == "disable");
+            else
+            {
+                m = Regex.Match(t, "^(no )?(tagged|untagged) vlan ([\\d,\\-]+)$");
+                if (!m.Success) { Bad(w[0]); return; }
+                foreach (int v in Set(m.Groups[3].Value))
+                {
+                    if (!St.Vlans.ContainsKey(v)) { Say("VLAN " + v + " does not exist."); return; }
+                    foreach (DemoIf i in on)
+                    {
+                        bool tagged = m.Groups[2].Value == "tagged";
+                        if (!m.Groups[1].Success) { Join(i, v, tagged, 0); continue; }
+                        if (tagged ? !Tags(i).Contains(v) : Untag(i) != v) { Bad("" + v); return; }
+                        if (Tags(i).Count + (Untag(i) == 0 ? 0 : 1) == 1) { Say("Error: port " + i.Name + " must belong to at least one VLAN."); return; }
+                        Quit2(i, v, 0);
+                    }
+                }
+            }
+        }
+
+        private void Show(string t, string[] w)
+        {
+            List<string> o = new List<string>();
+            string sku = DemoSwitch.RealModel(St.Model);
+            if (t == "show version") o.AddRange(new[] { "Image stamp:    /ws/swbuildm/rel_ajanta_qaoff/code/build/lvm(swbuildm_rel_ajanta_qaoff_rel_ajanta)", "                Oct 12 2023 09:12:11", "                " + St.Version, "                1255", "Boot Image:     Primary", "", "Simulated by Switchsmith" });
+            else if (t == "show interfaces brief")
+            {
+                o.AddRange(new[] { "", " Status and Counters - Port Status", "", "                          | Intrusion                           MDI  Flow Bcast", "  Port         Type       | Alert     Enabled Status Mode       Mode Ctrl Limit", "  ------------ ---------- + --------- ------- ------ ---------- ---- ---- -----" });
+                foreach (DemoIf i in St.Ifs) o.Add("  " + i.Name.PadRight(13) + (i.Name.IndexOf('A') >= 0 ? "10GbE-T" : "100/1000T").PadRight(11) + "| No        " + (IsOff(i) ? "No " : "Yes") + "     " + (Up(i) ? "Up  " : "Down") + "   " + (Up(i) ? "1000FDx" : "1000FDx") + "    MDIX off  0");
+                o.Add("");
+            }
+            else if (t == "show vlans" || t == "show vlan")
+            {
+                o.AddRange(new[] { "", " Status and Counters - VLAN Information", "", "  VLAN ID Name                             | Status     Voice Jumbo", "  ------- -------------------------------- + ---------- ----- -----" });
+                foreach (KeyValuePair<int, string> v in St.Vlans) o.Add("  " + ("" + v.Key).PadRight(8) + (v.Key == 1 ? "DEFAULT_VLAN" : v.Value).PadRight(33) + "| Port-based No    No");
+            }
+            else if (t == "show running-config")
+            {
+                o.AddRange(new[] { "", "Running configuration:", "", "; " + sku + " Configuration Editor; Created on release #" + St.Version, "; Ver #14:01.4f.f8.1d.9b.3f.bf.bb.ef.7c.59.fc.6b.fb.9f.fc.ff.ff.37.ef:91", "hostname \"" + St.Hostname + "\"", "module 1 type " + sku.ToLowerInvariant() });
+                foreach (DemoIf i in St.Ifs)
+                {
+                    if (!IsOff(i) && Desc(i).Length == 0) continue;
+                    o.Add("interface " + i.Name);
+                    if (IsOff(i)) o.Add("   disable");
+                    if (Desc(i).Length > 0) o.Add("   name \"" + Desc(i) + "\"");
+                    o.Add("   exit");
+                }
+                foreach (KeyValuePair<int, string> v in St.Vlans)
+                {
+                    o.AddRange(new[] { "vlan " + v.Key, "   name \"" + (v.Key == 1 ? "DEFAULT_VLAN" : v.Value) + "\"" });
+                    List<string> plain = Members(v.Key, false), tagged = Members(v.Key, true);
+                    if (v.Key == 1)
+                    {
+                        List<string> gone = St.Ifs.FindAll(delegate(DemoIf i) { return Untag(i) != 1; }).ConvertAll(delegate(DemoIf i) { return i.Name; });
+                        if (gone.Count > 0) o.Add("   no untagged " + Ports.Compact(gone).Replace(" ", ""));
+                    }
+                    if (plain.Count > 0) o.Add("   untagged " + Ports.Compact(plain).Replace(" ", ""));
+                    if (tagged.Count > 0) o.Add("   tagged " + Ports.Compact(tagged).Replace(" ", ""));
+                    o.Add(v.Key == 1 ? "   ip address dhcp-bootp" : "   no ip address");
+                    o.Add("   exit");
+                }
+                o.Add("");
+            }
+            else { Bad(w[w.Length - 1]); return; }
+            Print(o);
+        }
+    }
+
+    internal sealed class ComwareLab : LabCli
+    {
+        private static readonly string[] Order = { "description", "port link-type", "undo port trunk permit", "port trunk permit", "port trunk pvid", "port access vlan", "shutdown", "stp" };
+        private string mode = "user", label = "";
+        private int vlan;
+        private List<DemoIf> on = new List<DemoIf>();
+
+        public override string Prompt { get { return mode == "user" ? "<" + St.Hostname + ">" : "[" + St.Hostname + (mode == "system" ? "" : "-" + label) + "]"; } }
+        public override string More { get { return "---- More ----"; } }
+        public override void Leave() { mode = "user"; }
+
+        public override string[] Commands
+        {
+            get
+            {
+                if (mode == "user") return new[] { "system-view", "display interface brief", "display vlan brief", "display current-configuration", "display current-configuration interface <PORT>", "display version", "save", "save force", "screen-length disable", "quit" };
+                if (mode == "system") return new[] { "sysname <NAME>", "vlan <ID>", "undo vlan <ID>", "interface <PORT>", "interface range <PORT> to <PORT>", "quit", "return" };
+                if (mode == "vlan") return new[] { "name <NAME>", "quit", "return" };
+                return new[] { "description <TEXT>", "shutdown", "undo shutdown", "port link-type access", "port link-type trunk", "port access vlan <ID>", "port trunk pvid vlan <ID>", "port trunk permit vlan <LIST>", "stp edged-port", "default", "undo <COMMAND>", "quit", "return" };
+            }
+        }
+
+        private bool Bad() { Say(new string(' ', Prompt.Length) + "^", " % Unrecognized command found at '^' position."); return false; }
+
+        public override void Run(string text)
+        {
+            string[] w = Words(text);
+            string t = string.Join(" ", w);
+            if (w[0] == "display") { Display(t, w); return; }
+            if (t == "save force" || t == "save")
+            {
+                Save();
+                Say("Validating file. Please wait...", "Saved the current configuration to mainboard device successfully.");
+                return;
+            }
+            if (mode == "user")
+            {
+                if (t == "system-view") { Say("System View: return to User View with Ctrl+Z."); mode = "system"; }
+                else if (t == "screen-length disable") PageLength = 0;
+                else if (t == "quit") Quit();
+                else Bad();
+                return;
+            }
+            if (t == "return") { mode = "user"; return; }
+            if (t == "quit") { mode = mode == "system" ? "user" : "system"; return; }
+            if (w[0] == "interface" && (w.Length == 2 && Named(w[1]) != null || w.Length == 5 && w[1] == "range" && w[3] == "to" && Named(w[2]) != null && Named(w[4]) != null))
+            {
+                bool range = w.Length == 5;
+                int a = St.Ifs.IndexOf(Named(w[range ? 2 : 1])), b = range ? St.Ifs.IndexOf(Named(w[4])) : a;
+                if (b < a) { Bad(); return; }
+                on = St.Ifs.GetRange(a, b - a + 1);
+                label = range ? "if-range" : Long(on[0]);
+                mode = "if";
+                return;
+            }
+            if (w[0] == "vlan" && w.Length == 2 && Vlan(w[1]) > 0)
+            {
+                vlan = Vlan(w[1]);
+                if (!St.Vlans.ContainsKey(vlan)) St.Vlans[vlan] = "VLAN " + vlan.ToString("0000");
+                label = "vlan" + vlan;
+                mode = "vlan";
+                return;
+            }
+            if (mode == "system")
+            {
+                if (w[0] == "sysname" && w.Length == 2) St.Hostname = w[1];
+                else if (Regex.IsMatch(t, "^undo vlan \\d+$") && Vlan(w[2]) > 1) St.Vlans.Remove(Vlan(w[2]));
+                else Bad();
+                return;
+            }
+            if (mode == "vlan")
+            {
+                if (w[0] == "name" && w.Length > 1) St.Vlans[vlan] = t.Substring(5);
+                else Bad();
+                return;
+            }
+            if (t == "default")
+            {
+                Out("This command will restore the default settings. Continue? [Y/N]:");
+                Answer = delegate(string a) { if (a.Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase)) foreach (DemoIf i in on) i.Lines.Clear(); };
+                return;
+            }
+            foreach (DemoIf i in on) if (!Apply(i, w, t)) return;
+        }
+
+        private static string Spans(string text) { return Regex.Replace(text.Replace(" to ", "-"), "\\s+", ","); }
+
+        private static SortedSet<int> Allowed(DemoIf i)
+        {
+            string l = Get(i, "port trunk permit vlan");
+            if (l.Length == 0) return Set(i.Lines.Contains("undo port trunk permit vlan 1") ? "" : "1");
+            return Set(l == "all" ? "1-4094" : Spans(l));
+        }
+
+        private bool Apply(DemoIf i, string[] w, string t)
+        {
+            bool undo = w[0] == "undo";
+            string c = undo ? t.Substring(4).Trim() : t;
+            bool trunk = Get(i, "port link-type") == "trunk";
+            if (c == "shutdown") Put(i, "shutdown", undo ? null : c, Order);
+            else if (undo && c == "description" || !undo && c.StartsWith("description ")) Put(i, "description", undo ? null : c, Order);
+            else if (c == "stp edged-port") Put(i, c, undo ? null : c, Order);
+            else if (Regex.IsMatch(c, undo ? "^port link-type$" : "^port link-type (access|trunk)$"))
+            {
+                bool next = !undo && w[2] == "trunk";
+                if (next == trunk) return true;
+                i.Lines.RemoveAll(delegate(string l) { return l.StartsWith("port ") || l.StartsWith("undo port "); });
+                if (next) Put(i, null, c, Order);
+            }
+            else if (Regex.IsMatch(c, undo ? "^port access vlan$" : "^port access vlan \\d+$"))
+            {
+                int v = undo ? 1 : Vlan(w[3]);
+                if (trunk) { Say(" % Wrong port type: the port is not an access port."); return false; }
+                if (!St.Vlans.ContainsKey(v)) { Say(" % The specified VLAN does not exist."); return false; }
+                Put(i, "port access vlan", v == 1 ? null : c, Order);
+            }
+            else if (Regex.IsMatch(c, undo ? "^port trunk pvid vlan$" : "^port trunk pvid vlan \\d+$") && trunk) Put(i, "port trunk pvid", undo || w[4] == "1" ? null : c, Order);
+            else if (Regex.IsMatch(c, "^port trunk permit vlan (all|\\d+( to \\d+)?( \\d+( to \\d+)?)*)$"))
+            {
+                if (!trunk) { Say(" % Wrong port type: the port is not a trunk port."); return false; }
+                string list = c.Substring(23);
+                if (Regex.Matches(list.Replace(" to ", "-"), "\\S+").Count > 10) { Say(" % Too many parameters found at '^' position."); return false; }
+                SortedSet<int> now = Allowed(i), delta = Set(list == "all" ? "1-4094" : Spans(list));
+                if (undo) now.ExceptWith(delta); else now.UnionWith(delta);
+                Put(i, "undo port trunk permit vlan", now.Contains(1) ? null : "undo port trunk permit vlan 1", Order);
+                string all = Text(now, " to ", " ");
+                Put(i, "port trunk permit vlan", now.Count == 0 || all == "1" ? null : "port trunk permit vlan " + (all == "1 to 4094" ? "all" : all), Order);
+            }
+            else return Bad();
+            return true;
+        }
+
+        private static string Short(DemoIf i) { return i.Name.StartsWith("Gi") ? "GE" + i.Name.Substring(2) : i.Name; }
+
+        private void Display(string t, string[] w)
+        {
+            List<string> o = new List<string>();
+            if (t == "display version") o.AddRange(new[] { "HPE Comware Software, Version 7.1.070, Release " + St.Version, "Copyright (c) 2010-2022 Hewlett Packard Enterprise Development LP", "HPE " + DemoSwitch.RealModel(St.Model) + " uptime is 8 weeks, 2 days, 4 hours, 11 minutes", "Simulated by Switchsmith" });
+            else if (t == "display interface brief")
+            {
+                o.AddRange(new[] { "Brief information on interfaces in route mode:", "Link: ADM - administratively down; Stby - standby", "Protocol: (s) - spoofing", "Interface            Link Protocol Primary IP      Description", "NULL0                UP   UP(s)    --", "Vlan1                UP   UP       10.0.0.12", "", "Brief information on interfaces in bridge mode:", "Link: ADM - administratively down; Stby - standby", "Speed: (a) - auto", "Duplex: (a)/A - auto; H - half; F - full", "Type: A - access; T - trunk; H - hybrid", "Interface            Link Speed   Duplex Type PVID Description" });
+                foreach (DemoIf i in St.Ifs)
+                {
+                    bool off = i.Lines.Contains("shutdown"), up = i.Link && !off, trunk = Get(i, "port link-type") == "trunk";
+                    string v = Get(i, trunk ? "port trunk pvid vlan" : "port access vlan");
+                    o.Add((Short(i).PadRight(21) + (off ? "ADM" : up ? "UP" : "DOWN").PadRight(5) + (up ? "1G(a)" : "auto").PadRight(8) + (up ? "F(a)" : "A").PadRight(7) + (trunk ? "T" : "A").PadRight(5) + (v.Length > 0 ? v : "1").PadRight(5) + Get(i, "description")).TrimEnd());
+                }
+            }
+            else if (t == "display vlan brief")
+            {
+                o.AddRange(new[] { "Brief information about all VLANs:", "Supported Minimum VLAN ID: 1", "Supported Maximum VLAN ID: 4094", "Default VLAN ID: 1", "VLAN ID   Name                             Port" });
+                foreach (KeyValuePair<int, string> v in St.Vlans) o.Add(("" + v.Key).PadRight(10) + v.Value);
+            }
+            else if (t == "display current-configuration")
+            {
+                o.AddRange(new[] { "#", " version 7.1.070, Release " + St.Version, "#", " sysname " + St.Hostname, "#", "vlan 1", "#" });
+                foreach (KeyValuePair<int, string> v in St.Vlans) if (v.Key > 1) o.AddRange(new[] { "vlan " + v.Key, " name " + v.Value, "#" });
+                foreach (DemoIf i in St.Ifs) Port(o, i);
+                o.AddRange(new[] { "interface Vlan-interface1", " ip address dhcp-alloc", "#", "return" });
+            }
+            else if (t.StartsWith("display current-configuration interface ") && w.Length == 4 && Named(w[3]) != null) { o.Add("#"); Port(o, Named(w[3])); o.Add("return"); }
+            else { Bad(); return; }
+            Print(o);
+        }
+
+        private static void Port(List<string> o, DemoIf i)
+        {
+            o.Add("interface " + Long(i));
+            foreach (string l in i.Lines) o.Add(" " + l);
+            o.Add("#");
+        }
+    }
+
+    internal sealed class DellLab : LabCli
+    {
+        private static readonly string[] Order = { "description", "shutdown", "switchport mode", "switchport access vlan", "switchport trunk allowed vlan", "spanning-tree" };
+        private string mode = "exec", label = "";
+        private int vlan;
+        private List<DemoIf> on = new List<DemoIf>();
+
+        public override string Prompt { get { return St.Hostname + (mode == "exec" ? "# " : mode == "config" ? "(config)# " : mode == "vlan" ? "(conf-if-vl-" + vlan + ")# " : "(" + label + ")# "); } }
+        public override string More { get { return "--More--"; } }
+        public override void Leave() { mode = "exec"; }
+
+        public override string[] Commands
+        {
+            get
+            {
+                if (mode == "exec") return new[] { "configure terminal", "show interface status", "show running-configuration", "show vlan", "show version", "write memory", "terminal length 0", "exit" };
+                if (mode == "config") return new[] { "hostname <NAME>", "interface vlan <ID>", "no interface vlan <ID>", "interface ethernet<PORT>", "interface range ethernet<PORT>-<PORT>", "exit", "end" };
+                if (mode == "vlan") return new[] { "description <TEXT>", "exit", "end" };
+                return new[] { "description <TEXT>", "shutdown", "no shutdown", "switchport mode access", "switchport mode trunk", "switchport access vlan <ID>", "switchport trunk allowed vlan <LIST>", "spanning-tree port type edge", "no <COMMAND>", "exit", "end" };
+            }
+        }
+
+        private bool Bad() { Say("% Error: Unrecognized command."); return false; }
+
+        private DemoIf Eth(string name)
+        {
+            Match m = Regex.Match(name, "^ethernet ?(\\d+/\\d+/\\d+)$");
+            return m.Success ? St.Find("Et" + m.Groups[1].Value) : null;
+        }
+
+        public override void Run(string text)
+        {
+            string[] w = Words(text);
+            string t = string.Join(" ", w);
+            if (t.StartsWith("!")) return;
+            if (w[0] == "show") { Show(t); return; }
+            if (mode == "exec")
+            {
+                if (t == "configure terminal") mode = "config";
+                else if (t == "terminal length 0") PageLength = 0;
+                else if (t == "write memory") { System.Threading.Thread.Sleep(200); Save(); }
+                else if (t == "exit") Quit();
+                else Bad();
+                return;
+            }
+            if (t == "end") { mode = "exec"; return; }
+            if (t == "exit") { mode = mode == "config" ? "exec" : "config"; return; }
+            Match m = Regex.Match(t, "^(no )?interface vlan ?(\\d+)$");
+            if (m.Success && Vlan(m.Groups[2].Value) > 0)
+            {
+                int v = Vlan(m.Groups[2].Value);
+                if (m.Groups[1].Success) { if (v > 1) St.Vlans.Remove(v); return; }
+                vlan = v;
+                if (!St.Vlans.ContainsKey(v)) St.Vlans[v] = "";
+                mode = "vlan";
+                return;
+            }
+            m = Regex.Match(t, "^interface (range )?(ethernet ?\\d+/\\d+/\\d+)(?:-(\\d+/\\d+/\\d+))?$");
+            if (m.Success)
+            {
+                DemoIf a = Eth(m.Groups[2].Value), b = m.Groups[3].Success ? Eth("ethernet" + m.Groups[3].Value) : a;
+                if (a == null || b == null || m.Groups[3].Success != m.Groups[1].Success || St.Ifs.IndexOf(b) < St.Ifs.IndexOf(a)) { Say("% Error: Invalid interface."); return; }
+                on = St.Ifs.GetRange(St.Ifs.IndexOf(a), St.Ifs.IndexOf(b) - St.Ifs.IndexOf(a) + 1);
+                label = on.Count == 1 ? "conf-if-eth" + a.Name.Substring(2) : "conf-range-eth" + a.Name.Substring(2) + "-" + b.Name.Substring(2);
+                mode = "if";
+                return;
+            }
+            if (mode == "vlan")
+            {
+                m = Regex.Match(t, "^description (\"[^\"]+\"|[^\\s\"]+)$");
+                if (m.Success) St.Vlans[vlan] = m.Groups[1].Value.Trim('"'); else Bad();
+                return;
+            }
+            if (mode == "config")
+            {
+                if (w[0] == "hostname" && w.Length == 2) St.Hostname = w[1]; else Bad();
+                return;
+            }
+            foreach (DemoIf i in on) if (!Apply(i, t)) return;
+        }
+
+        private bool Apply(DemoIf i, string t)
+        {
+            bool no = t.StartsWith("no ");
+            string c = no ? t.Substring(3) : t;
+            bool trunk = i.Lines.Contains("switchport mode trunk");
+            if (c == "shutdown") Put(i, c, no ? null : c, Order);
+            else if (no && c == "description" || !no && Regex.IsMatch(c, "^description (\"[^\"]+\"|[^\"]+)$"))
+            {
+                if (!no && c.IndexOf('"') < 0 && c.Split(' ').Length > 2) return Bad();
+                Put(i, "description", no ? null : "description " + c.Substring(12).Trim('"'), Order);
+            }
+            else if (c.StartsWith("flowcontrol ")) return true;
+            else if (c == "spanning-tree port type edge") Put(i, c, no ? null : c, Order);
+            else if (!no && (c == "switchport mode access" || c == "switchport mode trunk"))
+            {
+                Put(i, "switchport mode", c.EndsWith("trunk") ? c : null, Order);
+                if (c.EndsWith("access")) Put(i, "switchport trunk allowed vlan", null, Order);
+            }
+            else if (!no && Regex.IsMatch(c, "^switchport access vlan \\d+$"))
+            {
+                int v = Vlan(c.Substring(23));
+                if (!St.Vlans.ContainsKey(v)) { Say("% Error: VLAN " + c.Substring(23) + " does not exist."); return false; }
+                Put(i, "switchport access vlan", v == 1 ? null : c, Order);
+            }
+            else if (Regex.IsMatch(c, "^switchport trunk allowed vlan [\\d,\\-]+$"))
+            {
+                if (!trunk) { Say("% Error: Interface is not in trunk mode."); return false; }
+                SortedSet<int> now = Set(Get(i, "switchport trunk allowed vlan")), delta = Set(c.Substring(30));
+                foreach (int v in delta) if (!no && !St.Vlans.ContainsKey(v)) { Say("% Error: VLAN " + v + " does not exist."); return false; }
+                if (no) now.ExceptWith(delta); else now.UnionWith(delta);
+                Put(i, "switchport trunk allowed vlan", now.Count == 0 ? null : "switchport trunk allowed vlan " + Text(now, "-", ","), Order);
+            }
+            else return Bad();
+            return true;
+        }
+
+        private void Show(string t)
+        {
+            List<string> o = new List<string>();
+            Match one = Regex.Match(t, "^show running-configuration interface (ethernet \\d+/\\d+/\\d+)$");
+            if (t == "show version") o.AddRange(new[] { "Dell EMC Networking OS10 Enterprise", "Copyright (c) 1999-2021 by Dell Inc. All Rights Reserved.", "OS Version: " + St.Version, "Build Version: " + St.Version + ".229", "System Type: " + St.Model, "Architecture: x86_64", "Up Time: 4 weeks 1 day 03:12:20", "Simulated by Switchsmith" });
+            else if (t == "show interface status")
+            {
+                string rule = new string('-', 96);
+                o.AddRange(new[] { rule, "Port            Description     Status   Speed    Duplex   Mode Vlan Tagged-Vlans", rule });
+                foreach (DemoIf i in St.Ifs)
+                {
+                    bool up = i.Link && !i.Lines.Contains("shutdown"), trunk = i.Lines.Contains("switchport mode trunk");
+                    string v = Get(i, "switchport access vlan"), d = Get(i, "description"), tags = Get(i, "switchport trunk allowed vlan");
+                    o.Add(("Eth " + i.Name.Substring(2)).PadRight(16) + (d.Length > 15 ? d.Substring(0, 15) : d).PadRight(16) + (up ? "up" : "down").PadRight(9) + (up ? "10G" : "0").PadRight(9) + (up ? "full" : "auto").PadRight(9) + (trunk ? "T" : "A").PadRight(5) + (v.Length > 0 ? v : "1").PadRight(5) + (tags.Length > 0 ? tags : "-"));
+                }
+                o.Add(rule);
+            }
+            else if (t == "show vlan")
+            {
+                o.AddRange(new[] { "Codes: * - Default VLAN, M - Management VLAN, R - Remote Port Mirroring VLANs,", "Q: A - Access (Untagged), T - Tagged", "    NUM    Status    Description                     Q Ports" });
+                foreach (KeyValuePair<int, string> v in St.Vlans) o.Add((v.Key == 1 ? "*   " : "    ") + ("" + v.Key).PadRight(7) + "Active    " + (v.Key == 1 ? "" : v.Value));
+            }
+            else if (t == "show running-configuration")
+            {
+                o.AddRange(new[] { "! Version " + St.Version, "! Last configuration change at Dec  12 09:21:04 2026", "!", "hostname " + St.Hostname, "!" });
+                foreach (KeyValuePair<int, string> v in St.Vlans)
+                {
+                    o.Add("interface vlan" + v.Key);
+                    if (v.Key > 1 && v.Value.Length > 0) o.Add(" description " + (v.Value.IndexOf(' ') < 0 ? v.Value : "\"" + v.Value + "\""));
+                    o.AddRange(new[] { " no shutdown", "!" });
+                }
+                o.AddRange(new[] { "interface mgmt1/1/1", " no shutdown", " ip address dhcp", "!" });
+                foreach (DemoIf i in St.Ifs) Port(o, i);
+            }
+            else if (one.Success && Eth(one.Groups[1].Value) != null) { o.Add("!"); Port(o, Eth(one.Groups[1].Value)); }
+            else { Bad(); return; }
+            Print(o);
+        }
+
+        private static void Port(List<string> o, DemoIf i)
+        {
+            o.Add("interface " + Long(i).ToLowerInvariant());
+            List<string> l = new List<string>(i.Lines);
+            if (!l.Contains("shutdown")) l.Insert(l.Exists(delegate(string x) { return x.StartsWith("description "); }) ? 1 : 0, "no shutdown");
+            if (Get(i, "switchport access vlan").Length == 0) l.Insert(l.FindIndex(delegate(string x) { return x == "no shutdown" || x == "shutdown"; }) + (l.Contains("switchport mode trunk") ? 2 : 1), "switchport access vlan 1");
+            foreach (string x in l) o.Add(" " + (x.StartsWith("description ") && x.Split(' ').Length > 2 ? "description \"" + x.Substring(12) + "\"" : x));
+            o.AddRange(new[] { " flowcontrol receive off", "!" });
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
+using System.Globalization;
 
 namespace Switchsmith
 {
@@ -7513,6 +10951,65 @@ namespace Switchsmith
             { "tabDeploy", new[] { "Deploy", "Déployer" } },
             { "tabHistory", new[] { "History", "Historique" } },
             { "tabSettings", new[] { "Settings", "Paramètres" } },
+            { "tabMap", new[] { "Map", "Carte" } },
+            { "firstMap", new[] { "My map", "Ma carte" } },
+            { "mapMenu", new[] { "Maps", "Cartes" } },
+            { "mapCheck", new[] { "Check now", "Vérifier" } },
+            { "mapZoomIn", new[] { "Zoom in", "Zoomer" } },
+            { "mapZoomOut", new[] { "Zoom out", "Dézoomer" } },
+            { "mapFit", new[] { "Show the whole map", "Voir toute la carte" } },
+            { "mapOptions", new[] { "Map settings", "Réglages de la carte" } },
+            { "mapEmpty", new[] { "Your map is empty", "Ta carte est vide" } },
+            { "mapEmptyText", new[] { "Choose a floor plan or a picture, then click a connection or a folder on the left to place it. A background is optional.", "Choisis un plan ou une image, puis clique sur une connexion ou un dossier à gauche pour le placer. Le fond est facultatif." } },
+            { "mapPicture", new[] { "Choose a background", "Choisir un fond" } },
+            { "mapNoPicture", new[] { "Remove the background", "Retirer le fond" } },
+            { "mapPictures", new[] { "Pictures", "Images" } },
+            { "mapBadPicture", new[] { "This file could not be opened as a picture.", "Ce fichier n'a pas pu être ouvert comme image." } },
+            { "mapChecking", new[] { "Checking...", "Vérification..." } },
+            { "mapNotChecked", new[] { "Not checked yet", "Pas encore vérifié" } },
+            { "mapUp", new[] { "{0} online", "{0} joignables" } },
+            { "mapUpDown", new[] { "{0} online, {1} offline", "{0} joignables, {1} injoignables" } },
+            { "mapUpOne", new[] { "reachable", "joignable" } },
+            { "mapUpMs", new[] { "reachable, {0} ms", "joignable, {0} ms" } },
+            { "mapDownOne", new[] { "not reachable", "injoignable" } },
+            { "mapNone", new[] { "no address to check", "pas d'adresse à vérifier" } },
+            { "mapLab", new[] { "Lab switch, always reachable", "Switch de test, toujours joignable" } },
+            { "mapPlaceOne", new[] { "Click on the map to place {0}", "Clique sur la carte pour placer {0}" } },
+            { "mapPlaceMany", new[] { "Click on the map to place {0} connections", "Clique sur la carte pour placer {0} connexions" } },
+            { "mapSelected", new[] { "{0} connections", "{0} connexions" } },
+            { "mapSelectedText", new[] { "Drag one to move them all", "Glisse l'une d'elles pour toutes les déplacer" } },
+            { "mapRemove", new[] { "Remove from the map", "Retirer de la carte" } },
+            { "mapNew", new[] { "New map", "Nouvelle carte" } },
+            { "mapName", new[] { "Name of the map", "Nom de la carte" } },
+            { "mapImport", new[] { "Import a map", "Importer une carte" } },
+            { "mapExport", new[] { "Export this map", "Exporter cette carte" } },
+            { "mapDelete", new[] { "Delete this map", "Supprimer cette carte" } },
+            { "mapDeleteText", new[] { "{0} will be deleted with its background. Your connections stay in Switches.", "{0} sera supprimée avec son fond. Tes connexions restent dans Switchs." } },
+            { "mapFiles", new[] { "Switchsmith maps", "Cartes Switchsmith" } },
+            { "mapExported", new[] { "Map exported, without passwords", "Carte exportée, sans les mots de passe" } },
+            { "mapNotFile", new[] { "{0} is not a Switchsmith map.", "{0} n'est pas une carte Switchsmith." } },
+            { "mapImported", new[] { "{0} imported", "{0} importée" } },
+            { "mapImportedAdded", new[] { "{0} imported. Connections added: {1}, without passwords", "{0} importée. Connexions ajoutées : {1}, sans mots de passe" } },
+            { "mapNoHosts", new[] { "No connections yet", "Aucune connexion" } },
+            { "mapNoHostsText", new[] { "Add one in Switches first.", "Ajoutes-en une dans Switchs." } },
+            { "mapNoMatch", new[] { "Nothing found", "Rien trouvé" } },
+            { "mapBackground", new[] { "Background", "Fond" } },
+            { "mapMarkers", new[] { "Markers", "Repères" } },
+            { "mapSize", new[] { "Size", "Taille" } },
+            { "mapSmall", new[] { "Small", "Petit" } },
+            { "mapMedium", new[] { "Medium", "Moyen" } },
+            { "mapLarge", new[] { "Large", "Grand" } },
+            { "mapNames", new[] { "Show names", "Afficher les noms" } },
+            { "mapAddresses", new[] { "Show addresses", "Afficher les adresses" } },
+            { "mapLock", new[] { "Lock positions", "Verrouiller les positions" } },
+            { "mapLockHint", new[] { "Markers cannot be dragged by mistake.", "Les repères ne bougent plus par erreur." } },
+            { "mapPing", new[] { "Reachability", "Joignabilité" } },
+            { "mapAuto", new[] { "Check automatically", "Vérifier automatiquement" } },
+            { "mapAutoHint", new[] { "Pings the map while this tab is open.", "Envoie un ping à la carte quand cet onglet est ouvert." } },
+            { "mapEvery", new[] { "Every", "Toutes les" } },
+            { "mapWait", new[] { "Wait for an answer", "Attendre une réponse" } },
+            { "mapPort", new[] { "Try the port too", "Essayer aussi le port" } },
+            { "mapPortHint", new[] { "If the ping fails, tries the SSH, Telnet or Remote Desktop port.", "Si le ping échoue, essaie le port SSH, Telnet ou Bureau à distance." } },
             { "tabAbout", new[] { "About", "À propos" } },
             { "tabConnection", new[] { "Connection", "Connexion" } },
             { "tabPorts", new[] { "Ports", "Ports" } },
@@ -7680,6 +11177,18 @@ namespace Switchsmith
             { "fieldPort", new[] { "Port", "Port" } },
             { "fieldCom", new[] { "COM port", "Port COM" } },
             { "fieldBaud", new[] { "Speed", "Vitesse" } },
+            { "madeForOther", new[] { "Made for {0}, but this switch is {1}", "Fait pour {0}, mais ce switch est {1}" } },
+            { "madeAnyShort", new[] { "Any brand", "Toutes marques" } },
+            { "flatCommandsHint", new[] { "One full command per line. Use {{port}} for the port name and {{name}} for a value set on the right. Lines starting with ! are notes.", "Une commande complète par ligne. Utilise {{port}} pour le nom du port et {{nom}} pour une valeur réglée à droite. Les lignes commençant par ! sont des notes." } },
+            { "portNeeded", new[] { "On {0}, the commands need {{{{port}}}} to know which port to change", "Sur {0}, les commandes ont besoin de {{{{port}}}} pour savoir quel port changer" } },
+            { "labNoPassword", new[] { "This lab switch opens without a password.", "Ce switch de test s'ouvre sans mot de passe." } },
+            { "madeAuto", new[] { "Automatic: {0}", "Automatique : {0}" } },
+            { "madeAny", new[] { "any brand", "toutes marques" } },
+            { "madeModel", new[] { "A specific model...", "Un modèle précis..." } },
+            { "madeModelTitle", new[] { "Made for which switch?", "Fait pour quel switch ?" } },
+            { "madeForTip", new[] { "The switch brand or model this template is made for. Automatic finds the brand from the commands.", "La marque ou le modèle de switch pour lequel ce modèle est fait. Automatique trouve la marque à partir des commandes." } },
+            { "fieldBrand", new[] { "Brand", "Marque" } },
+            { "choose", new[] { "Choose", "Choisir" } },
             { "fieldModel", new[] { "Model", "Modèle" } },
             { "fieldUser", new[] { "Username", "Utilisateur" } },
             { "fieldPassword", new[] { "Password", "Mot de passe" } },
@@ -7694,7 +11203,7 @@ namespace Switchsmith
             { "legacyTip", new[] { "Turns on the older SSH algorithms that switches on IOS 12 and early IOS 15 still use.", "Active les anciens algorithmes SSH encore utilisés par les switchs en IOS 12 et premières IOS 15." } },
             { "ciscoDefault", new[] { "Cisco default", "Par défaut Cisco" } },
             { "serialHint", new[] { "8 data bits, no parity, 1 stop bit, no flow control.", "8 bits de données, sans parité, 1 bit d'arrêt, sans contrôle de flux." } },
-            { "demoHint", new[] { "A simulated Catalyst for trying Switchsmith safely.", "Un Catalyst simulé pour essayer Switchsmith sans risque." } },
+            { "demoHint", new[] { "A simulated switch for trying Switchsmith safely.", "Un switch simulé pour essayer Switchsmith sans risque." } },
             { "resetLab", new[] { "Reset lab switch", "Réinitialiser" } },
             { "resetLabText", new[] { "The lab switch goes back to its factory configuration. Its saved configuration is erased.", "Le switch de test revient à sa configuration d'usine. Sa configuration enregistrée est effacée." } },
             { "loginTitle", new[] { "Login", "Identifiants" } },
@@ -7948,11 +11457,16 @@ namespace Switchsmith
             { "dataFolder", new[] { "Data", "Données" } },
 
             { "version", new[] { "Version {0}", "Version {0}" } },
-            { "about", new[] { "Connect to your Cisco switches and push saved port templates in a few clicks.", "Connecte-toi à tes switchs Cisco et déploie des modèles de port en quelques clics." } },
+            { "about", new[] { "Connect to your network switches and push saved port templates in a few clicks.", "Connecte-toi à tes switchs réseau et déploie des modèles de port en quelques clics." } },
             { "feat1", new[] { "SSH, Telnet, serial console and a lab switch for practice", "SSH, Telnet, console série et un switch de test pour s'entraîner" } },
             { "feat2", new[] { "A terminal with copy on select and right-click paste", "Un terminal avec copie à la sélection et collage au clic droit" } },
             { "feat3", new[] { "Port templates you write once and reuse", "Des modèles de port écrits une fois et réutilisés" } },
             { "feat4", new[] { "Deploy on a range of ports or one port at a time", "Déploiement sur une plage de ports ou port par port" } },
+            { "testedTitle", new[] { "Tested switches", "Switchs testés" } },
+            { "testedNote", new[] { "Port reading, deployment, backup and roll back were tested on a simulated switch of each kind, not on real hardware. The other models listed should use the same commands. Rolling back a whole switch template only works on Cisco, Arista, Aruba CX and Juniper.", "La lecture des ports, le déploiement, la sauvegarde et le retour arrière ont été testés sur un switch simulé de chaque type, pas sur du vrai matériel. Les autres modèles cités devraient utiliser les mêmes commandes. L'annulation d'un modèle de switch entier ne marche que sur Cisco, Arista, Aruba CX et Juniper." } },
+            { "testedCovers", new[] { "Models: {0}", "Modèles : {0}" } },
+            { "testedWorks", new[] { "Works", "Fonctionne" } },
+            { "testedConsole", new[] { "Console only", "Console seule" } },
             { "novaSub", new[] { "More apps and games on novafox.fr", "Plus d'applis et de jeux sur novafox.fr" } },
 
             { "newFolder", new[] { "New folder", "Nouveau dossier" } },
@@ -8189,6 +11703,12 @@ namespace Switchsmith
             { "stoppedAtError", new[] { "Stopped at the first error, nothing was saved to startup.", "Arrêté à la première erreur, rien n'a été enregistré en startup." } },
             { "noWayBack", new[] { "The switch refused a copy of its configuration, so rolling back is not possible.", "Le switch a refusé une copie de sa configuration, le retour en arrière n'est pas possible." } },
             { "restoreConfig", new[] { "Put the configuration back", "Remettre la configuration" } },
+            { "noWayBackBrand", new[] { "Whole switch roll back is not available on {0}. The backup file is still saved.", "Le retour en arrière du switch entier n'est pas disponible sur {0}. Le fichier de sauvegarde est quand même créé." } },
+            { "brandUnknown", new[] { "Switchsmith can't read the ports of this brand yet. The console still works.", "Switchsmith ne sait pas encore lire les ports de cette marque. La console marche quand même." } },
+            { "leaveConfig", new[] { "Commit or discard your changes and leave configuration mode in the console first.", "Valide ou annule tes changements, puis quitte le mode configuration dans la console." } },
+            { "commitFailed", new[] { "The switch refused the changes. Nothing was applied.", "Le switch a refusé les changements. Rien n'a été appliqué." } },
+            { "resetEach", new[] { "Settings of {0} are removed one by one", "Les réglages de {0} sont retirés un par un" } },
+            { "resetLeft", new[] { "These settings could not be removed: {0}", "Ces réglages n'ont pas pu être retirés : {0}" } },
             { "restoreVlans", new[] { "Put the VLANs back", "Remettre les VLAN" } },
             { "restoreFailed", new[] { "The switch could not put its configuration back.", "Le switch n'a pas pu remettre sa configuration." } },
             { "restoreTitle", new[] { "Roll back this switch?", "Revenir en arrière sur ce switch ?" } },
@@ -8322,6 +11842,7 @@ namespace Switchsmith
         public int PadTop = 0;
         public Func<object, bool> CanDrag;
         public event Action<object, object, int> Dropped;
+        public event Action<object, Point, bool> DraggedOut;
         public Func<object, bool> Holds;
         public Func<object, int> IndentOf;
         public Func<object, object, int, bool> CanDrop;
@@ -8570,6 +12091,13 @@ namespace Switchsmith
                 return;
             }
             if (pressed != null && !moving && (Math.Abs(e.X - pressAt.X) > D(5) || Math.Abs(e.Y - pressAt.Y) > D(5)) && CanDrag != null && CanDrag(pressed)) moving = true;
+            if (moving && DraggedOut != null)
+            {
+                Cursor = Cursors.SizeAll;
+                hover = -1;
+                DraggedOut(pressed, PointToScreen(e.Location), false);
+                return;
+            }
             if (moving)
             {
                 if (e.Y < D(16)) offset -= D(8);
@@ -8655,6 +12183,7 @@ namespace Switchsmith
             object item = pressed, target = DropTarget;
             int where = DropWhere;
             bool dropped = moving && overList;
+            bool carried = moving && DraggedOut != null;
             bool click = item != null && !moving && pressClicks == 1;
             pressed = null;
             DropTarget = null;
@@ -8665,7 +12194,8 @@ namespace Switchsmith
             base.OnMouseUp(e);
             bool alone = keepMarks && click;
             keepMarks = false;
-            if (dropped && Dropped != null) Dropped(item, target, where);
+            if (carried) DraggedOut(item, PointToScreen(e.Location), true);
+            else if (dropped && Dropped != null) Dropped(item, target, where);
             else if (alone)
             {
                 ClearMarks();
@@ -8811,6 +12341,8 @@ namespace Switchsmith
         public SwitchesPage Switches;
         public TemplatesPage Templates;
         public DeployPage Deploy;
+        public MapPage Map;
+        public static readonly int[] TabOrder = { 0, 5, 1, 2, 3, 4 };
         private Control current;
         private readonly Toast toast;
         public readonly RdpDeck Deck;
@@ -8997,7 +12529,7 @@ namespace Switchsmith
             if (i == tab && current != null) return;
             tab = i;
             toast.Reposition(this);
-            for (int k = 0; k < pills.Count; k++) { pills[k].Selected = k == i; pills[k].Invalidate(); }
+            for (int k = 0; k < pills.Count; k++) { pills[k].Selected = TabOrder[k] == i; pills[k].Invalidate(); }
             ShowPage();
         }
 
@@ -9025,12 +12557,12 @@ namespace Switchsmith
             header.MouseDown += Drag;
             header.DoubleClick += delegate { ToggleMax(); };
 
-            string[] names = { L.T("tabSwitches"), L.T("tabDeploy"), L.T("tabTemplates"), L.T("tabSettings"), L.T("tabAbout") };
-            string[] icons = { "dns", "rocket_launch", "layers", "settings", "info" };
+            string[] names = { L.T("tabSwitches"), L.T("tabMap"), L.T("tabDeploy"), L.T("tabTemplates"), L.T("tabSettings"), L.T("tabAbout") };
+            string[] icons = { "dns", "map", "rocket_launch", "layers", "settings", "info" };
             for (int i = 0; i < names.Length; i++)
             {
-                int index = i;
-                TabPill t = new TabPill(names[i], icons[i], i == tab);
+                int index = TabOrder[i];
+                TabPill t = new TabPill(names[i], icons[i], index == tab);
                 t.Click += delegate { SelectTab(index); };
                 header.Controls.Add(t);
                 pills.Add(t);
@@ -9050,9 +12582,11 @@ namespace Switchsmith
             Controls.Add(header);
 
             if (Switches != null) Switches.Detach();
+            if (Map != null && !Map.IsDisposed) Map.Dispose();
             Switches = new SwitchesPage(this);
             Templates = new TemplatesPage(this);
             Deploy = new DeployPage(this);
+            Map = new MapPage(this);
             if (selHost != null) Switches.SelectHost(selHost);
             if (selSession != null) Switches.ShowSessionFor(selSession);
             if (selTemplate != null) Templates.Select(selTemplate);
@@ -9112,6 +12646,7 @@ namespace Switchsmith
                 case 0: next = Switches; break;
                 case 1: next = Deploy; break;
                 case 2: next = Templates; break;
+                case 5: next = Map; break;
                 case 3: next = new SettingsPage(this); break;
                 default: next = new AboutPage(); break;
             }
@@ -9159,12 +12694,12 @@ namespace Switchsmith
             if (keyData == (Keys.Control | Keys.Tab) || keyData == (Keys.Control | Keys.Shift | Keys.Tab))
             {
                 int dir = (keyData & Keys.Shift) != 0 ? -1 : 1;
-                SelectTab((tab + dir + 5) % 5);
+                SelectTab(TabOrder[(Array.IndexOf(TabOrder, tab) + dir + TabOrder.Length) % TabOrder.Length]);
                 return true;
             }
-            if (keyData >= (Keys.Control | Keys.D1) && keyData <= (Keys.Control | Keys.D5))
+            if (keyData >= (Keys.Control | Keys.D1) && keyData <= (Keys.Control | Keys.D6))
             {
-                SelectTab((int)(keyData & Keys.KeyCode) - (int)Keys.D1);
+                SelectTab(TabOrder[(int)(keyData & Keys.KeyCode) - (int)Keys.D1]);
                 return true;
             }
             return base.ProcessCmdKey(ref msg, keyData);
@@ -9196,9 +12731,36 @@ namespace Switchsmith
             catch (Exception ex) { Log.Error("Could not open file: " + ex.Message); }
         }
 
+        private bool closing, closed;
+
+        private void CloseGently()
+        {
+            closing = true;
+            header.Enabled = content.Enabled = false;
+            toast.Show(this, L.T("closing"), "busy");
+            Update();
+            Session[] open = Sessions.All.ToArray();
+            System.Threading.Thread t = new System.Threading.Thread(delegate() { Sessions.CloseAll(open); });
+            t.IsBackground = true;
+            t.Start();
+            DateTime start = DateTime.Now;
+            Timer wait = new Timer { Interval = 40 };
+            wait.Tick += delegate
+            {
+                double spent = (DateTime.Now - start).TotalMilliseconds;
+                if (spent < 350 || t.IsAlive && spent < 12000) return;
+                wait.Dispose();
+                Sessions.All.Clear();
+                closed = true;
+                Close();
+            };
+            wait.Start();
+        }
+
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            int open = Sessions.OpenCount;
+            if (closing && !closed && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; return; }
+            int open = closed ? 0 : Sessions.OpenCount;
             if (open > 0 && e.CloseReason == CloseReason.UserClosing && !Program.Rendering && !Program.Uninstalling)
             {
                 if (!Dialogs.Ask(this, L.T("quitTitle"), open == 1 ? L.T("quitOne") : L.F("quitMany", open), L.T("quit"), L.T("cancel"), "power_off", true))
@@ -9211,6 +12773,12 @@ namespace Switchsmith
             s.Maximized = WindowState == FormWindowState.Maximized;
             if (WindowState == FormWindowState.Normal) { s.WindowW = Width; s.WindowH = Height; }
             if (!Program.Rendering) Store.SaveSettings();
+            if (open > 0 && e.CloseReason == CloseReason.UserClosing && !Program.Uninstalling)
+            {
+                e.Cancel = true;
+                CloseGently();
+                return;
+            }
             Hide();
             base.OnFormClosing(e);
         }
@@ -9232,6 +12800,7 @@ namespace Switchsmith
         private string text = "";
         private string kind = "ok";
         private readonly Timer hide;
+        private Spinner spin;
 
         public Toast()
         {
@@ -9257,7 +12826,14 @@ namespace Switchsmith
             BringToFront();
             Invalidate();
             hide.Stop();
-            hide.Start();
+            if (kind == "busy")
+            {
+                BackColor = Theme.P.Dark ? Theme.C(0x2A3038) : Theme.Charcoal;
+                if (spin == null) Controls.Add(spin = new Spinner(D(22)));
+                spin.Location = new Point(D(15), (Height - spin.Height) / 2);
+            }
+            else hide.Start();
+            if (spin != null) spin.Visible = kind == "busy";
         }
 
         public void Reposition(Form f)
@@ -9275,8 +12851,1784 @@ namespace Switchsmith
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             Ui.FillRound(g, r, 12 * Sc, bg);
             Color ic = kind == "error" ? p.Danger : kind == "warn" ? p.Warning : kind == "info" ? Theme.C(0x93BFC4) : p.Success;
-            Icons.Draw(g, kind == "error" ? "error" : kind == "warn" ? "warning" : kind == "info" ? "info" : "check_circle", new RectangleF(D(14), 0, D(24), Height), ic, 21 * Sc, true);
+            if (kind != "busy") Icons.Draw(g, kind == "error" ? "error" : kind == "warn" ? "warning" : kind == "info" ? "info" : "check_circle", new RectangleF(D(14), 0, D(24), Height), ic, 21 * Sc, true);
             Ui.Text(g, text, Fonts.Strong(13.5f * Sc), new Rectangle(D(46), 0, Width - D(60), Height), Theme.OffWhite, Ui.Left);
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Windows.Forms;
+
+namespace Switchsmith
+{
+    internal sealed class MapCanvas : Control
+    {
+        public event Action SelectionChanged, ViewChanged, Placed, Moved, DeletePressed;
+        public event Action<Host> Opened;
+        public event Action<Host, Point> MenuRequested;
+        public readonly HashSet<string> Selected = new HashSet<string>();
+        public List<Host> Placing = new List<Host>();
+        private readonly List<Bitmap> sizes = new List<Bitmap>();
+        private SiteMap map;
+        private float zoom = 1f, left, top;
+        private bool fitted = true;
+        private Point ghost = new Point(-1, -1), pressAt, last;
+        private bool pressed, panning, dragging;
+        private string hover;
+
+        public MapCanvas()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            BackColor = Theme.P.Surface;
+        }
+
+        private static int D(float v) { return Ui.D(v); }
+
+        public Size World { get { return sizes.Count > 0 ? sizes[0].Size : new Size(1600, 900); } }
+        public float Zoom { get { return zoom; } }
+
+        public void Show(SiteMap m)
+        {
+            map = m;
+            Selected.Clear();
+            Placing.Clear();
+            Drop();
+            try
+            {
+                if (m.Picture.Length > 0 && File.Exists(m.PicturePath))
+                    using (MemoryStream ms = new MemoryStream(File.ReadAllBytes(m.PicturePath)))
+                    using (Image im = Image.FromStream(ms))
+                    {
+                        Bitmap b = Maps.Copy(im, im.Width, im.Height);
+                        sizes.Add(b);
+                        while (Math.Max(b.Width, b.Height) > 700)
+                        {
+                            b = Maps.Copy(b, Math.Max(1, b.Width / 2), Math.Max(1, b.Height / 2));
+                            sizes.Add(b);
+                        }
+                    }
+            }
+            catch (Exception ex) { Log.Error("Map picture: " + ex.Message); Drop(); }
+            Fit();
+            Raise(SelectionChanged);
+        }
+
+        private void Drop()
+        {
+            foreach (Bitmap b in sizes) b.Dispose();
+            sizes.Clear();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) Drop();
+            base.Dispose(disposing);
+        }
+
+        private static void Raise(Action a) { if (a != null) a(); }
+
+        private float FitZoom
+        {
+            get
+            {
+                Size w = World;
+                return Math.Max(0.02f, Math.Min((Width - D(32)) / (float)w.Width, (Height - D(32)) / (float)w.Height));
+            }
+        }
+
+        public void Fit()
+        {
+            fitted = true;
+            zoom = FitZoom;
+            left = (Width - World.Width * zoom) / 2f;
+            top = (Height - World.Height * zoom) / 2f;
+            Invalidate();
+            Raise(ViewChanged);
+        }
+
+        public void ZoomBy(float factor) { ZoomAt(factor, new Point(Width / 2, Height / 2)); }
+
+        private void ZoomAt(float factor, Point at)
+        {
+            float to = Math.Max(FitZoom * 0.5f, Math.Min(Math.Max(4f, FitZoom * 8f), zoom * factor));
+            left = at.X - (at.X - left) * to / zoom;
+            top = at.Y - (at.Y - top) * to / zoom;
+            zoom = to;
+            fitted = false;
+            Hold();
+            Invalidate();
+            Raise(ViewChanged);
+        }
+
+        private void Hold()
+        {
+            float w = World.Width * zoom, h = World.Height * zoom, m = D(80);
+            left = Math.Max(m - w, Math.Min(Width - m, left));
+            top = Math.Max(m - h, Math.Min(Height - m, top));
+        }
+
+        public void Reveal(string host)
+        {
+            MapSpot s = map.Find(host);
+            if (s == null) return;
+            Point p = At(s);
+            if (!new Rectangle(D(40), D(60), Width - D(80), Height - D(120)).Contains(p))
+            {
+                left += Width / 2 - p.X;
+                top += Height / 2 - p.Y;
+                fitted = false;
+                Hold();
+            }
+            Invalidate();
+            Raise(ViewChanged);
+        }
+
+        public Point At(MapSpot s)
+        {
+            return new Point((int)Math.Round(left + s.X * World.Width * zoom), (int)Math.Round(top + s.Y * World.Height * zoom));
+        }
+
+        private PointF ToMap(Point p)
+        {
+            return new PointF((p.X - left) / (World.Width * zoom), (p.Y - top) / (World.Height * zoom));
+        }
+
+        public int Radius { get { return D(Store.Settings.MapSize == 0 ? 13 : Store.Settings.MapSize == 2 ? 23 : 17); } }
+
+        public MapSpot HitTest(Point p)
+        {
+            if (map == null) return null;
+            int r = Radius + D(3);
+            for (int i = map.Spots.Count - 1; i >= 0; i--)
+            {
+                if (Store.FindHost(map.Spots[i].Host) == null) continue;
+                Point c = At(map.Spots[i]);
+                if ((c.X - p.X) * (c.X - p.X) + (c.Y - p.Y) * (c.Y - p.Y) <= r * r) return map.Spots[i];
+            }
+            return null;
+        }
+
+        public void Choose(IEnumerable<string> hosts)
+        {
+            Selected.Clear();
+            foreach (string h in hosts) Selected.Add(h);
+            Invalidate();
+            Raise(SelectionChanged);
+        }
+
+        public void StartPlacing(List<Host> hosts)
+        {
+            Placing = hosts;
+            ghost = new Point(-1, -1);
+            Choose(new string[0]);
+            Focus();
+        }
+
+        public void StopPlacing()
+        {
+            if (Placing.Count == 0) return;
+            Placing = new List<Host>();
+            Cursor = Cursors.Default;
+            Invalidate();
+            Raise(SelectionChanged);
+        }
+
+        public void Ghost(Point p)
+        {
+            ghost = p;
+            Invalidate();
+        }
+
+        public void PlaceAt(Point p)
+        {
+            if (Placing.Count == 0) return;
+            PointF at = ToMap(p);
+            if (at.X < 0 || at.Y < 0 || at.X > 1 || at.Y > 1) return;
+            List<Host> hosts = Placing;
+            Placing = new List<Host>();
+            int names = Store.Settings.MapNames ? D(130) : Radius * 3;
+            map.PlaceGroup(hosts, at.X, at.Y, names / (World.Width * zoom), (Radius * 2 + D(44)) / (World.Height * zoom));
+            Cursor = Cursors.Default;
+            Choose(hosts.ConvertAll(delegate(Host h) { return h.Id; }));
+            Raise(Placed);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (map == null || Width < 50 || Height < 50) return;
+            if (fitted) Fit();
+            else { Hold(); Raise(ViewChanged); }
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            ZoomAt((float)Math.Pow(1.2, e.Delta / 120.0), e.Location);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            Focus();
+            if (map == null) return;
+            MapSpot s = HitTest(e.Location);
+            if (Placing.Count > 0)
+            {
+                if (e.Button == MouseButtons.Left) PlaceAt(e.Location);
+                else StopPlacing();
+                return;
+            }
+            if (s != null && !Selected.Contains(s.Host) && (ModifierKeys & Keys.Control) == 0) Choose(new[] { s.Host });
+            else if (s != null && e.Button == MouseButtons.Left && (ModifierKeys & Keys.Control) != 0)
+            {
+                List<string> l = new List<string>(Selected);
+                if (!l.Remove(s.Host)) l.Add(s.Host);
+                Choose(l);
+                return;
+            }
+            if (e.Button == MouseButtons.Right)
+            {
+                Action<Host, Point> m = MenuRequested;
+                if (m != null) m(s == null ? null : Store.FindHost(s.Host), e.Location);
+                return;
+            }
+            if (e.Button != MouseButtons.Left) return;
+            if (e.Clicks == 2 && s != null)
+            {
+                Action<Host> o = Opened;
+                if (o != null) o(Store.FindHost(s.Host));
+                return;
+            }
+            pressed = true;
+            panning = s == null;
+            pressAt = last = e.Location;
+            Capture = true;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (map == null) return;
+            if (Placing.Count > 0) { Cursor = Cursors.Cross; Ghost(e.Location); return; }
+            if (!pressed)
+            {
+                MapSpot s = HitTest(e.Location);
+                string id = s == null ? null : s.Host;
+                Cursor = s != null ? Cursors.Hand : Cursors.Default;
+                if (id != hover) { hover = id; Invalidate(); }
+                return;
+            }
+            if (!dragging && Math.Abs(e.X - pressAt.X) < D(4) && Math.Abs(e.Y - pressAt.Y) < D(4)) return;
+            if (!panning && Store.Settings.MapLock) return;
+            dragging = true;
+            Cursor = Cursors.SizeAll;
+            int dx = e.X - last.X, dy = e.Y - last.Y;
+            last = e.Location;
+            if (panning)
+            {
+                left += dx;
+                top += dy;
+                fitted = false;
+                Hold();
+            }
+            else
+            {
+                double mx = dx / (World.Width * zoom), my = dy / (World.Height * zoom);
+                foreach (MapSpot s in map.Spots)
+                {
+                    if (!Selected.Contains(s.Host)) continue;
+                    mx = Math.Max(-s.X, Math.Min(1 - s.X, mx));
+                    my = Math.Max(-s.Y, Math.Min(1 - s.Y, my));
+                }
+                foreach (MapSpot s in map.Spots) if (Selected.Contains(s.Host)) { s.X += mx; s.Y += my; }
+            }
+            Invalidate();
+            Raise(ViewChanged);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            Capture = false;
+            if (!pressed) return;
+            bool moved = dragging;
+            pressed = dragging = false;
+            Cursor = Cursors.Default;
+            if (panning && !moved && Selected.Count > 0) Choose(new string[0]);
+            if (!panning && moved) Raise(Moved);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            hover = null;
+            ghost = new Point(-1, -1);
+            Invalidate();
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Escape) { if (Placing.Count > 0) StopPlacing(); else Choose(new string[0]); }
+            else if (e.KeyCode == Keys.Delete && Selected.Count > 0) Raise(DeletePressed);
+            else if (e.KeyData == (Keys.Control | Keys.A)) Choose(map.Spots.ConvertAll(delegate(MapSpot s) { return s.Host; }));
+        }
+
+        public static Color ColorOf(Reach r)
+        {
+            return r == Reach.Up ? Theme.P.Success : r == Reach.Down ? Theme.P.Danger : Theme.P.Muted;
+        }
+
+        private void Marker(Graphics g, Point c, Host h, bool sel, bool over, bool faint, bool names)
+        {
+            Palette p = Theme.P;
+            int r = Radius;
+            Reach state = MapCheck.Of(h);
+            Color col = faint ? p.Orange : ColorOf(state);
+            if (!names || faint)
+            {
+            if (sel || over)
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(sel ? 110 : 60, p.Orange))) g.FillEllipse(b, c.X - r - D(5), c.Y - r - D(5), 2 * (r + D(5)), 2 * (r + D(5)));
+            using (SolidBrush b = new SolidBrush(p.Surface)) g.FillEllipse(b, c.X - r, c.Y - r, 2 * r, 2 * r);
+            using (Pen pen = new Pen(col, 2.6f * Ui.Sc)) g.DrawEllipse(pen, c.X - r + 1, c.Y - r + 1, 2 * r - 2, 2 * r - 2);
+            Icons.Draw(g, SwitchesPage.KindIcon(h), new RectangleF(c.X - r, c.Y - r, 2 * r, 2 * r), col, r * 1.15f, false);
+            if (!faint && (state == Reach.Up || state == Reach.Down))
+            {
+                float b = Math.Max(D(12), r * 0.8f);
+                RectangleF br = new RectangleF(c.X + r * 0.45f, c.Y - r * 1.1f, b, b);
+                using (SolidBrush s = new SolidBrush(col)) g.FillEllipse(s, br);
+                Icons.Draw(g, state == Reach.Up ? "check" : "close", br, p.Surface, b * 0.8f, true);
+            }
+            }
+            if (!names) return;
+            int y = c.Y + r + D(5);
+            Settings set = Store.Settings;
+            if (set.MapNames) y = Plate(g, h.Name, Fonts.Strong(12.5f * Ui.Sc), c.X, y, p.Text) + D(2);
+            if (set.MapAddress && h.Kind != "demo") Plate(g, h.Target, Fonts.Body(11.5f * Ui.Sc), c.X, y, p.Muted);
+        }
+
+        private static int Plate(Graphics g, string text, Font f, int x, int y, Color c)
+        {
+            int w = Math.Min(D(170), Ui.Measure(text, f).Width + D(14)), h = D(20);
+            Ui.FillRound(g, new RectangleF(x - w / 2, y, w, h), 6 * Ui.Sc, Theme.P.Surface);
+            Ui.StrokeRound(g, new RectangleF(x - w / 2 + 0.5f, y + 0.5f, w - 1, h - 1), 6 * Ui.Sc, Theme.P.Border, 1f);
+            Ui.Text(g, text, f, new Rectangle(x - w / 2 + D(6), y, w - D(10), h), c, Ui.Center);
+            return y + h;
+        }
+
+        public void PaintBehind(Graphics g, Control c)
+        {
+            System.Drawing.Drawing2D.GraphicsState was = g.Save();
+            g.TranslateTransform(-c.Left, -c.Top);
+            Draw(g);
+            g.Restore(was);
+        }
+
+        protected override void OnPaint(PaintEventArgs e) { Draw(e.Graphics); }
+
+        private void Draw(Graphics g)
+        {
+            Palette p = Theme.P;
+            g.Clear(p.Surface2);
+            if (map == null) return;
+            Size w = World;
+            RectangleF area = new RectangleF(left, top, w.Width * zoom, w.Height * zoom);
+            if (sizes.Count > 0)
+            {
+                int k = 0;
+                while (k + 1 < sizes.Count && sizes[k + 1].Width >= area.Width) k++;
+                g.InterpolationMode = pressed ? InterpolationMode.Low : InterpolationMode.HighQualityBilinear;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.DrawImage(sizes[k], area);
+                g.PixelOffsetMode = PixelOffsetMode.Default;
+            }
+            else
+            {
+                using (SolidBrush b = new SolidBrush(p.Surface)) g.FillRectangle(b, area);
+                float step = 50 * zoom;
+                while (step < D(18)) step *= 2;
+                using (SolidBrush b = new SolidBrush(p.Border))
+                    for (float x = left + step; x < area.Right - 2 && x < Width; x += step)
+                    {
+                        if (x < 0) continue;
+                        for (float y = top + step; y < area.Bottom - 2 && y < Height; y += step) if (y >= 0) g.FillRectangle(b, x, y, D(2), D(2));
+                    }
+            }
+            using (Pen pen = new Pen(p.Border)) g.DrawRectangle(pen, area.X, area.Y, area.Width, area.Height);
+            Icons.Smooth(g);
+            for (int turn = 0; turn < 4; turn++)
+                foreach (MapSpot s in map.Spots)
+                {
+                    bool sel = Selected.Contains(s.Host);
+                    if (sel != (turn > 1)) continue;
+                    Host h = Store.FindHost(s.Host);
+                    Point c = At(s);
+                    if (h == null || c.X < -D(100) || c.Y < -D(60) || c.X > Width + D(100) || c.Y > Height + D(60)) continue;
+                    Marker(g, c, h, sel, s.Host == hover, false, turn % 2 == 0);
+                }
+            if (Placing.Count > 0 && ghost.X >= 0)
+            {
+                Marker(g, ghost, Placing[0], false, true, true, true);
+                if (Placing.Count > 1)
+                {
+                    string n = Placing.Count.ToString();
+                    int r = Radius, b = D(22);
+                    RectangleF br = new RectangleF(ghost.X + r * 0.4f, ghost.Y - r - D(6), Math.Max(b, Ui.Measure(n, Fonts.Strong(12f * Ui.Sc)).Width + D(12)), b);
+                    Ui.FillRound(g, br, b / 2f, p.Orange);
+                    Ui.Text(g, n, Fonts.Strong(12f * Ui.Sc), Rectangle.Round(br), Theme.Charcoal, Ui.Center);
+                }
+            }
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Text;
+using System.Windows.Forms;
+
+namespace Switchsmith
+{
+    internal sealed class MapPage : Pane, IPage
+    {
+        private readonly MainForm main;
+        private readonly TextField search;
+        public readonly ItemList List;
+        private readonly Dropdown pick;
+        private readonly Btn more, check, zoomOut, zoomIn, fit, tune;
+        private readonly Label state;
+        private readonly Card frame;
+        public readonly MapCanvas Canvas;
+        private readonly Card spot;
+        private readonly Label spotName, spotState;
+        private readonly Btn spotOpen, spotEdit, spotRemove;
+        private readonly Card hint;
+        private readonly Label hintText;
+        private readonly Btn hintStop;
+        private readonly EmptyState empty;
+        private readonly Card panel;
+        private readonly ScrollPanel options;
+        private readonly Btn dropPicture;
+        private readonly Timer timer;
+        private readonly HashSet<string> closed = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
+        private readonly Dictionary<string, FolderRow> folders = new Dictionary<string, FolderRow>(StringComparer.CurrentCultureIgnoreCase);
+        private static bool tuning;
+        private bool filling;
+        private bool? blankShown;
+
+        public MapPage(MainForm main)
+        {
+            this.main = main;
+            BackColor = Theme.P.Bg;
+            search = new TextField("", L.T("searchSwitches"), "search", false, false);
+            search.Changed += delegate { FillList(); };
+            Controls.Add(search);
+            List = new ItemList();
+            List.Gap = 1;
+            List.EmptyNova = false;
+            List.HeightOf = delegate { return D(34); };
+            List.PaintItem = PaintRow;
+            List.ItemClicked += Clicked;
+            List.CanDrag = delegate(object o) { return o is FolderRow || Maps.Current.Find(((Host)o).Id) == null; };
+            List.DraggedOut += DraggedOut;
+            Controls.Add(List);
+
+            pick = new Dropdown();
+            pick.Changed += delegate { if (!filling) Switch(Maps.All.Find(delegate(SiteMap m) { return m.Id == pick.Value as string; })); };
+            Controls.Add(pick);
+            more = new Btn(null, "more_vert", BtnKind.Ghost, delegate { MapMenu(); });
+            more.Tip = L.T("mapMenu");
+            Controls.Add(more);
+            state = Ui.Label("", Fonts.Body(13f * Ui.Sc), Theme.P.Muted);
+            state.AutoSize = false;
+            state.TextAlign = ContentAlignment.MiddleLeft;
+            state.AutoEllipsis = true;
+            Controls.Add(state);
+            check = new Btn(L.T("mapCheck"), "sensors", BtnKind.Secondary, delegate { CheckNow(); });
+            Controls.Add(check);
+            zoomOut = new Btn(null, "remove", BtnKind.Ghost, delegate { Canvas.ZoomBy(1 / 1.25f); }) { Tip = L.T("mapZoomOut") };
+            zoomIn = new Btn(null, "add", BtnKind.Ghost, delegate { Canvas.ZoomBy(1.25f); }) { Tip = L.T("mapZoomIn") };
+            fit = new Btn(null, "fit_screen", BtnKind.Ghost, delegate { Canvas.Fit(); }) { Tip = L.T("mapFit") };
+            tune = new Btn(null, "tune", BtnKind.Ghost, delegate { ShowOptions(!tuning); }) { Tip = L.T("mapOptions") };
+            foreach (Btn b in new[] { zoomOut, zoomIn, fit, tune }) Controls.Add(b);
+
+            frame = new Card();
+            Controls.Add(frame);
+            Canvas = new MapCanvas();
+            frame.Controls.Add(Canvas);
+            Canvas.SelectionChanged += delegate { RefreshSpot(); RefreshHint(); List.Invalidate(); };
+            Canvas.ViewChanged += PlaceSpot;
+            Canvas.Placed += delegate { Maps.Save(); RefreshAll(); CheckSoon(); };
+            Canvas.Moved += Maps.Save;
+            Canvas.DeletePressed += RemoveSelected;
+            Canvas.Opened += Open;
+            Canvas.MenuRequested += SpotMenu;
+
+            spot = new Card();
+            spot.Visible = false;
+            spot.Behind = delegate(Graphics g) { Canvas.PaintBehind(g, spot); };
+            spotName = Ui.Label("", Fonts.Strong(14f * Ui.Sc), Theme.P.Text);
+            spotState = Ui.Label("", Fonts.Body(12.5f * Ui.Sc), Theme.P.Muted);
+            foreach (Label l in new[] { spotName, spotState }) { l.AutoSize = false; l.AutoEllipsis = true; spot.Controls.Add(l); }
+            spotOpen = new Btn(L.T("connect"), "play_arrow", BtnKind.Primary, delegate { Open(One); }).Small();
+            spotEdit = new Btn(null, "edit", BtnKind.Ghost, delegate { Edit(One); }).Small();
+            spotEdit.Tip = L.T("edit");
+            spotRemove = new Btn(null, "delete", BtnKind.Ghost, delegate { RemoveSelected(); }).Small();
+            spotRemove.Tip = L.T("mapRemove");
+            foreach (Btn b in new[] { spotOpen, spotEdit, spotRemove }) spot.Controls.Add(b);
+            Canvas.Controls.Add(spot);
+
+            hint = new Card();
+            hint.Visible = false;
+            hint.Behind = delegate(Graphics g) { Canvas.PaintBehind(g, hint); };
+            hintText = Ui.Label("", Fonts.Strong(13f * Ui.Sc), Theme.P.Text);
+            hintText.AutoSize = false;
+            hintText.TextAlign = ContentAlignment.MiddleLeft;
+            hintText.AutoEllipsis = true;
+            hint.Controls.Add(hintText);
+            hintStop = new Btn(null, "close", BtnKind.Ghost, delegate { Canvas.StopPlacing(); }).Small();
+            hint.Controls.Add(hintStop);
+            Canvas.Controls.Add(hint);
+            empty = new EmptyState(L.T("mapEmpty"), L.T("mapEmptyText"), L.T("mapPicture"), "image", delegate { ChoosePicture(); });
+            frame.Controls.Add(empty);
+
+            panel = new Card();
+            panel.Title = L.T("mapOptions");
+            panel.Icon = "tune";
+            Controls.Add(panel);
+            options = new ScrollPanel();
+            options.BackColor = options.Content.BackColor = Theme.P.Surface;
+            panel.Controls.Add(options);
+            dropPicture = new Btn(L.T("mapNoPicture"), "delete", BtnKind.Secondary, delegate { Maps.DropPicture(Maps.Current); Maps.Save(); Open(Maps.Current); }).Small();
+            BuildOptions();
+
+            timer = new Timer();
+            timer.Interval = 1000;
+            timer.Tick += delegate { Tick(); };
+            timer.Start();
+            Store.HostsChanged += HostsChanged;
+            Open(Maps.Current);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { timer.Dispose(); Store.HostsChanged -= HostsChanged; }
+            base.Dispose(disposing);
+        }
+
+        private static int D(float v) { return Ui.D(v); }
+
+        private Host One
+        {
+            get
+            {
+                if (Canvas.Selected.Count != 1) return null;
+                foreach (string id in Canvas.Selected) return Store.FindHost(id);
+                return null;
+            }
+        }
+
+        public void Shown()
+        {
+            RefreshAll();
+            if (Store.Settings.MapAuto) CheckNow();
+        }
+
+        private void HostsChanged()
+        {
+            if (IsDisposed) return;
+            Canvas.Selected.RemoveWhere(delegate(string id) { return Store.FindHost(id) == null; });
+            RefreshAll();
+        }
+
+        public void Open(SiteMap m)
+        {
+            Maps.Current = m;
+            filling = true;
+            pick.Items.Clear();
+            foreach (SiteMap x in Maps.All) pick.Items.Add(new DropItem(x.Name, x.Id) { Icon = "map" });
+            pick.SelectValue(m.Id);
+            pick.Invalidate();
+            filling = false;
+            Canvas.Show(m);
+            RefreshAll();
+        }
+
+        private void Switch(SiteMap m)
+        {
+            if (m == null) return;
+            Open(m);
+            Maps.Save();
+            CheckSoon();
+        }
+
+        private void RefreshAll()
+        {
+            FillList();
+            RefreshState();
+            RefreshSpot();
+            RefreshHint();
+            dropPicture.Enabled = Maps.Current.Picture.Length > 0;
+            Canvas.Invalidate();
+        }
+
+        private List<Host> Placed
+        {
+            get
+            {
+                List<Host> l = new List<Host>();
+                foreach (MapSpot s in Maps.Current.Spots)
+                {
+                    Host h = Store.FindHost(s.Host);
+                    if (h != null) l.Add(h);
+                }
+                return l;
+            }
+        }
+
+        private void RefreshState()
+        {
+            int up = 0, down = 0;
+            List<Host> placed = Placed;
+            foreach (Host h in placed)
+            {
+                Reach r = MapCheck.Of(h);
+                if (r == Reach.Up) up++;
+                else if (r == Reach.Down) down++;
+            }
+            state.Text = placed.Count == 0 ? "" : MapCheck.Running && up + down == 0 ? L.T("mapChecking") : up + down == 0 ? L.T("mapNotChecked") : L.F(down == 0 ? "mapUp" : "mapUpDown", up, down);
+            Tips.Set(state, state.Text);
+            check.Enabled = placed.Count > 0;
+        }
+
+        private void RefreshHint()
+        {
+            int n = Canvas.Placing.Count;
+            hint.Visible = n > 0;
+            bool blank = n == 0 && Maps.Current.Picture.Length == 0 && Placed.Count == 0;
+            if (blankShown != blank) { blankShown = blank; empty.Visible = blank; Canvas.Visible = !blank; }
+            if (n > 0) hintText.Text = n == 1 ? L.F("mapPlaceOne", Canvas.Placing[0].Name) : L.F("mapPlaceMany", n);
+            Lay();
+        }
+
+        private void RefreshSpot()
+        {
+            int n = Canvas.Selected.Count;
+            Host h = One;
+            spot.Visible = n > 0 && Canvas.Placing.Count == 0;
+            if (n == 0) return;
+            spotOpen.Visible = spotEdit.Visible = h != null;
+            spotName.Text = h != null ? h.Name : L.F("mapSelected", n);
+            if (h != null)
+            {
+                Session s = Sessions.For(h.Id);
+                bool open = s != null && s.State != SessionState.Closed;
+                string text = L.T(open ? h.IsRdp ? "openSwitch" : "openTerminal" : "connect");
+                if (spotOpen.Text != text) spotOpen.SetText(text);
+                Reach r = MapCheck.Of(h);
+                long ms = MapCheck.DelayOf(h);
+                spotState.Text = h.Kind == "demo" ? L.T("mapLab") : h.Target + ", " + (r == Reach.Up ? ms >= 0 ? L.F("mapUpMs", ms) : L.T("mapUpOne") : L.T(r == Reach.Down ? "mapDownOne" : r == Reach.None ? "mapNone" : "mapNotChecked"));
+                spotState.ForeColor = r == Reach.Down ? Theme.P.Danger : Theme.P.Muted;
+            }
+            else { spotState.Text = L.T("mapSelectedText"); spotState.ForeColor = Theme.P.Muted; }
+            PlaceSpot();
+        }
+
+        private void PlaceSpot()
+        {
+            if (!spot.Visible) return;
+            Host one = One;
+            int buttons = one == null ? spotRemove.Width : spotOpen.Width + spotEdit.Width + spotRemove.Width + D(8);
+            int text = Math.Max(Ui.Measure(spotName.Text, spotName.Font).Width, Ui.Measure(spotState.Text, spotState.Font).Width) + D(8);
+            int room = Math.Min(D(520), Canvas.Width - D(24));
+            bool wide = room - buttons - D(44) >= D(150);
+            int w = wide ? Math.Min(room, text + buttons + D(44)) : room, h = D(wide ? 62 : 102);
+            Rectangle at = new Rectangle((Canvas.Width - w) / 2, Canvas.Height - h - D(12), w, h);
+            MapSpot s = one == null ? null : Maps.Current.Find(one.Id);
+            if (s != null)
+            {
+                Rectangle marker = new Rectangle(Canvas.At(s), Size.Empty);
+                marker.Inflate(D(60), Canvas.Radius + D(30));
+                if (marker.IntersectsWith(at)) at.Y = D(12);
+            }
+            spot.Bounds = at;
+            int tw = wide ? w - buttons - D(44) : w - D(32);
+            spotName.Bounds = new Rectangle(D(16), D(10), tw, D(21));
+            spotState.Bounds = new Rectangle(D(16), D(31), tw, D(20));
+            int x = wide ? w - buttons - D(12) : D(14), y = wide ? (h - spotRemove.Height) / 2 : D(58);
+            if (one != null)
+            {
+                spotOpen.Location = new Point(x, y);
+                spotEdit.Location = new Point(spotOpen.Right + D(6), y);
+                x = spotEdit.Right + D(2);
+            }
+            spotRemove.Location = new Point(x, y);
+            spot.Invalidate();
+        }
+
+        private int AddLevel(List<object> items, string parent, int depth, string q)
+        {
+            int count = 0;
+            foreach (object item in Store.Level(parent))
+            {
+                Host h = item as Host;
+                if (h != null)
+                {
+                    if (q.Length > 0 && h.Name.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) < 0 && h.Address.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    items.Add(h);
+                    count++;
+                    continue;
+                }
+                string path = (string)item;
+                FolderRow row;
+                if (!folders.TryGetValue(path, out row)) folders[path] = row = new FolderRow();
+                row.Path = path;
+                row.Depth = depth;
+                row.Open = q.Length > 0 || !closed.Contains(path);
+                List<object> inside = new List<object>();
+                bool named = q.Length > 0 && Store.LeafOf(path).IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0;
+                row.Count = AddLevel(inside, path, depth + 1, named ? "" : q);
+                count += row.Count;
+                if (row.Count == 0) continue;
+                items.Add(row);
+                if (row.Open) items.AddRange(inside);
+            }
+            return count;
+        }
+
+        private void FillList()
+        {
+            List<object> items = new List<object>();
+            AddLevel(items, "", 0, search.Text.Trim());
+            List.EmptyTitle = L.T(Store.Hosts.Count == 0 ? "mapNoHosts" : "mapNoMatch");
+            List.EmptyText = Store.Hosts.Count == 0 ? L.T("mapNoHostsText") : null;
+            List.SetItems(items, null);
+        }
+
+        private static List<Host> Inside(string path)
+        {
+            return Store.Hosts.FindAll(delegate(Host h) { return Store.Inside(h.Group, path); });
+        }
+
+        private void PaintRow(Graphics g, Rectangle r, object item, bool sel, bool hover)
+        {
+            Palette p = Theme.P;
+            FolderRow f = item as FolderRow;
+            Host h = item as Host;
+            ItemList.Row(g, r, h != null && Canvas.Selected.Contains(h.Id), hover);
+            if (f != null)
+            {
+                int x = r.X + D(12) + Math.Min(f.Depth, 6) * D(14);
+                Icons.Draw(g, f.Open ? "expand_more" : "chevron_right", new RectangleF(x, r.Y, D(18), r.Height), p.Muted, 17 * Ui.Sc, false);
+                Icons.Draw(g, f.Open ? "folder_open" : "folder", new RectangleF(x + D(19), r.Y, D(20), r.Height), p.Teal, 18 * Ui.Sc, true);
+                int on = 0;
+                List<Host> all = Inside(f.Path);
+                foreach (Host i in all) if (Maps.Current.Find(i.Id) != null) on++;
+                string n = on + "/" + all.Count;
+                Font small = Fonts.Body(12f * Ui.Sc);
+                int nw = Ui.Measure(n, small).Width;
+                Ui.Text(g, Store.LeafOf(f.Path), Fonts.Strong(13.5f * Ui.Sc), new Rectangle(x + D(46), r.Y, r.Right - x - D(46) - nw - D(26), r.Height), p.Text, Ui.Left);
+                Ui.Text(g, n, small, new Rectangle(r.Right - D(16) - nw, r.Y, nw + D(2), r.Height), p.Muted, Ui.Left);
+                return;
+            }
+            bool placed = Maps.Current.Find(h.Id) != null;
+            int depth = h.Group.Length == 0 ? 0 : Math.Min(h.Group.Split('/').Length, 7);
+            int ix = r.X + D(14) + depth * D(14) + (depth > 0 ? D(3) : 0);
+            Icons.Draw(g, SwitchesPage.KindIcon(h), new RectangleF(ix, r.Y, D(20), r.Height), placed ? MapCanvas.ColorOf(MapCheck.Of(h)) : p.Muted, 18 * Ui.Sc, false);
+            Ui.Text(g, h.Name, Fonts.Strong(13.5f * Ui.Sc), new Rectangle(ix + D(29), r.Y, r.Right - ix - D(29) - D(44), r.Height), placed ? p.Text : p.Muted, Ui.Left);
+            if (placed || hover) Icons.Draw(g, placed ? "check" : "add", new RectangleF(r.Right - D(36), r.Y, D(20), r.Height), placed ? p.Muted : p.Orange, 18 * Ui.Sc, false);
+        }
+
+        private void Clicked(object item, Point pt)
+        {
+            FolderRow f = item as FolderRow;
+            if (f != null)
+            {
+                int x = D(12) + Math.Min(f.Depth, 6) * D(14);
+                if (pt.X < x + D(20))
+                {
+                    if (!closed.Remove(f.Path)) closed.Add(f.Path);
+                    FillList();
+                    return;
+                }
+            }
+            List<Host> all = f != null ? Inside(f.Path) : new List<Host> { (Host)item };
+            List<Host> free = all.FindAll(delegate(Host h) { return Maps.Current.Find(h.Id) == null; });
+            if (free.Count > 0) { Canvas.StartPlacing(free); return; }
+            Canvas.StopPlacing();
+            Canvas.Choose(all.ConvertAll(delegate(Host h) { return h.Id; }));
+            if (all.Count == 1) Canvas.Reveal(all[0].Id);
+        }
+
+        private void DraggedOut(object item, Point screen, bool dropped)
+        {
+            FolderRow f = item as FolderRow;
+            if (Canvas.Placing.Count == 0)
+            {
+                List<Host> free = (f != null ? Inside(f.Path) : new List<Host> { (Host)item }).FindAll(delegate(Host h) { return Maps.Current.Find(h.Id) == null; });
+                if (free.Count == 0) return;
+                Canvas.StartPlacing(free);
+            }
+            Point p = Canvas.PointToClient(screen);
+            bool over = Canvas.ClientRectangle.Contains(p);
+            Canvas.Ghost(over ? p : new Point(-1, -1));
+            if (dropped && over) Canvas.PlaceAt(p);
+            if (dropped) Canvas.StopPlacing();
+        }
+
+        private void Open(Host h)
+        {
+            if (h == null) return;
+            main.SelectTab(0);
+            main.Switches.Connect(h);
+        }
+
+        private void Edit(Host h) { if (h != null) main.Switches.EditHost(h); }
+
+        private void RemoveSelected()
+        {
+            if (Canvas.Selected.Count == 0) return;
+            HashSet<string> gone = new HashSet<string>(Canvas.Selected);
+            Maps.Current.Spots.RemoveAll(delegate(MapSpot s) { return gone.Contains(s.Host); });
+            Maps.Save();
+            Canvas.Choose(new string[0]);
+            RefreshAll();
+        }
+
+        private void SpotMenu(Host h, Point pt)
+        {
+            ContextMenuStrip m = ThemedMenu.Make();
+            if (h != null && Canvas.Selected.Count < 2)
+            {
+                ThemedMenu.Item(m, spotOpen.Text, "play_arrow", delegate { Open(h); });
+                ThemedMenu.Item(m, L.T("edit"), "edit", delegate { Edit(h); });
+                m.Items.Add(new ToolStripSeparator());
+            }
+            if (h != null) ThemedMenu.Item(m, L.T("mapRemove"), "delete", delegate { RemoveSelected(); });
+            else
+            {
+                ThemedMenu.Item(m, L.T("mapPicture"), "image", delegate { ChoosePicture(); });
+                ThemedMenu.Item(m, L.T("mapFit"), "fit_screen", delegate { Canvas.Fit(); });
+            }
+            m.Closed += delegate { BeginInvoke((Action)m.Dispose); };
+            m.Show(Canvas, pt);
+        }
+
+        private void MapMenu()
+        {
+            ContextMenuStrip m = ThemedMenu.Make();
+            ThemedMenu.Item(m, L.T("mapNew"), "add", delegate { NewMap(); });
+            ThemedMenu.Item(m, L.T("rename"), "edit", delegate { Rename(); });
+            m.Items.Add(new ToolStripSeparator());
+            ThemedMenu.Item(m, L.T("mapImport"), "download", delegate { ImportMap(); });
+            ThemedMenu.Item(m, L.T("mapExport"), "upload", delegate { ExportMap(); });
+            m.Items.Add(new ToolStripSeparator());
+            ThemedMenu.Item(m, L.T("mapDelete"), "delete", delegate { DeleteMap(); }).Tag = "danger";
+            m.Closed += delegate { BeginInvoke((Action)m.Dispose); };
+            m.Show(more, new Point(0, more.Height + D(4)));
+        }
+
+        private void NewMap()
+        {
+            string name = Dialogs.Input(main, L.T("mapNew"), L.T("mapName"), Maps.FreeName(L.T("tabMap")), "map");
+            if (string.IsNullOrEmpty(name)) return;
+            SiteMap m = new SiteMap { Name = Maps.FreeName(name) };
+            Maps.All.Add(m);
+            Switch(m);
+        }
+
+        private void Rename()
+        {
+            SiteMap m = Maps.Current;
+            string name = Dialogs.Input(main, L.T("rename"), L.T("mapName"), m.Name, "map");
+            if (string.IsNullOrEmpty(name) || name == m.Name) return;
+            m.Name = "";
+            m.Name = Maps.FreeName(name);
+            Switch(m);
+        }
+
+        private void DeleteMap()
+        {
+            SiteMap m = Maps.Current;
+            if (!Dialogs.Ask(main, L.T("mapDelete"), L.F("mapDeleteText", m.Name), L.T("delete"), L.T("cancel"), "delete", true)) return;
+            Maps.Remove(m);
+            Open(Maps.Current);
+        }
+
+        private void ChoosePicture()
+        {
+            using (OpenFileDialog d = new OpenFileDialog())
+            {
+                d.Filter = L.T("mapPictures") + "|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff";
+                if (d.ShowDialog(main) != DialogResult.OK) return;
+                UsePicture(d.FileName);
+            }
+        }
+
+        public void UsePicture(string path)
+        {
+            try
+            {
+                Maps.SetPicture(Maps.Current, File.ReadAllBytes(path));
+                Maps.Save();
+                Open(Maps.Current);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Map picture: " + ex.Message);
+                Dialogs.Problem(main, L.T("oops"), L.T("mapBadPicture"));
+            }
+        }
+
+        private void ExportMap()
+        {
+            using (SaveFileDialog d = new SaveFileDialog())
+            {
+                d.Filter = L.T("mapFiles") + " (*.json)|*.json";
+                d.FileName = Store.SafeName(Maps.Current.Name) + ".json";
+                if (d.ShowDialog(main) != DialogResult.OK) return;
+                try
+                {
+                    File.WriteAllText(d.FileName, Json.Write(Maps.Export(Maps.Current)), new UTF8Encoding(false));
+                    main.Notify(L.T("mapExported"), "ok");
+                }
+                catch (Exception ex) { Log.Error("Map export: " + ex.Message); Dialogs.Problem(main, L.T("oops"), ex.Message); }
+            }
+        }
+
+        private void ImportMap()
+        {
+            using (OpenFileDialog d = new OpenFileDialog())
+            {
+                d.Filter = L.T("mapFiles") + " (*.json)|*.json";
+                if (d.ShowDialog(main) != DialogResult.OK) return;
+                try
+                {
+                    int added;
+                    SiteMap m = Maps.Import(Json.ParseObj(File.ReadAllText(d.FileName, Encoding.UTF8)), out added);
+                    if (m == null) throw new FormatException(L.F("mapNotFile", Path.GetFileName(d.FileName)));
+                    Open(m);
+                    CheckSoon();
+                    main.Notify(added == 0 ? L.F("mapImported", m.Name) : L.F("mapImportedAdded", m.Name, added), "ok");
+                }
+                catch (Exception ex) { Log.Error("Map import: " + ex.Message); Dialogs.Problem(main, L.T("importFailed"), ex.Message); }
+            }
+        }
+
+        private void CheckSoon() { if (Store.Settings.MapAuto) CheckNow(); }
+
+        public void CheckNow()
+        {
+            MapCheck.Start(Placed, Store.Settings.MapWait, Store.Settings.MapPort, delegate
+            {
+                Sessions.Post(delegate { if (IsDisposed) return; RefreshState(); RefreshSpot(); Canvas.Invalidate(); List.Invalidate(); });
+            });
+            RefreshState();
+        }
+
+        private void Tick()
+        {
+            if (!Visible || Parent == null || main.WindowState == FormWindowState.Minimized || !Store.Settings.MapAuto) return;
+            if ((DateTime.Now - MapCheck.Last).TotalSeconds >= Store.Settings.MapEvery) CheckNow();
+        }
+
+        private void BuildOptions()
+        {
+            Settings s = Store.Settings;
+            Pane c = options.Content;
+            int w = D(300) - D(40), y = 0;
+            y = Head(c, L.T("mapBackground"), y, w);
+            Btn choose = new Btn(L.T("mapPicture"), "image", BtnKind.Secondary, delegate { ChoosePicture(); }).Small();
+            choose.Location = new Point(0, y);
+            c.Controls.Add(choose);
+            y = choose.Bottom + D(8);
+            dropPicture.Location = new Point(0, y);
+            c.Controls.Add(dropPicture);
+            y = dropPicture.Bottom + D(22);
+            y = Head(c, L.T("mapMarkers"), y, w);
+            y = Pick(c, L.T("mapSize"), new[] { L.T("mapSmall"), L.T("mapMedium"), L.T("mapLarge") }, s.MapSize, y, w, delegate(int i) { s.MapSize = i; });
+            y = Flip(c, L.T("mapNames"), null, s.MapNames, y, w, delegate(bool v) { s.MapNames = v; });
+            y = Flip(c, L.T("mapAddresses"), null, s.MapAddress, y, w, delegate(bool v) { s.MapAddress = v; });
+            y = Flip(c, L.T("mapLock"), L.T("mapLockHint"), s.MapLock, y, w, delegate(bool v) { s.MapLock = v; }) + D(10);
+            y = Head(c, L.T("mapPing"), y, w);
+            y = Flip(c, L.T("mapAuto"), L.T("mapAutoHint"), s.MapAuto, y, w, delegate(bool v) { s.MapAuto = v; if (v) CheckNow(); });
+            int[] every = { 10, 30, 60, 300 }, wait = { 500, 1000, 3000 };
+            y = Pick(c, L.T("mapEvery"), new[] { "10 s", "30 s", "1 min", "5 min" }, Math.Max(0, Array.IndexOf(every, s.MapEvery)), y, w, delegate(int i) { s.MapEvery = every[i]; });
+            y = Pick(c, L.T("mapWait"), new[] { "0.5 s", "1 s", "3 s" }, Math.Max(0, Array.IndexOf(wait, s.MapWait)), y, w, delegate(int i) { s.MapWait = wait[i]; });
+            y = Flip(c, L.T("mapPort"), L.T("mapPortHint"), s.MapPort, y, w, delegate(bool v) { s.MapPort = v; CheckNow(); });
+            options.SetContentHeight(y);
+        }
+
+        private static int Head(Pane c, string text, int y, int w)
+        {
+            Label l = Ui.Label(text, Fonts.Strong(12.5f * Ui.Sc), Theme.P.Muted);
+            l.Location = new Point(0, y);
+            c.Controls.Add(l);
+            return y + D(28);
+        }
+
+        private int Flip(Pane c, string text, string more, bool value, int y, int w, Action<bool> set)
+        {
+            Toggle t = new Toggle(value);
+            t.Location = new Point(w - t.Width, y);
+            t.Changed += delegate { set(t.Checked); Store.SaveSettings(); Canvas.Invalidate(); PlaceSpot(); };
+            c.Controls.Add(t);
+            Label l = Ui.Label(text, Fonts.Strong(13.5f * Ui.Sc), Theme.P.Text);
+            l.AutoSize = false;
+            int tw = w - t.Width - D(12), h = Ui.WrapHeight(text, l.Font, tw) + D(2);
+            l.Bounds = new Rectangle(0, y + D(1), tw, h);
+            c.Controls.Add(l);
+            y = l.Bottom;
+            if (more != null)
+            {
+                Label m = Ui.Label(more, Fonts.Body(12.5f * Ui.Sc), Theme.P.Muted);
+                m.AutoSize = false;
+                m.Bounds = new Rectangle(0, y + D(2), tw, Ui.WrapHeight(more, m.Font, tw) + D(2));
+                c.Controls.Add(m);
+                y = m.Bottom;
+            }
+            return Math.Max(y, t.Bottom) + D(14);
+        }
+
+        private int Pick(Pane c, string text, string[] items, int at, int y, int w, Action<int> set)
+        {
+            Label l = Ui.Label(text, Fonts.Strong(13.5f * Ui.Sc), Theme.P.Text);
+            l.Location = new Point(0, y);
+            c.Controls.Add(l);
+            Segmented s = new Segmented(items, at);
+            s.Stretch = true;
+            s.Bounds = new Rectangle(0, y + D(24), w, s.Height);
+            s.Changed += delegate { set(s.SelectedIndex); Store.SaveSettings(); Canvas.Invalidate(); PlaceSpot(); };
+            c.Controls.Add(s);
+            return s.Bottom + D(16);
+        }
+
+        public void ShowOptions(bool on)
+        {
+            tuning = on;
+            Lay();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            Lay();
+        }
+
+        private void Lay()
+        {
+            if (options == null || empty == null || Width < 100) return;
+            int m = D(18), side = D(264), bar = D(40), y = D(18);
+            search.Bounds = new Rectangle(m, y, side, bar);
+            List.Bounds = new Rectangle(m, y + bar + D(12), side, Height - y - bar - D(12) - m);
+            int x = m + side + D(18), right = Width - m;
+            pick.Bounds = new Rectangle(x, y, D(200), bar);
+            more.Location = new Point(pick.Right + D(4), y + (bar - more.Height) / 2);
+            int rx = right;
+            tune.Kind = tuning ? BtnKind.Secondary : BtnKind.Ghost;
+            foreach (Btn b in new[] { tune, fit, zoomIn, zoomOut })
+            {
+                rx -= b.Width;
+                b.Location = new Point(rx, y + (bar - b.Height) / 2);
+                b.Invalidate();
+            }
+            rx -= check.Width + D(8);
+            check.Location = new Point(rx, y + (bar - check.Height) / 2);
+            state.Bounds = new Rectangle(more.Right + D(8), y, Math.Max(0, rx - more.Right - D(16)), bar);
+            Tips.Set(state, state.Text);
+            int top = y + bar + D(12), pw = tuning ? D(300) : 0;
+            panel.Visible = tuning;
+            panel.Bounds = new Rectangle(right - D(300), top, D(300), Height - top - m);
+            options.Bounds = new Rectangle(D(20), D(58), D(300) - D(26), Math.Max(10, panel.Height - D(58) - D(14)));
+            frame.Bounds = new Rectangle(x, top, right - x - (tuning ? pw + D(14) : 0), Height - top - m);
+            empty.Bounds = new Rectangle(D(10), D(10), frame.Width - D(20), frame.Height - D(20));
+            Rectangle inner = new Rectangle(1, 1, frame.Width - 3, frame.Height - 3);
+            if (Canvas.Bounds != inner)
+            {
+                Canvas.Bounds = inner;
+                using (System.Drawing.Drawing2D.GraphicsPath p = Icons.Rounded(new RectangleF(0, 0, inner.Width, inner.Height), 13 * Ui.Sc)) Canvas.Region = new Region(p);
+            }
+            if (hint.Visible)
+            {
+                int hw = Math.Min(Canvas.Width - D(24), Ui.Measure(hintText.Text, hintText.Font).Width + D(82));
+                hint.Bounds = new Rectangle((Canvas.Width - hw) / 2, D(12), hw, D(46));
+                hintText.Bounds = new Rectangle(D(18), D(6), hw - D(66), D(34));
+                hintStop.Location = new Point(hw - hintStop.Width - D(8), (D(46) - hintStop.Height) / 2);
+            }
+            PlaceSpot();
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Windows.Forms;
+
+namespace Switchsmith
+{
+    internal static partial class DevRender
+    {
+        private static string Plan(string dir)
+        {
+            string path = Path.Combine(dir, "plan.png");
+            using (Bitmap b = new Bitmap(1800, 1100))
+            using (Graphics g = Graphics.FromImage(b))
+            using (Pen wall = new Pen(Color.FromArgb(70, 78, 88), 12))
+            using (Pen thin = new Pen(Color.FromArgb(120, 130, 140), 6))
+            using (Font f = new Font("Segoe UI", 26))
+            using (SolidBrush ink = new SolidBrush(Color.FromArgb(120, 130, 140)))
+            {
+                g.Clear(Color.White);
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.DrawRectangle(wall, 60, 60, 1680, 980);
+                int[] xs = { 460, 860, 1260 };
+                foreach (int x in xs) { g.DrawLine(thin, x, 60, x, 440); g.DrawLine(thin, x, 660, x, 1040); }
+                foreach (int y in new[] { 440, 660 })
+                    for (int i = 0; i < 4; i++) { int from = i == 0 ? 60 : xs[i - 1], to = i == 3 ? 1740 : xs[i]; g.DrawLine(thin, from, y, to - 110, y); g.DrawArc(thin, to - 200, y - 90, 180, 180, 180, 90); }
+                string[] names = { "Office 1", "Office 2", "Meeting", "Server room", "Workshop", "Storage", "Reception", "Canteen" };
+                for (int i = 0; i < 8; i++) g.DrawString(names[i], f, ink, (i % 4 == 0 ? 60 : xs[i % 4 - 1]) + 20, i < 4 ? 80 : 980);
+                b.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+            }
+            return path;
+        }
+
+        private static void Drag(Control c, Point from, Point to)
+        {
+            Mouse(c, 0x200, from.X, from.Y, 0);
+            Mouse(c, 0x201, from.X, from.Y, 1);
+            for (int i = 1; i <= 8; i++) Mouse(c, 0x200, from.X + (to.X - from.X) * i / 8, from.Y + (to.Y - from.Y) * i / 8, 1);
+            Mouse(c, 0x202, to.X, to.Y, 0);
+        }
+
+        private static int ListY(ItemList l, Predicate<object> which)
+        {
+            int y = 0;
+            foreach (object o in l.Items) { if (which(o)) return y + Ui.D(17); y += Ui.D(35); }
+            return -1;
+        }
+
+        private static void MapCheckUi(MainForm f, string dir)
+        {
+            Store.Hosts.Clear();
+            Store.Folders.Clear();
+            string[] names = { "SW-CORE-01", "SW-FLOOR1-A", "SW-FLOOR1-B", "SW-FLOOR2-A", "SW-WAREHOUSE", "Supervision PC", "SW-LAB" };
+            for (int i = 0; i < names.Length; i++)
+            {
+                Host h = new Host { Name = names[i], Address = i == 3 || i == 4 ? "switch" + i + ".invalid" : "127.0.0." + (i + 1), Kind = i == 5 ? "rdp" : i == 6 ? "demo" : "ssh", DemoModel = i == 6 ? "OS6360-PH48" : "" };
+                h.Group = i == 0 || i == 5 ? "" : Store.EnsureFolder(i < 4 ? "Head office" : "Warehouse");
+                if (h.IsRdp) h.Port = 3389;
+                Store.Hosts.Add(h);
+            }
+            Store.SaveHosts();
+            f.SelectTab(5);
+            Pump(300);
+            MapPage page = f.Map;
+            MapCanvas c = page.Canvas;
+            Say(!c.Visible && page.Visible, "an empty map explains what to do");
+            Shot(f, Path.Combine(dir, "map-0-empty.png"));
+            page.UsePicture(Plan(dir));
+            Pump(200);
+            Say(c.Visible && c.World.Width == 1800, "the background is shown");
+            SiteMap m = Maps.Current;
+            Point centre = new Point(c.Width / 2, c.Height / 2);
+
+            Click(page.List, Ui.D(120), ListY(page.List, delegate(object o) { return o is Host && ((Host)o).Name == "SW-CORE-01"; }));
+            Pump(100);
+            Say(c.Placing.Count == 1, "a click on a connection starts placing it");
+            Mouse(c, 0x200, centre.X, centre.Y, 0);
+            Pump(100);
+            Shot(f, Path.Combine(dir, "map-1-placing.png"));
+            Click(c, c.Width * 82 / 100, c.Height * 30 / 100);
+            Pump(200);
+            Host core = Store.Hosts[0];
+            Say(m.Find(core.Id) != null && c.Placing.Count == 0 && c.Selected.Contains(core.Id), "a click on the map places it");
+
+            FolderRow head = (FolderRow)page.List.Items.Find(delegate(object o) { return o is FolderRow && ((FolderRow)o).Path == "Head office"; });
+            Click(page.List, Ui.D(120), ListY(page.List, delegate(object o) { return o == head; }));
+            Pump(100);
+            Say(c.Placing.Count == 3, "a click on a folder places all of it");
+            Mouse(c, 0x200, centre.X, centre.Y, 0);
+            Pump(60);
+            Shot(f, Path.Combine(dir, "map-2-folder.png"));
+            Click(c, c.Width * 30 / 100, c.Height * 27 / 100);
+            Pump(200);
+            Say(m.Spots.Count == 4 && c.Selected.Count == 3, "the folder is on the map");
+
+            int wy = ListY(page.List, delegate(object o) { return o is FolderRow && ((FolderRow)o).Path == "Warehouse"; });
+            Point to = page.List.PointToClient(c.PointToScreen(new Point(c.Width * 36 / 100, c.Height * 78 / 100)));
+            Drag(page.List, new Point(Ui.D(120), wy), to);
+            Pump(200);
+            Say(m.Spots.Count == 6 && c.Placing.Count == 0, "a folder can be dragged from the list, " + m.Spots.Count);
+            Click(page.List, Ui.D(26), wy);
+            Pump(80);
+            Say(c.Placing.Count == 0 && !page.List.Items.Exists(delegate(object o) { return o is Host && ((Host)o).Name == "SW-LAB"; }), "the arrow closes a folder in the list");
+            Click(page.List, Ui.D(26), wy);
+
+            MapSpot spot = m.Find(core.Id);
+            Point at = c.At(spot);
+            Drag(c, at, new Point(at.X - Ui.D(60), at.Y + Ui.D(50)));
+            Pump(100);
+            Say(Math.Abs(c.At(spot).X - at.X + Ui.D(60)) <= Ui.D(1) && Math.Abs(c.At(spot).Y - at.Y - Ui.D(50)) <= Ui.D(1), "a marker can be dragged");
+            Store.Settings.MapLock = true;
+            at = c.At(spot);
+            Drag(c, at, new Point(at.X + Ui.D(60), at.Y));
+            Say(c.At(spot) == at, "locked markers stay in place");
+            Store.Settings.MapLock = false;
+            WaitFor(delegate { return !MapCheck.Running; }, 20000);
+            page.CheckNow();
+            WaitFor(delegate { return !MapCheck.Running; }, 20000);
+            Pump(300);
+            Say(MapCheck.Of(core) == Reach.Up && MapCheck.Of(Store.Hosts[3]) == Reach.Down, "reachable in green, others in red");
+            Shot(f, Path.Combine(dir, "map-3-full.png"));
+
+            float z = c.Zoom;
+            c.ZoomBy(1.6f);
+            Pump(60);
+            Point empty = new Point(c.Width / 2, c.Height - Ui.D(20));
+            Drag(c, empty, new Point(empty.X + Ui.D(80), empty.Y - Ui.D(40)));
+            Say(c.Zoom > z * 1.5f, "zoom and move");
+            Shot(f, Path.Combine(dir, "map-4-zoom.png"));
+            c.Fit();
+            Say(Math.Abs(c.Zoom - z) < 0.001f, "the whole map fits again");
+
+            c.Choose(new[] { Store.Hosts[4].Id });
+            Mouse(c, 0x100, 0, 0, 0);
+            SendMessage(c.Handle, 0x100, (IntPtr)(int)Keys.Delete, IntPtr.Zero);
+            Pump(100);
+            Say(m.Find(Store.Hosts[4].Id) == null && Store.Hosts.Count == 7, "Delete takes it off the map and keeps the connection");
+            Click(page.List, Ui.D(120), ListY(page.List, delegate(object o) { return o is Host && ((Host)o).Name == "SW-WAREHOUSE"; }));
+            SendMessage(c.Handle, 0x100, (IntPtr)(int)Keys.Escape, IntPtr.Zero);
+            Say(c.Placing.Count == 0 && m.Spots.Count == 5, "Escape stops placing");
+            m.Place(Store.Hosts[4].Id, 0.3, 0.75);
+
+            foreach (string lang in new[] { "en", "fr" })
+            {
+                L.Lang = Store.Settings.Language = lang;
+                Theme.Apply(lang == "en" ? "light" : "dark", "dark");
+                f.Rebuild();
+                Pump(300);
+                page = f.Map;
+                page.ShowOptions(true);
+                page.Canvas.Choose(new[] { lang == "en" ? core.Id : Store.Hosts[3].Id });
+                Pump(300);
+                Shot(f, Path.Combine(dir, "map-5-settings-" + lang + ".png"));
+                ScrollPanel sp = Find<ScrollPanel>(page, delegate(ScrollPanel x) { return x.Visible; });
+                sp.ScrollTo(sp.Max);
+                Store.Settings.MapAddress = true;
+                Pump(150);
+                Shot(f, Path.Combine(dir, "map-6-settings-end-" + lang + ".png"));
+                Store.Settings.MapAddress = false;
+                sp.ScrollTo(0);
+                page.ShowOptions(false);
+                Pump(100);
+                Shot(f, Path.Combine(dir, "map-7-" + lang + ".png"));
+            }
+            page.Canvas.Choose(new string[0]);
+            if (f.Width == 1280)
+            {
+                L.Lang = Store.Settings.Language = "en";
+                Maps.Current.Name = "Head office";
+                Theme.Apply("light", "light");
+                f.Rebuild();
+                Pump(400);
+                page = f.Map;
+                Shot(f, Path.Combine(dir, "map-site.png"));
+            }
+            Host lab = Store.Hosts[6];
+            Point lp = page.Canvas.At(m.Find(lab.Id));
+            Mouse(page.Canvas, 0x201, lp.X, lp.Y, 1);
+            Mouse(page.Canvas, 0x202, lp.X, lp.Y, 0);
+            Mouse(page.Canvas, 0x203, lp.X, lp.Y, 1);
+            Mouse(page.Canvas, 0x202, lp.X, lp.Y, 0);
+            WaitFor(delegate { return Sessions.For(lab.Id) != null && Sessions.For(lab.Id).Visual && Sessions.StatusOf(lab.Id).Count > 0; }, 20000);
+            Idle(lab);
+            Say(f.Tab == 0 && Sessions.For(lab.Id).State == SessionState.Connected, "a double click connects");
+
+            int forms = Application.OpenForms.Count;
+            f.Close();
+            Say(!f.IsDisposed && f.Visible && Application.OpenForms.Count == forms, "closing stays in the same window");
+            Shot(f, Path.Combine(dir, "closing.png"));
+            System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+            WaitFor(delegate { return f.IsDisposed; }, 15000);
+            Say(f.IsDisposed && Sessions.All.Count == 0, "then the window closes, " + sw.ElapsedMilliseconds + " ms");
+            MainForm quick = new MainForm(0) { StartPosition = FormStartPosition.Manual, Location = new Point(-32000, 10), ShowInTaskbar = false };
+            quick.Show();
+            quick.Close();
+            Say(quick.IsDisposed, "without a session it closes at once");
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+
+namespace Switchsmith
+{
+    internal sealed class MapSpot
+    {
+        public string Host = "";
+        public double X, Y;
+    }
+
+    internal sealed class SiteMap
+    {
+        public string Id = Guid.NewGuid().ToString("N");
+        public string Name = "";
+        public string Picture = "";
+        public readonly List<MapSpot> Spots = new List<MapSpot>();
+
+        public string PicturePath { get { return Picture.Length == 0 ? "" : Path.Combine(Maps.Folder, Picture); } }
+
+        public MapSpot Find(string host)
+        {
+            return Spots.Find(delegate(MapSpot s) { return s.Host == host; });
+        }
+
+        public void Place(string host, double x, double y)
+        {
+            MapSpot s = Find(host);
+            if (s == null) Spots.Add(s = new MapSpot { Host = host });
+            s.X = Math.Max(0, Math.Min(1, x));
+            s.Y = Math.Max(0, Math.Min(1, y));
+        }
+
+        public void PlaceGroup(List<Host> hosts, double x, double y, double stepX, double stepY)
+        {
+            int cols = (int)Math.Ceiling(Math.Sqrt(hosts.Count)), rows = (int)Math.Ceiling(hosts.Count / (double)Math.Max(1, cols));
+            if (cols > 1) stepX = Math.Min(stepX, 0.92 / (cols - 1));
+            if (rows > 1) stepY = Math.Min(stepY, 0.92 / (rows - 1));
+            double w = stepX * (cols - 1), h = stepY * (rows - 1);
+            double left = hosts.Count == 1 ? x : Math.Max(0.04, Math.Min(0.96 - w, x - w / 2)), top = hosts.Count == 1 ? y : Math.Max(0.04, Math.Min(0.96 - h, y - h / 2));
+            for (int i = 0; i < hosts.Count; i++) Place(hosts[i].Id, left + stepX * (i % cols), top + stepY * (i / cols));
+        }
+
+        public JObj ToJson()
+        {
+            JObj o = new JObj();
+            o["id"] = Id; o["name"] = Name; o["picture"] = Picture;
+            List<object> l = new List<object>();
+            foreach (MapSpot s in Spots)
+            {
+                JObj j = new JObj();
+                j["host"] = s.Host; j["x"] = s.X; j["y"] = s.Y;
+                l.Add(j);
+            }
+            o["spots"] = l;
+            return o;
+        }
+
+        public static SiteMap FromJson(JObj o)
+        {
+            SiteMap m = new SiteMap();
+            string id = o.Str("id");
+            if (id.Length > 0) m.Id = id;
+            m.Name = o.Str("name", L.T("tabMap"));
+            m.Picture = Path.GetFileName(o.Str("picture"));
+            foreach (JObj j in o.Objs("spots")) m.Place(j.Str("host"), Maps.Number(j, "x"), Maps.Number(j, "y"));
+            return m;
+        }
+    }
+
+    internal static class Maps
+    {
+        public const int MaxSide = 3200;
+        public static readonly List<SiteMap> All = new List<SiteMap>();
+        private static string current = "";
+
+        public static string Folder { get { return Path.Combine(Program.DataDir, "maps"); } }
+
+        public static SiteMap Current
+        {
+            get
+            {
+                SiteMap m = All.Find(delegate(SiteMap x) { return x.Id == current; });
+                if (m != null) return m;
+                if (All.Count == 0) All.Add(new SiteMap { Name = L.T("firstMap") });
+                current = All[0].Id;
+                return All[0];
+            }
+            set { current = value.Id; }
+        }
+
+        public static double Number(JObj o, string key)
+        {
+            object v;
+            if (!o.TryGetValue(key, out v) || v == null) return 0.5;
+            try
+            {
+                double d = Convert.ToDouble(v, System.Globalization.CultureInfo.InvariantCulture);
+                return double.IsNaN(d) || double.IsInfinity(d) ? 0.5 : d;
+            }
+            catch { return 0.5; }
+        }
+
+        public static void Load()
+        {
+            All.Clear();
+            JObj o = Store.Read("maps.json");
+            foreach (JObj j in o.Objs("maps")) All.Add(SiteMap.FromJson(j));
+            current = o.Str("current");
+        }
+
+        public static void Save()
+        {
+            JObj o = new JObj();
+            o["current"] = Current.Id;
+            List<object> l = new List<object>();
+            foreach (SiteMap m in All)
+            {
+                m.Spots.RemoveAll(delegate(MapSpot s) { return Store.FindHost(s.Host) == null; });
+                l.Add(m.ToJson());
+            }
+            o["maps"] = l;
+            Store.Write("maps.json", o);
+        }
+
+        public static string FreeName(string name)
+        {
+            string free = name;
+            for (int n = 2; All.Exists(delegate(SiteMap m) { return string.Equals(m.Name, free, StringComparison.CurrentCultureIgnoreCase); }); n++) free = name + " " + n;
+            return free;
+        }
+
+        public static void Remove(SiteMap m)
+        {
+            DropPicture(m);
+            All.Remove(m);
+            Save();
+        }
+
+        public static void DropPicture(SiteMap m)
+        {
+            string path = m.PicturePath;
+            m.Picture = "";
+            try { if (path.Length > 0 && File.Exists(path)) File.Delete(path); }
+            catch (Exception ex) { Log.Warn("Map picture: " + ex.Message); }
+        }
+
+        public static void SetPicture(SiteMap m, byte[] data)
+        {
+            string name = Guid.NewGuid().ToString("N");
+            byte[] kept = data;
+            using (MemoryStream ms = new MemoryStream(data))
+            using (Image im = Image.FromStream(ms))
+            {
+                string ext = im.RawFormat.Equals(ImageFormat.Png) ? ".png" : im.RawFormat.Equals(ImageFormat.Jpeg) ? ".jpg" : "";
+                if (ext.Length == 0 || Math.Max(im.Width, im.Height) > MaxSide)
+                {
+                    float k = Math.Min(1f, MaxSide / (float)Math.Max(im.Width, im.Height));
+                    using (Bitmap b = Copy(im, Math.Max(1, (int)(im.Width * k)), Math.Max(1, (int)(im.Height * k))))
+                    using (MemoryStream to = new MemoryStream()) { b.Save(to, ImageFormat.Png); kept = to.ToArray(); }
+                    ext = ".png";
+                }
+                name += ext;
+            }
+            Directory.CreateDirectory(Folder);
+            File.WriteAllBytes(Path.Combine(Folder, name), kept);
+            DropPicture(m);
+            m.Picture = name;
+        }
+
+        public static Bitmap Copy(Image im, int w, int h)
+        {
+            Bitmap b = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+            using (Graphics g = Graphics.FromImage(b))
+            using (ImageAttributes edge = new ImageAttributes())
+            {
+                edge.SetWrapMode(WrapMode.TileFlipXY);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(im, new Rectangle(0, 0, w, h), 0, 0, im.Width, im.Height, GraphicsUnit.Pixel, edge);
+            }
+            return b;
+        }
+
+        public static JObj Export(SiteMap m)
+        {
+            List<Host> hosts = new List<Host>();
+            List<object> spots = new List<object>();
+            foreach (MapSpot s in m.Spots)
+            {
+                Host h = Store.FindHost(s.Host);
+                if (h == null) continue;
+                JObj j = new JObj();
+                j["at"] = hosts.Count; j["x"] = s.X; j["y"] = s.Y;
+                spots.Add(j);
+                hosts.Add(h);
+            }
+            JObj o = new JObj();
+            o["app"] = "Switchsmith";
+            o["kind"] = "map";
+            o["version"] = Program.Version;
+            o["name"] = m.Name;
+            o["hosts"] = SwitchFile.Write(hosts, new List<string>(), "")["hosts"];
+            o["spots"] = spots;
+            if (m.Picture.Length > 0 && File.Exists(m.PicturePath)) o["picture"] = Convert.ToBase64String(File.ReadAllBytes(m.PicturePath));
+            return o;
+        }
+
+        private static bool Same(Host a, Host b)
+        {
+            if (a.Kind != b.Kind) return false;
+            if (a.Kind == "demo") return a.DemoModel == b.DemoModel && string.Equals(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase);
+            if (a.Kind == "serial") return a.ComPort == b.ComPort && string.Equals(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase);
+            return a.Port == b.Port && string.Equals(a.Address, b.Address, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static SiteMap Import(JObj o, out int added)
+        {
+            added = 0;
+            if (o.Str("app") != "Switchsmith" || o.Str("kind") != "map") return null;
+            SiteMap m = new SiteMap { Name = FreeName(o.Str("name", L.T("tabMap"))) };
+            string picture = o.Str("picture");
+            if (picture.Length > 0) SetPicture(m, Convert.FromBase64String(picture));
+            List<string> ids = new List<string>();
+            foreach (JObj j in o.Objs("hosts"))
+            {
+                Host h = Host.FromJson(j);
+                Host known = Store.Hosts.Find(delegate(Host x) { return Same(x, h); });
+                if (known != null) { ids.Add(known.Id); continue; }
+                h.Id = Guid.NewGuid().ToString("N");
+                h.Password = h.Kind == "demo" ? Secret.Protect("cisco") : "";
+                h.Enable = "";
+                h.Group = Store.EnsureFolder(h.Group);
+                Store.Hosts.Add(h);
+                ids.Add(h.Id);
+                added++;
+            }
+            foreach (JObj j in o.Objs("spots"))
+            {
+                int at = j.Int("at", -1);
+                if (at >= 0 && at < ids.Count) m.Place(ids[at], Number(j, "x"), Number(j, "y"));
+            }
+            All.Add(m);
+            Current = m;
+            if (added > 0) Store.SaveHosts();
+            Save();
+            return m;
+        }
+    }
+
+    internal enum Reach { Unknown, None, Up, Down }
+
+    internal static class MapCheck
+    {
+        private sealed class Job
+        {
+            public string Id, Address;
+            public int Port;
+        }
+
+        private static readonly object gate = new object();
+        private static readonly Dictionary<string, Reach> states = new Dictionary<string, Reach>();
+        private static readonly Dictionary<string, long> delays = new Dictionary<string, long>();
+        private static int left;
+        public static DateTime Last = DateTime.MinValue;
+        public static bool Running { get { lock (gate) return left > 0; } }
+
+        public static bool Checkable(Host h) { return h.Kind == "demo" || h.Kind != "serial" && h.Address.Trim().Length > 0; }
+
+        public static Reach Of(Host h)
+        {
+            if (h.Kind == "demo") return Reach.Up;
+            if (!Checkable(h)) return Reach.None;
+            Reach r;
+            lock (gate) return states.TryGetValue(h.Id, out r) ? r : Reach.Unknown;
+        }
+
+        public static long DelayOf(Host h)
+        {
+            long ms;
+            lock (gate) return delays.TryGetValue(h.Id, out ms) ? ms : -1;
+        }
+
+        public static bool Start(List<Host> hosts, int timeout, bool port, Action changed)
+        {
+            Queue<Job> jobs = new Queue<Job>();
+            foreach (Host h in hosts) if (h.Kind != "demo" && Checkable(h)) jobs.Enqueue(new Job { Id = h.Id, Address = h.Address.Trim(), Port = h.Port });
+            int workers = Math.Min(16, jobs.Count);
+            lock (gate)
+            {
+                if (left > 0) return false;
+                left = workers;
+            }
+            Last = DateTime.Now;
+            for (int i = 0; i < workers; i++)
+            {
+                Thread t = new Thread(delegate()
+                {
+                    try
+                    {
+                        while (true)
+                        {
+                            Job j;
+                            lock (jobs) { if (jobs.Count == 0) break; j = jobs.Dequeue(); }
+                            long ms;
+                            bool up = Test(j.Address, j.Port, timeout, port, out ms);
+                            lock (gate) { states[j.Id] = up ? Reach.Up : Reach.Down; delays[j.Id] = ms; }
+                            if (changed != null) changed();
+                        }
+                    }
+                    finally
+                    {
+                        lock (gate) left--;
+                        if (changed != null) changed();
+                    }
+                });
+                t.IsBackground = true;
+                t.Start();
+            }
+            if (workers == 0 && changed != null) changed();
+            return true;
+        }
+
+        public static bool Test(string address, int port, int timeout, bool tryPort, out long ms)
+        {
+            ms = -1;
+            for (int i = 0; i < 2; i++)
+            {
+                try
+                {
+                    using (Ping p = new Ping())
+                    {
+                        PingReply r = p.Send(address, timeout);
+                        if (r.Status == IPStatus.Success) { ms = r.RoundtripTime; return true; }
+                    }
+                }
+                catch (Exception ex) { if (!(ex is PingException || ex is SocketException || ex is ArgumentException || ex is InvalidOperationException)) throw; break; }
+            }
+            if (!tryPort || port < 1 || port > 65535) return false;
+            try
+            {
+                using (TcpClient c = new TcpClient())
+                {
+                    IAsyncResult a = c.BeginConnect(address, port, null, null);
+                    if (!a.AsyncWaitHandle.WaitOne(timeout)) return false;
+                    c.EndConnect(a);
+                    return true;
+                }
+            }
+            catch (Exception ex) { if (!(ex is SocketException || ex is ArgumentException || ex is ObjectDisposedException || ex is InvalidOperationException)) throw; return false; }
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+
+namespace Switchsmith
+{
+    internal static partial class SelfTest
+    {
+        private static byte[] Picture(int w, int h, ImageFormat f)
+        {
+            using (Bitmap b = new Bitmap(w, h))
+            using (MemoryStream ms = new MemoryStream())
+            {
+                using (Graphics g = Graphics.FromImage(b)) g.Clear(Color.SteelBlue);
+                b.Save(ms, f);
+                return ms.ToArray();
+            }
+        }
+
+        private static void TestMaps()
+        {
+            Store.Hosts.Clear();
+            Store.Folders.Clear();
+            Maps.All.Clear();
+            for (int i = 0; i < 7; i++) Store.Hosts.Add(new Host { Name = "SW-" + i, Address = "10.9.0." + i, Group = i < 5 ? Store.EnsureFolder(i < 3 ? "Site/A" : "Site") : "", Password = Secret.Protect("hunter-secret"), Enable = Secret.Protect("hunter-secret") });
+            SiteMap m = Maps.Current;
+            Ok(Maps.All.Count == 1 && m.Name.Length > 0, "a first map exists");
+            m.PlaceGroup(Store.Hosts, 0.99, 0.01, 0.2, 0.2);
+            HashSet<string> seen = new HashSet<string>();
+            Ok(m.Spots.Count == 7 && m.Spots.TrueForAll(delegate(MapSpot s) { return s.X >= 0 && s.X <= 1 && s.Y >= 0 && s.Y <= 1 && seen.Add(s.X.ToString("0.000") + s.Y.ToString("0.000")); }), "a folder is placed inside the map without overlaps");
+            m.Place(Store.Hosts[0].Id, 5, -3);
+            Ok(m.Spots.Count == 7 && m.Find(Store.Hosts[0].Id).X == 1 && m.Find(Store.Hosts[0].Id).Y == 0, "a marker stays on the map");
+            Maps.SetPicture(m, Picture(400, 200, ImageFormat.Bmp));
+            string first = m.PicturePath;
+            Ok(first.EndsWith(".png") && File.Exists(first), "a bitmap background is converted");
+            Maps.SetPicture(m, Picture(5000, 1000, ImageFormat.Jpeg));
+            using (Image im = Image.FromFile(m.PicturePath)) Eq(im.Width + "x" + im.Height, "3200x640", "a big background is reduced");
+            Ok(!File.Exists(first), "the old background is removed");
+            string kept = m.Picture;
+            bool refused = false;
+            try { Maps.SetPicture(m, new byte[] { 1, 2, 3 }); } catch (ArgumentException) { refused = true; }
+            Ok(refused && m.Picture == kept && File.Exists(m.PicturePath), "a broken picture changes nothing");
+            m.Place(Store.Hosts[1].Id, 0.25, 0.75);
+            Maps.Save();
+            string id = m.Id;
+            Maps.Load();
+            m = Maps.Current;
+            Ok(m.Id == id && m.Spots.Count == 7 && Math.Abs(m.Find(Store.Hosts[1].Id).X - 0.25) < 1e-9 && m.Picture == kept, "a map is saved and read again");
+
+            string text = Json.Write(Maps.Export(m));
+            Ok(!text.Contains("hunter") && !text.Contains("\"password\"") && !text.Contains("\"enable\"") && !text.Contains(Store.Hosts[0].Password), "an exported map has no passwords");
+            int added;
+            SiteMap again = Maps.Import(Json.ParseObj(text), out added);
+            Ok(added == 0 && again.Spots.Count == 7 && again.Name != m.Name && Store.Hosts.Count == 7 && again.Picture != m.Picture && File.Exists(again.PicturePath), "importing here reuses the connections");
+            Store.Hosts.Clear();
+            Store.Folders.Clear();
+            Maps.All.Clear();
+            again = Maps.Import(Json.ParseObj(text), out added);
+            Host b1 = Store.Hosts.Find(delegate(Host h) { return h.Name == "SW-1"; });
+            Ok(added == 7 && Store.Hosts.Count == 7 && b1.Group == "Site/A" && b1.Password == "" && Math.Abs(again.Find(b1.Id).Y - 0.75) < 1e-9, "importing elsewhere adds the connections, folders and positions");
+            Ok(Maps.Import(Json.ParseObj("{\"app\":\"Switchsmith\",\"kind\":\"switches\"}"), out added) == null, "another file is refused");
+            SiteMap odd = Maps.Import(Json.ParseObj("{\"app\":\"Switchsmith\",\"kind\":\"map\",\"name\":\"Odd\",\"hosts\":[],\"spots\":[{\"at\":9,\"x\":1,\"y\":1},{\"at\":\"x\"}]}"), out added);
+            Ok(odd != null && odd.Spots.Count == 0, "odd positions are ignored");
+            Store.Hosts.Remove(b1);
+            Maps.Save();
+            Ok(again.Find(b1.Id) == null && again.Spots.Count == 6, "a deleted connection leaves the map");
+            string gone = again.PicturePath;
+            Maps.Remove(again);
+            Ok(!File.Exists(gone), "a deleted map removes its background");
+
+            long ms;
+            Ok(MapCheck.Test("127.0.0.1", 22, 1000, false, out ms) && ms >= 0, "this computer answers a ping");
+            Ok(!MapCheck.Test("switchsmith-test.invalid", 22, 500, true, out ms), "an unknown name is not reachable");
+            TcpListener l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            int port = ((IPEndPoint)l.LocalEndpoint).Port;
+            Ok(!MapCheck.Test("", port, 500, false, out ms), "an empty address is not reachable");
+            l.Stop();
+            Host up = new Host { Address = "127.0.0.1" }, down = new Host { Address = "switchsmith-test.invalid" }, lab = new Host { Kind = "demo" }, serial = new Host { Kind = "serial" };
+            Ok(MapCheck.Of(up) == Reach.Unknown && MapCheck.Of(lab) == Reach.Up && MapCheck.Of(serial) == Reach.None, "state before a check");
+            MapCheck.Start(new List<Host> { up, down, lab, serial }, 500, false, null);
+            DateTime end = DateTime.Now.AddSeconds(15);
+            while (MapCheck.Running && DateTime.Now < end) Thread.Sleep(30);
+            Ok(MapCheck.Of(up) == Reach.Up && MapCheck.Of(down) == Reach.Down && !MapCheck.Running, "green and red after a check");
+            Store.Hosts.Clear();
+            Store.Folders.Clear();
+            Maps.All.Clear();
         }
     }
 }
@@ -9315,6 +14667,7 @@ namespace Switchsmith
         public string ComPort = "COM1";
         public int Baud = 9600;
         public string DemoModel = "";
+        public string Brand = "", Model = "";
         public bool AutoEnable = true, Compression;
         public bool Raw;
         public string KeyFile = "", Kex = "", Cipher = "", Mac = "", HostKey = "";
@@ -9348,7 +14701,7 @@ namespace Switchsmith
             o["id"] = Id; o["name"] = Name; o["group"] = Group; o["kind"] = Kind;
             o["address"] = Address; o["port"] = Port; o["username"] = Username;
             o["password"] = Password; o["enable"] = Enable; o["legacy"] = Legacy;
-            o["com"] = ComPort; o["baud"] = Baud; o["demo"] = DemoModel; o["notes"] = Notes;
+            o["com"] = ComPort; o["baud"] = Baud; o["demo"] = DemoModel; o["brand"] = Brand; o["model"] = Model; o["notes"] = Notes;
             o["autoEnable"] = AutoEnable; o["compression"] = Compression; o["keyFile"] = KeyFile;
             o["kex"] = Kex; o["cipher"] = Cipher; o["mac"] = Mac; o["hostKey"] = HostKey;
             o["timeout"] = Timeout; o["keepAlive"] = KeepAlive;
@@ -9386,7 +14739,7 @@ namespace Switchsmith
             h.Id = o.Str("id", h.Id); h.Name = o.Str("name"); h.Group = o.Str("group"); h.Kind = o.Str("kind", "ssh");
             h.Address = o.Str("address"); h.Port = o.Int("port", DefaultPort(h.Kind)); h.Raw = h.Kind == "telnet" && o.Bool("raw", false); h.Username = o.Str("username");
             h.Password = o.Str("password"); h.Enable = o.Str("enable"); h.Legacy = o.Bool("legacy", false);
-            h.ComPort = o.Str("com", "COM1"); h.Baud = o.Int("baud", 9600); h.DemoModel = o.Str("demo"); h.Notes = o.Str("notes");
+            h.ComPort = o.Str("com", "COM1"); h.Baud = o.Int("baud", 9600); h.DemoModel = o.Str("demo"); h.Brand = o.Str("brand"); h.Model = o.Str("model"); h.Notes = o.Str("notes");
             h.AutoEnable = o.Bool("autoEnable", true); h.Compression = o.Bool("compression", false); h.KeyFile = o.Str("keyFile");
             h.Kex = o.Str("kex"); h.Cipher = o.Str("cipher"); h.Mac = o.Str("mac"); h.HostKey = o.Str("hostKey");
             h.Timeout = Math.Max(3, Math.Min(120, o.Int("timeout", 12))); h.KeepAlive = Math.Max(0, Math.Min(3600, o.Int("keepAlive", 30)));
@@ -9424,6 +14777,7 @@ namespace Switchsmith
         public string Method = "both";
         public bool OnePort;
         public bool ForSwitch;
+        public string Brand = "", Model = "";
         public Dictionary<string, string> Defaults = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> Ask = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, VarSpec> Specs = new Dictionary<string, VarSpec>(StringComparer.OrdinalIgnoreCase);
@@ -9446,6 +14800,8 @@ namespace Switchsmith
             o["method"] = Method;
             o["onePort"] = OnePort;
             o["scope"] = ForSwitch ? "switch" : "port";
+            if (Brand.Length > 0) o["brand"] = Brand;
+            if (Model.Length > 0) o["model"] = Model;
             o["modified"] = Modified.ToString("o", CultureInfo.InvariantCulture);
             return o;
         }
@@ -9467,6 +14823,10 @@ namespace Switchsmith
             t.Method = method == "range" || method == "single" ? method : "both";
             t.OnePort = o.Bool("onePort", false);
             t.ForSwitch = o.Str("scope") == "switch";
+            t.Brand = o.Str("brand");
+            if (t.Brand != "any" && !Array.Exists(Switchsmith.Brand.All, delegate(Brand b) { return b.Id == t.Brand; })) t.Brand = "";
+            SwitchModel made = Catalog.Find(o.Str("model"));
+            if (made != null && made.Brand.Id == t.Brand) t.Model = made.Id;
             DateTime m = o.Date("modified");
             if (m != DateTime.MinValue) t.Modified = m;
             return t;
@@ -9475,6 +14835,35 @@ namespace Switchsmith
         public Template Clone()
         {
             return FromJson(Json.ParseObj(Json.Write(ToJson())));
+        }
+
+        public Brand Target
+        {
+            get { return Brand == "any" ? null : Brand.Length > 0 ? Switchsmith.Brand.Get(Brand) : Switchsmith.Brand.FromCommands(Lines); }
+        }
+
+        public string TargetName
+        {
+            get
+            {
+                SwitchModel m = Model.Length > 0 ? Catalog.Find(Model) : null;
+                Brand b = Target;
+                return m != null ? m.Family : b == null ? "" : b.Name;
+            }
+        }
+
+        public string TargetLabel { get { return Brand.Length == 0 && Target == Switchsmith.Brand.Cisco ? "" : TargetName; } }
+
+        public string WrongFor(Host h)
+        {
+            Brand want = Target;
+            if (h == null || want == null || h.Kind != "demo" && h.Brand.Length == 0) return null;
+            Brand have = Switchsmith.Brand.Of(h);
+            if (Brand.Length > 0 ? have != want : !have.Understands(want)) return L.F("madeForOther", TargetName, have.Name);
+            SwitchModel m = Model.Length > 0 ? Catalog.Find(Model) : null;
+            string model = h.Kind == "demo" ? h.DemoModel : h.Model;
+            if (m == null || model.Length == 0 || model == m.Id || Catalog.Matches(m, model)) return null;
+            return L.F("madeForOther", m.Family, h.Kind == "demo" && Catalog.Find(model) != null ? Catalog.Find(model).Family : model);
         }
 
         public string ForcedMode
@@ -9735,6 +15124,8 @@ namespace Switchsmith
         public int WindowW, WindowH;
         public bool Maximized;
         public int SidebarW = 280;
+        public int MapSize = 1, MapEvery = 30, MapWait = 1000;
+        public bool MapNames = true, MapAddress, MapLock, MapAuto = true, MapPort;
 
         public JObj ToJson()
         {
@@ -9745,6 +15136,8 @@ namespace Switchsmith
             o["verifyAfterDeploy"] = VerifyAfterDeploy; o["writeMem"] = WriteMemory; o["labV2"] = LabV2; o["defaultMode"] = DefaultMode;
             o["defaultUser"] = DefaultUser; o["lineDelay"] = LineDelay;
             o["windowW"] = WindowW; o["windowH"] = WindowH; o["maximized"] = Maximized; o["sidebarW"] = SidebarW;
+            o["mapSize"] = MapSize; o["mapEvery"] = MapEvery; o["mapWait"] = MapWait; o["mapNames"] = MapNames;
+            o["mapAddress"] = MapAddress; o["mapLock"] = MapLock; o["mapAuto"] = MapAuto; o["mapPort"] = MapPort;
             return o;
         }
 
@@ -9768,6 +15161,10 @@ namespace Switchsmith
             s.DefaultUser = o.Str("defaultUser"); s.LineDelay = Math.Max(0, Math.Min(500, o.Int("lineDelay", 0)));
             s.WindowW = o.Int("windowW", 0); s.WindowH = o.Int("windowH", 0); s.Maximized = o.Bool("maximized", false);
             s.SidebarW = Math.Max(220, Math.Min(480, o.Int("sidebarW", 280)));
+            s.MapSize = Math.Max(0, Math.Min(2, o.Int("mapSize", 1)));
+            s.MapEvery = Math.Max(10, Math.Min(300, o.Int("mapEvery", 30))); s.MapWait = Math.Max(500, Math.Min(3000, o.Int("mapWait", 1000)));
+            s.MapNames = o.Bool("mapNames", true); s.MapAddress = o.Bool("mapAddress", false); s.MapLock = o.Bool("mapLock", false);
+            s.MapAuto = o.Bool("mapAuto", true); s.MapPort = o.Bool("mapPort", false);
             return s;
         }
     }
@@ -9917,6 +15314,7 @@ namespace Switchsmith
                 }
                 if (changed) SaveHosts();
             }
+            Maps.Load();
             if (firstTemplates) { Samples.AddTemplates(); SaveTemplates(); }
         }
 
@@ -9938,7 +15336,7 @@ namespace Switchsmith
             }
         }
 
-        private static JObj Read(string name)
+        public static JObj Read(string name)
         {
             string path = FileOf(name), copy = path + ".bak";
             try
@@ -9966,7 +15364,7 @@ namespace Switchsmith
             }
         }
 
-        private static void Write(string name, object data)
+        public static void Write(string name, object data)
         {
             string path = FileOf(name);
             try
@@ -10710,9 +16108,13 @@ namespace Switchsmith
             pick.Placeholder = L.T("pickTemplate");
             pick.Bounds = new Rectangle(x, Ui.D(44), w, Ui.D(40));
             List<Template> all = Store.Templates.FindAll(delegate(Template any) { return !any.ForSwitch; });
-            all.Sort(delegate(Template a, Template b) { return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase); });
+            all.Sort(delegate(Template a, Template b)
+            {
+                int wrong = (a.WrongFor(host) != null).CompareTo(b.WrongFor(host) != null);
+                return wrong != 0 ? wrong : string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase);
+            });
             foreach (Template t in all)
-                pick.Items.Add(new DropItem(t.Name, t.Id) { Dot = Theme.Accents[Math.Max(0, Math.Min(Theme.Accents.Length - 1, t.Color))] });
+                pick.Items.Add(new DropItem(t.Name, t.Id) { Sub = t.TargetLabel.Length > 0 ? t.TargetLabel : null, Dot = Theme.Accents[Math.Max(0, Math.Min(Theme.Accents.Length - 1, t.Color))] });
             pick.Changed += delegate { Choose(Store.FindTemplate(pick.Value as string)); };
             Body.Controls.Add(pick);
             info = Ui.Label("", Fonts.Body(12.5f * Ui.Sc), Theme.P.Muted);
@@ -10756,7 +16158,9 @@ namespace Switchsmith
                 if (missing != null && !t.Ask.Contains(missing)) { text = L.F("missingValueText", missing, t.Name); ok = false; }
             }
             info.Text = text;
-            info.ForeColor = ok || t == null ? Theme.P.Muted : Theme.P.Danger;
+            string made = ok ? t.WrongFor(host) : null;
+            if (made != null) info.Text = made;
+            info.ForeColor = made == null && (ok || t == null) ? Theme.P.Muted : Theme.P.Danger;
             go.Enabled = cmds.Enabled = ok;
             int rows = t == null ? 0 : t.AskedVariables.Count;
             pane.Height = Math.Min(4 * Ui.D(74), ValuesPane.Needed(rows));
@@ -10775,6 +16179,40 @@ namespace Switchsmith
         {
             base.OnShown(e);
             pane.FocusFirst();
+        }
+    }
+
+    internal sealed class MadeForForm : DialogForm
+    {
+        private readonly Dropdown make, model;
+        public string Model { get { return model.Value as string ?? ""; } }
+
+        public MadeForForm(string chosen, string brand) : base(L.T("madeModelTitle"), "router", 460, 300)
+        {
+            int x = Ui.D(24), w = Ui.D(412);
+            AddLabel(Body, L.T("fieldBrand"), x, Ui.D(16), w, true);
+            make = new Dropdown();
+            make.Bounds = new Rectangle(x, Ui.D(40), w, Ui.D(40));
+            foreach (Brand b in Brand.All) make.Items.Add(new DropItem(b.Name, b.Id) { Icon = "router" });
+            make.Changed += delegate { Fill(null); };
+            Body.Controls.Add(make);
+            AddLabel(Body, L.T("fieldModel"), x, Ui.D(92), w, true);
+            model = new Dropdown();
+            model.Bounds = new Rectangle(x, Ui.D(116), w, Ui.D(40));
+            Body.Controls.Add(model);
+            SwitchModel m = Catalog.Find(chosen);
+            make.SelectValue((m != null ? m.Brand : Brand.Get(brand)).Id);
+            Fill(chosen);
+            AddButton(L.T("cancel"), null, BtnKind.Secondary, DialogResult.Cancel);
+            AddButton(L.T("choose"), null, BtnKind.Primary, DialogResult.OK);
+        }
+
+        private void Fill(string id)
+        {
+            model.Items.Clear();
+            foreach (SwitchModel m in Catalog.Families(Brand.Get(make.Value as string))) model.Items.Add(new DropItem(m.Family, m.Id) { Sub = m.Software });
+            model.SelectValue(id);
+            if (model.SelectedIndex < 0) model.SelectedIndex = 0;
         }
     }
 
@@ -10942,7 +16380,7 @@ namespace Switchsmith
         public string Short { get { return Type + Prefix + Number.ToString(CultureInfo.InvariantCulture); } }
         public string Long { get { return Ports.LongType(Type) + Prefix + Number.ToString(CultureInfo.InvariantCulture); } }
         public string GroupKey { get { return Type + Prefix; } }
-        public int Member { get { return Parts.Length > 1 ? Parts[0] : 1; } }
+        public int Member { get { return Parts.Length > 1 && Parts[0] < 1000 ? Parts[0] : 1; } }
 
         public int CompareTo(PortName o)
         {
@@ -10967,16 +16405,35 @@ namespace Switchsmith
             new[] { "Te", "TenGigabitEthernet" },
             new[] { "Twe", "TwentyFiveGigE" },
             new[] { "Fo", "FortyGigabitEthernet" },
+            new[] { "Fif", "FiftyGigE" },
             new[] { "Hu", "HundredGigE" },
+            new[] { "Fou", "FourHundredGigE" },
             new[] { "Ap", "AppGigabitEthernet" },
             new[] { "Et", "Ethernet" },
+            new[] { "MuGE", "MultiGE" },
+            new[] { "XG", "XGigabitEthernet" },
+            new[] { "10GE", "10GE" },
+            new[] { "25GE", "25GE" },
+            new[] { "40GE", "40GE" },
+            new[] { "100GE", "100GE" },
+            new[] { "ge-", "ge-" },
+            new[] { "mge-", "mge-" },
+            new[] { "xe-", "xe-" },
+            new[] { "et-", "et-" },
             new[] { "Po", "Port-channel" },
+            new[] { "XGE", "Ten-GigabitEthernet" },
+            new[] { "WGE", "Twenty-FiveGigE" },
+            new[] { "FGE", "FortyGigE" },
         };
 
         private static readonly string[] Virtual = { "vl", "vlan", "lo", "loopback", "tu", "tunnel", "nu", "null", "bd", "bdi", "mgmt" };
 
-        private static readonly Regex NameRx = new Regex(@"^\s*([A-Za-z][A-Za-z\-]*)\s*(\d+(?:/\d+)*)\s*$", RegexOptions.Compiled);
-        private static readonly Regex RangeRx = new Regex(@"^\s*([A-Za-z][A-Za-z\-]*)\s*((?:\d+/)*)(\d+)\s*-\s*(?:([A-Za-z][A-Za-z\-]*)\s*((?:\d+/)*))?(\d+)\s*$", RegexOptions.Compiled);
+        private static readonly Regex NameRx = new Regex(@"^\s*(\d+GE|[A-Za-z][A-Za-z\-]*|(?=\d+/[1-9]\d*/\d+\s*$))\s*(\d+(?:/\d+)*)\s*$", RegexOptions.Compiled);
+        private static readonly Regex RangeRx = new Regex(@"^\s*(\d+GE|[A-Za-z][A-Za-z\-]*|(?=\d+/[1-9]\d*/\d))\s*((?:\d+/)*)(\d+)\s*-\s*(?:(\d+GE|[A-Za-z][A-Za-z\-]*|)\s*((?:\d+/)*))?(\d+)\s*$", RegexOptions.Compiled);
+
+        private const string BareStart = @"(?:\d+/)?[A-L]|\d+/[1-9]\d*/|\d+[/:]|";
+        private static readonly Regex BareRx = new Regex(@"^\s*(" + BareStart + @")(\d+)\s*$", RegexOptions.Compiled);
+        private static readonly Regex BareRangeRx = new Regex(@"^\s*(" + BareStart + @")(\d+)\s*-\s*(" + BareStart + @")(\d+)\s*$", RegexOptions.Compiled);
 
         public static string LongType(string shortType)
         {
@@ -10992,6 +16449,7 @@ namespace Switchsmith
 
         public static string ResolveType(string word)
         {
+            if (word == "") return "";
             if (string.IsNullOrEmpty(word)) return null;
             string w = word.Trim();
             foreach (string[] t in Types) if (string.Equals(t[0], w, StringComparison.OrdinalIgnoreCase)) return t[0];
@@ -10999,7 +16457,7 @@ namespace Switchsmith
             string found = null;
             foreach (string[] t in Types)
             {
-                if (t[1].StartsWith(w, StringComparison.OrdinalIgnoreCase))
+                if (!t[1].EndsWith("-") && !t[0].EndsWith("GE") && !char.IsDigit(t[1][0]) && t[1].StartsWith(w, StringComparison.OrdinalIgnoreCase))
                 {
                     if (found != null && found != t[0]) return null;
                     found = t[0];
@@ -11019,11 +16477,33 @@ namespace Switchsmith
         public static PortName Parse(string text)
         {
             if (string.IsNullOrEmpty(text)) return null;
-            Match m = NameRx.Match(text);
+            Match m = BareRx.Match(text);
+            if (m.Success) return Bare(m.Groups[1].Value, m.Groups[2].Value);
+            m = NameRx.Match(text);
             if (!m.Success) return null;
             string type = ResolveType(m.Groups[1].Value);
             if (type == null) return null;
             return Make(type, m.Groups[2].Value);
+        }
+
+        private static PortName Bare(string prefix, string number)
+        {
+            PortName p = new PortName();
+            int n;
+            if (!int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out n)) return null;
+            List<int> parts = new List<int>();
+            foreach (Match m in Regex.Matches(prefix, @"\d+|[A-L]"))
+            {
+                int v;
+                if (char.IsLetter(m.Value[0])) v = 1000 + m.Value[0];
+                else if (!int.TryParse(m.Value, out v)) return null;
+                parts.Add(v);
+            }
+            parts.Add(n);
+            p.Prefix = prefix;
+            p.Number = n;
+            p.Parts = parts.ToArray();
+            return p;
         }
 
         private static PortName Make(string type, string numbers)
@@ -11061,9 +16541,28 @@ namespace Switchsmith
             {
                 string part = rawPart.Trim();
                 if (part.Length == 0) continue;
-                if (char.IsDigit(part[0]) && lastType != null && part.IndexOf('/') < 0) part = lastType + part;
-                else if (char.IsDigit(part[0]) && lastType != null) part = Regex.Match(lastType, @"^[A-Za-z\-]+").Value + part;
-                Match r = RangeRx.Match(part);
+                bool bare = char.IsDigit(part[0]) && !Regex.IsMatch(part, @"^\d+GE", RegexOptions.IgnoreCase);
+                if (bare && lastType != null && part.IndexOfAny(new[] { '/', ':' }) < 0 && !Regex.IsMatch(part, "[A-L]")) part = lastType + part;
+                else if (bare && lastType != null) part = Regex.Match(lastType, @"^(\d+GE|[A-Za-z\-]*)").Value + part;
+                Match r = BareRangeRx.Match(part);
+                if (r.Success)
+                {
+                    string start = r.Groups[1].Value;
+                    int first, last;
+                    if (!int.TryParse(r.Groups[2].Value, out first) || !int.TryParse(r.Groups[4].Value, out last) || last < first || last - first > 512 || r.Groups[3].Value.Length > 0 && r.Groups[3].Value != start)
+                    {
+                        if (errors != null) errors.Add(part);
+                        continue;
+                    }
+                    lastType = start;
+                    for (int i = first; i <= last; i++)
+                    {
+                        string name = start + i.ToString(CultureInfo.InvariantCulture);
+                        if (seen.Add(name)) result.Add(name);
+                    }
+                    continue;
+                }
+                r = RangeRx.Match(part);
                 if (r.Success)
                 {
                     string type = ResolveType(r.Groups[1].Value);
@@ -11161,13 +16660,27 @@ namespace Switchsmith
             switch (type)
             {
                 case "Fa": return "100M";
+                case "ge-":
                 case "Gi": return "1G";
+                case "mge-":
+                case "MuGE":
                 case "Tw": return "2.5G";
                 case "Fi": return "5G";
+                case "xe-":
+                case "XG":
+                case "XGE":
+                case "10GE":
                 case "Te": return "10G";
+                case "25GE":
+                case "WGE":
                 case "Twe": return "25G";
+                case "40GE":
+                case "FGE":
                 case "Fo": return "40G";
+                case "Fif": return "50G";
+                case "100GE":
                 case "Hu": return "100G";
+                case "Fou": return "400G";
                 default: return "";
             }
         }
@@ -11187,7 +16700,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Switchsmith")]
-[assembly: AssemblyVersion("1.6.1.0")]
+[assembly: AssemblyVersion("1.7.0.0")]
 
 namespace Switchsmith
 {
@@ -11298,7 +16811,13 @@ namespace Switchsmith
 
         private static void Finish(bool uninstall)
         {
-            using (SplashForm sp = new SplashForm(uninstall ? L.T("uninstalling") : L.T("closing")))
+            if (!uninstall)
+            {
+                try { Sessions.CloseAll(); } catch { }
+                Log.Info("Switchsmith closed");
+                return;
+            }
+            using (SplashForm sp = new SplashForm(L.T("uninstalling")))
             {
                 sp.Show();
                 sp.Refresh();
@@ -11306,7 +16825,7 @@ namespace Switchsmith
                 Thread t = new Thread(delegate()
                 {
                     try { Sessions.CloseAll(); } catch { }
-                    if (uninstall) { try { Install.Uninstall(); } catch (Exception ex) { Log.Error("Uninstall: " + ex.Message); } }
+                    try { Install.Uninstall(); } catch (Exception ex) { Log.Error("Uninstall: " + ex.Message); }
                 });
                 t.IsBackground = true;
                 t.Start();
@@ -11317,7 +16836,7 @@ namespace Switchsmith
                 }
                 sp.Close();
             }
-            Log.Info(uninstall ? "Switchsmith uninstalled" : "Switchsmith closed");
+            Log.Info("Switchsmith uninstalled");
         }
 
         private static int Run(string scriptPath, string[] args)
@@ -11339,7 +16858,8 @@ namespace Switchsmith
             if (a.Contains("--exit")) { Signal(Id + "-exit"); return 0; }
             int wa = a.IndexOf("--write-assets");
             if (wa >= 0 && wa + 1 < a.Count) { Install.WriteAssets(a[wa + 1]); return 0; }
-            if (a.Contains("--selftest")) return SelfTest.Run();
+            int test = a.IndexOf("--selftest");
+            if (test >= 0) return SelfTest.Run(test + 1 < a.Count ? a[test + 1] : null);
             int sshi = a.IndexOf("--sshtest");
             if (sshi >= 0 && sshi + 1 < a.Count) return SelfTest.SshTest(int.Parse(a[sshi + 1]));
             if (a.Contains("--demo-shell")) return DemoShell(a);
@@ -12079,14 +17599,14 @@ using System.Windows.Forms;
 
 namespace Switchsmith
 {
-    internal static class SelfTest
+    internal static partial class SelfTest
     {
         private static int failed, passed;
 
         private static void Ok(bool cond, string name)
         {
-            if (cond) passed++;
-            else { failed++; Console.WriteLine("FAIL " + name); }
+            if (cond) Interlocked.Increment(ref passed);
+            else { Interlocked.Increment(ref failed); Console.WriteLine("FAIL " + name); }
         }
 
         private static void Eq(object a, object b, string name)
@@ -12190,7 +17710,7 @@ namespace Switchsmith
             return failed == 0 ? 0 : 1;
         }
 
-        public static int Run()
+        public static int Run(string only)
         {
             string home = Path.Combine(Path.GetTempPath(), "switchsmith-selftest-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Program.Root = home;
@@ -12199,25 +17719,15 @@ namespace Switchsmith
             L.Lang = "en";
             try
             {
-                TestPorts();
-                TestCisco();
-                TestVt();
-                TestDemo();
-                TestJson();
-                TestSwitchTemplate();
-                TestDeploy();
-                TestReconnect();
-                TestTelnet();
-                TestFiles();
-                TestTemplates();
-                TestFolders();
-                TestConfig();
-                TestPortActions();
-                TestSwitchFile();
-                TestConnections();
-                TestFacts();
-                TestStack();
-                TestInstall();
+                Dictionary<string, Action[]> groups = new Dictionary<string, Action[]>();
+                groups["basics"] = new Action[] { TestPorts, TestCisco, TestBrands, TestFrenchBrands, TestMaps, TestVt, TestDemo, TestJson, TestSwitchTemplate, TestTemplates, TestFolders };
+                groups["deploy"] = new Action[] { TestDeploy, TestConfig, TestPortActions, TestStack };
+                groups["links"] = new Action[] { TestReconnect, TestTelnet, TestFiles, TestSwitchFile, TestConnections, TestFacts, TestInstall };
+                groups["models"] = new Action[] { TestModels };
+                groups["brands"] = new Action[] { TestOtherBrands };
+                if (only != null && !groups.ContainsKey(only)) only = null;
+                foreach (KeyValuePair<string, Action[]> g in groups)
+                    if (only == null || g.Key == only) foreach (Action test in g.Value) test();
             }
             catch (Exception ex)
             {
@@ -12303,6 +17813,9 @@ namespace Switchsmith
             Eq(vt.CursorLineText(), "line29", "vt backspace");
             vt.Resize(40, 8);
             Eq(vt.CursorLineText(), "line29", "vt resize keeps cursor line");
+            Vt edge = new Vt(10, 5);
+            edge.Feed("123456789 abc\r\nx  ");
+            Eq(edge.Text(edge.FirstAbs, edge.EndAbs).Split('\n')[0], "123456789 abc", "vt keeps a space at the edge");
             Random rnd = new Random(7);
             string finals = "ABCDEFGHJKLMPSTXdfhlmnrsu@";
             DateTime start = DateTime.Now;
@@ -12740,6 +18253,134 @@ namespace Switchsmith
             return s;
         }
 
+        private static void TestModels()
+        {
+            string real = "Port         Name               Status       Vlan       Duplex  Speed Type\n" +
+                "Twe1/0/4     * Device 3 *       connected    123,1234   a-full a-1000 10/100/1000BaseTX SFP\n" +
+                "Twe1/0/17    Device 5           connected    pvlan prom   full    10G SFP-10GBase-SR\n" +
+                "Twe2/0/32                       monitoring   1            full    10G SFP-10GBase-SR\n" +
+                "Hu1/0/25/1                      notconnect   1            auto   auto unknown\n" +
+                "Fif1/0/1                        connected    trunk        full    50G QSFP\n" +
+                "Fou1/0/2                        connected    trunk        full   400G QSFP\n" +
+                "Ap1/0/1                         connected    1          a-full a-1000 App-hosting port\n";
+            Eq(Cisco.ParseStatus(real).Count, 7, "status table of a 9500 or 9600");
+            string old = "Port      Name               Status       Vlan       Duplex  Speed Type\n" +
+                "Fa0/1     *** connected to U notconnect   150          auto   auto 10/100BaseTX\n" +
+                "Fa0/6     suspended customer disabled     789          auto   auto 10/100BaseTX\n";
+            List<PortStatus> l = Cisco.ParseStatus(old);
+            Ok(l.Count == 2 && l[0].Status == "notconnect" && l[1].Status == "disabled", "status words inside a description");
+            Ok(Cisco.WantsEncapsulation("Command rejected: An interface whose trunk encapsulation is \"Auto\" can not be configured to \"trunk\" mode."), "encapsulation refusal noticed");
+            Session plain = DemoSession("C9300-48P");
+            Template both = new Template { Name = "Both", Body = "switchport trunk encapsulation dot1q\nswitchport mode trunk" };
+            Deploy(plain, both, Ports.Expand("Gi1/0/20-21", null), "range", Catalog.Find("C9300-48P"), "template written for a 3560");
+            plain.Dispose();
+            Eq(Ports.Normalize("Two1/0/1"), "Tw1/0/1", "two gigabit prefix");
+            Eq(Ports.Normalize("FiveGigabitEthernet1/0/1"), "Fi1/0/1", "five gigabit name");
+
+            List<Thread> jobs = new List<Thread>();
+            foreach (SwitchModel each in Catalog.Models.FindAll(delegate(SwitchModel x) { return x.Brand == Brand.Cisco; }))
+            {
+                SwitchModel m = each;
+                jobs.Add(Job(m.Id, delegate { if (m.ConsoleOnly) TryConsole(m); else TryModel(m); }));
+            }
+            foreach (Thread t in jobs) Ok(t.Join(170000), "model test finished");
+        }
+
+        private static Thread Job(string name, Action work)
+        {
+            Thread t = new Thread(delegate()
+            {
+                try { work(); }
+                catch (Exception ex) { Ok(false, name + ": " + ex.Message); }
+            });
+            t.IsBackground = true;
+            t.Start();
+            return t;
+        }
+
+        private static void TestOtherBrands()
+        {
+            List<Thread> jobs = new List<Thread>();
+            foreach (SwitchModel each in Catalog.Models.FindAll(delegate(SwitchModel x) { return x.Brand != Brand.Cisco; }))
+            {
+                SwitchModel m = each;
+                jobs.Add(Job(m.Id, delegate { TryBrand(m, true); }));
+                jobs.Add(Job(m.Id, delegate { TryBrand(m, false); }));
+            }
+            foreach (Thread t in jobs) Ok(t.Join(170000), "brand test finished");
+        }
+
+        private static string Difference(string a, string b)
+        {
+            List<string> x = Cisco.SplitLines(a), y = Cisco.SplitLines(b);
+            for (int i = 0; i < Math.Max(x.Count, y.Count); i++)
+            {
+                string l = i < x.Count ? x[i] : "(none)", r = i < y.Count ? y[i] : "(none)";
+                if (l != r) return ", line " + i + " [" + l + "] became [" + r + "]";
+            }
+            return "";
+        }
+
+        private static void TryConsole(SwitchModel m)
+        {
+            Session s = DemoSession(m.Id);
+            DateTime start = DateTime.Now;
+            string error = null;
+            try { Deployer.Detect(s); } catch (Exception ex) { error = ex.Message; }
+            Ok(error != null && (DateTime.Now - start).TotalSeconds < 12, m.Id + " gives up on the ports quickly: " + error);
+            Ok(s.AtPrompt && s.State == SessionState.Connected, m.Id + " console still usable");
+            s.Dispose();
+        }
+
+        private static Deployer Deploy(Session s, Template t, List<string> ports, string mode, SwitchModel m, string what)
+        {
+            DeployPlan plan = DeployPlan.FromTemplate(s.Host, t, null, ports, mode);
+            plan.Backup = plan.Verify = plan.WriteMemory = true;
+            Deployer d = new Deployer(s, plan);
+            d.Run();
+            List<string> why = new List<string>();
+            foreach (PortResult r in d.Entry.Results) if (r.Status != "ok") why.Add(r.Port + " " + r.Status + " " + r.Message);
+            Eq(d.Entry.Overall, "ok", m.Id + " " + what + ": " + (why.Count > 0 ? why[0] : d.Entry.Summary));
+            Ok(d.Entry.WroteMemory && d.Entry.CanGoBack, m.Id + " " + what + " saved, can go back. " + d.Entry.Summary);
+            return d;
+        }
+
+        private static void TryModel(SwitchModel m)
+        {
+            Session s = DemoSession(m.Id);
+            List<string> expected = Ports.Sorted(DemoSwitch.Factory(m.Id).Ifs.ConvertAll(delegate(DemoIf i) { return i.Name; }));
+            List<string> found = Ports.Sorted(Deployer.Detect(s).ConvertAll(delegate(PortStatus p) { return p.Port; }));
+            Eq(string.Join(" ", found.ToArray()), string.Join(" ", expected.ToArray()), m.Id + " ports");
+            List<string> pick = new List<string>();
+            HashSet<string> kinds = new HashSet<string>();
+            foreach (string n in found)
+            {
+                PortName p = Ports.Parse(n);
+                if (p.Type != "Ap" && n != "Fa0" && n != m.Uplink && kinds.Add(p.GroupKey)) pick.AddRange(Ports.Expand(n + "-" + (p.Number + 1), null).FindAll(found.Contains));
+            }
+            s.EnsureEnable();
+            string clean = s.Run("show running-config", 30000);
+            Template wifi = new Template { Name = "Wifi", Body = "description Wifi\nswitchport mode trunk\nswitchport trunk allowed vlan 2\nspanning-tree portfast trunk\nno shutdown" };
+            Template office = new Template { Name = "Office", Body = "description Office\nswitchport mode access\nswitchport access vlan 10\nspanning-tree portfast\nno shutdown" };
+            Deployer d = Deploy(s, wifi, pick, "range", m, "trunk range");
+            Ok(Deployer.PortConfig(s, pick).Split(new[] { "switchport mode trunk" }, StringSplitOptions.None).Length == pick.Count + 1, m.Id + " trunk on every port");
+            Deployer back = new Deployer(s, Deployer.RollbackPlan(d.Entry, s.Host));
+            back.Run();
+            Eq(back.Entry.Overall, "ok", m.Id + " port roll back " + back.Entry.Summary);
+            Ok(s.Run("show running-config", 30000) == clean, m.Id + " ports are back" + Difference(clean, s.Run("show running-config", 30000)));
+            Deploy(s, office, pick, "single", m, "access one by one");
+            string changed = s.Run("show running-config", 30000);
+            ConfigFile file = ConfigFile.Parse(changed);
+            Ok(file.Ports.Count == expected.Count && file.Ports[pick[0]].Contains("switchport access vlan 10"), m.Id + " backup file");
+            Template whole = new Template { Name = "Whole", ForSwitch = true, Body = "configure terminal\nhostname RENAMED\nvlan 777\nname Lab\nexit\ninterface " + pick[0] + "\ndescription Changed\nend" };
+            d = Deploy(s, whole, new List<string>(), "single", m, "switch template");
+            back = new Deployer(s, Deployer.RollbackPlan(d.Entry, s.Host));
+            back.Run();
+            Eq(back.Entry.Overall, "ok", m.Id + " switch roll back " + back.Entry.Summary);
+            Ok(s.Run("show running-config", 30000) == changed, m.Id + " switch is back");
+            s.Dispose();
+        }
+
         private static void TestReconnect()
         {
             Session s = DemoSession("C9200L-48P-4X");
@@ -12965,7 +18606,7 @@ namespace Switchsmith
         }
     }
 
-    internal static class DevRender
+    internal static partial class DevRender
     {
         [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
 
@@ -13004,6 +18645,9 @@ namespace Switchsmith
             f.Show();
             f.Size = new Size(Ui.D(w), Ui.D(h));
             Pump(300);
+            if (args.Contains("--brand-clicks")) { int bi = args.IndexOf("--brand-clicks"), part; OtherBrandClicks(f, dir, bi + 1 < args.Count && int.TryParse(args[bi + 1], out part) ? part : -1); Sessions.CloseAll(); f.Close(); f.Dispose(); return; }
+            if (args.Contains("--map")) { MapCheckUi(f, dir); return; }
+            if (args.Contains("--brand-shots")) { BrandShots(f, dir); f.Close(); f.Dispose(); return; }
             Host lab = Store.Hosts.Count > 0 ? Store.Hosts[0] : null;
             if (lab != null && args.Contains("--live"))
             {
@@ -13113,14 +18757,14 @@ namespace Switchsmith
                     f.Rebuild();
                     Pump(300);
                     string prefix = Path.Combine(dir, theme + "-" + lang + "-");
-                    for (int t = 0; t < 5; t++)
+                    for (int t = 0; t < 6; t++)
                     {
                         f.SelectTab(t);
                         if (t == 0 && lab != null && Sessions.For(lab.Id) != null) f.Switches.ShowSessionFor(lab.Id);
                         if (t == 0 && f.Switches.Visual != null) f.Switches.Visual.SelectPorts(Ports.Expand("Gi1/0/3-5", null));
                         f.HideToast();
                         Pump(350);
-                        Shot(f, prefix + t + "-" + new[] { "switches", "deploy", "templates", "settings", "about" }[t] + ".png");
+                        Shot(f, prefix + t + "-" + new[] { "switches", "deploy", "templates", "settings", "about", "map" }[t] + ".png");
                         if (t == 0 && f.Switches.Visual != null)
                         {
                             f.Switches.SetView(false);
@@ -13160,6 +18804,16 @@ namespace Switchsmith
                     DialogShot(f, new HostDialog(lab), Path.Combine(dir, theme + "-dlg-host.png"));
                     DialogShot(f, new HostDialog(null), Path.Combine(dir, theme + "-dlg-host-new.png"));
                     L.Lang = args.Contains("--fr") ? "fr" : "en";
+                    DialogShot(f, new TestedForm(), Path.Combine(dir, theme + "-dlg-tested.png"));
+                    DialogShot(f, new TestedForm { Height = Ui.D(1230) }, Path.Combine(dir, theme + "-dlg-tested-all.png"));
+                    foreach (string id in new[] { "6300M-48G-STACK", "S5735-L48T4X-A", "CCS-720XP-48Y6", "EX3400-48T", "WS-C6509-E", "C9407R", "WS-C3850-48U-STACK", "C9300-48UXM", "C9500-48Y4C-STACK", "WS-C3560-24PS-S" })
+                    {
+                        Form pf = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Size = new Size(Ui.D(1060), Ui.D(620)), BackColor = Theme.P.Surface };
+                        Faceplate plate = new Faceplate { Dock = DockStyle.Fill, BackColor = Theme.P.Surface };
+                        pf.Controls.Add(plate);
+                        plate.SetPorts(DemoSwitch.Factory(id).Ifs.ConvertAll(delegate(DemoIf di) { return new PortInfo(di.Name, ""); }));
+                        DialogShot(f, pf, Path.Combine(dir, theme + "-plate-" + id + ".png"));
+                    }
                     Template at = Store.Templates.Find(delegate(Template x) { return x.Ask.Count > 0; });
                     if (at != null)
                     {
@@ -13259,7 +18913,8 @@ namespace Switchsmith
         private static void Idle(Host h)
         {
             Pump(300);
-            WaitFor(delegate { Session s = Sessions.For(h.Id); return s != null && !s.Busy; }, 15000);
+            DateTime calm = DateTime.Now;
+            WaitFor(delegate { Session s = Sessions.For(h.Id); if (s == null || s.Busy) calm = DateTime.Now; return DateTime.Now - calm > TimeSpan.FromMilliseconds(700); }, 15000);
             Pump(300);
         }
 
@@ -13527,6 +19182,89 @@ namespace Switchsmith
             Say(pick.Selected.Count == 1 && !pick.Selected.Contains("Gi1/0/1"), "picking another port replaces the first");
             Shot(f, Path.Combine(dir, "clicks-oneport.png"));
             wifi.OnePort = false;
+        }
+
+        private static void BrandShots(MainForm f, string dir)
+        {
+            Host omni = new Host { Name = "SW-OMNI-CORE", Kind = "demo", DemoModel = "OS6860E-48-STACK" };
+            foreach (DemoIf di in DemoSwitch.Factory(omni.DemoModel).Ifs) omni.Ports.Add(new PortInfo(di.Name, ""));
+            Store.Hosts.Add(omni);
+            Template ale = new Template { Name = "Office phone", Body = Brand.Ale8.Starter };
+            ale.Defaults["vlan"] = "20";
+            ale.Defaults["description"] = "Phone";
+            Template cat = new Template { Name = "Printer 9200L", Description = "Printers on the first floor", Body = Brand.Cisco.Starter, Brand = "cisco", Model = "C9200L-48P-4X-STACK" };
+            cat.Defaults["vlan"] = "30";
+            cat.Defaults["description"] = "Printer";
+            Template hw = new Template { Name = "Huawei desk", Body = Brand.Huawei.Starter, ResetFirst = true };
+            Store.ReplaceTemplate(ale);
+            Store.ReplaceTemplate(cat);
+            Store.ReplaceTemplate(hw);
+            foreach (string lang in new[] { "en", "fr" })
+            {
+                L.Lang = Store.Settings.Language = lang;
+                Theme.Apply(lang == "en" ? "light" : "dark", "dark");
+                f.Rebuild();
+                Pump(200);
+                string p = Path.Combine(dir, lang + "-");
+                f.SelectTab(2);
+                foreach (Template t in new[] { ale, cat, hw }) { f.Templates.Select(t.Id); Pump(250); Shot(f, p + "template-" + t.Name.Replace(" ", "") + ".png"); }
+                Dropdown made = (Dropdown)AllControls(f.Templates).Find(delegate(Control c) { Dropdown d = c as Dropdown; return d != null && d.Items.Exists(delegate(DropItem i) { return Equals(i.Value, "pick"); }); });
+                Say(made.Items.Count >= 14 && (string)made.Value == "", "template brand list");
+                f.Deploy.Prepare(omni, new List<string> { "1/1/3" }, cat.Id);
+                f.SelectTab(1);
+                Pump(250);
+                Shot(f, p + "deploy-wrong.png");
+                DialogShot(f, new HostDialog(omni), p + "dlg-lab.png");
+                DialogShot(f, new MadeForForm(cat.Model, "cisco"), p + "dlg-made.png");
+                DialogShot(f, new QuickDeployForm(omni, new List<string> { "1/1/3" }), p + "dlg-quick.png");
+                DialogShot(f, new TestedForm(), p + "dlg-tested.png");
+                DialogShot(f, new TestedForm { Height = Ui.D(2180) }, p + "dlg-tested-all.png");
+            }
+            foreach (SwitchModel m in Catalog.Models.FindAll(delegate(SwitchModel x) { return x.Brand != Brand.Cisco; }))
+            {
+                Form pf = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Size = new Size(Ui.D(1060), Ui.D(430)), BackColor = Theme.P.Surface };
+                Faceplate plate = new Faceplate { Dock = DockStyle.Fill, BackColor = Theme.P.Surface };
+                pf.Controls.Add(plate);
+                plate.SetPorts(DemoSwitch.Factory(m.Id).Ifs.ConvertAll(delegate(DemoIf di) { return new PortInfo(di.Name, ""); }));
+                DialogShot(f, pf, Path.Combine(dir, "plate-" + m.Id + ".png"));
+            }
+            Console.WriteLine("SHOTS done");
+        }
+
+        private static void OtherBrandClicks(MainForm f, string dir, int part)
+        {
+            HashSet<Brand> clicked = new HashSet<Brand>();
+            foreach (SwitchModel m in Catalog.Models.FindAll(delegate(SwitchModel x) { return x.Brand != Brand.Cisco && (part < 0 || Array.IndexOf(Brand.All, x.Brand) % 3 == part); }))
+            {
+                Host h = new Host { Name = m.Hostname, Kind = "demo", DemoModel = m.Id };
+                Store.Hosts.Add(h);
+                Store.SaveHosts();
+                f.SelectTab(0);
+                f.Switches.Connect(h);
+                WaitFor(delegate { return Sessions.For(h.Id) != null && Sessions.For(h.Id).Visual && Sessions.StatusOf(h.Id).Count > 0; }, 20000);
+                Idle(h);
+                Session s = Sessions.For(h.Id);
+                List<string> ports = Ports.Sorted(DemoSwitch.Factory(m.Id).Ifs.ConvertAll(delegate(DemoIf i) { return i.Name; }));
+                Say(s.Visual && Sessions.StatusOf(h.Id).Count == ports.Count, m.Id + " opens in the visual view");
+                string one = ports[1];
+                if (clicked.Add(m.Brand)) foreach (string what in new[] { "off", "on", "trunk", "access" })
+                {
+                    f.Switches.PortAction(s, what, new List<string> { one }, Sessions.StatusOf(h.Id));
+                    Idle(h);
+                    PortStatus st = Sessions.StatusOf(h.Id)[one];
+                    PortFacts facts = PortFacts.Of(Sessions.ConfigOf(h.Id, one), st, s.Brand, Sessions.VlansOf(h.Id));
+                    Say(what == "off" ? st.Status == "disabled" : what == "on" ? st.Status != "disabled" : facts.Mode == what, m.Id + " " + what + " from the window (" + st.Status + ", " + facts.Mode + ")");
+                }
+                f.HideToast();
+                f.Switches.Visual.SelectPorts(new[] { m.Uplink });
+                Pump(400);
+                Shot(f, Path.Combine(dir, "clicks-brand-" + m.Id + ".png"));
+                f.Switches.SetView(false);
+                Pump(400);
+                Shot(f, Path.Combine(dir, "clicks-console-" + m.Id + ".png"));
+                f.Switches.SetView(true);
+                Pump(300);
+            }
         }
 
         private static List<Control> AllControls(Control c)
@@ -14470,12 +20208,12 @@ namespace Switchsmith
                 }
                 NeedsInput = false;
                 Hostname = Cisco.Hostname(trimmed);
-                if (trimmed.EndsWith(">") && !enableTried && Host.AutoEnable && EnableSecret.Length > 0 && !busy)
+                if (Cisco.NeedsEnable(trimmed) && !enableTried && Host.AutoEnable && EnableSecret.Length > 0 && !busy)
                 {
                     enableTried = true;
                     RawSend("enable\r");
                 }
-                else if (trimmed.EndsWith("#") && !enableTried) enableTried = true;
+                else if (!trimmed.EndsWith(">") && !enableTried) enableTried = true;
             }
         }
 
@@ -14578,6 +20316,7 @@ namespace Switchsmith
             turn.Wait();
             busyDrops = drops;
             busy = true;
+            Kept = Snapshot = null;
             stopRequested = false;
             Status = status;
             Raise();
@@ -14651,7 +20390,7 @@ namespace Switchsmith
                 }
                 if (State == SessionState.Connected && AtPrompt && (DateTime.Now - lastData).TotalMilliseconds > 250)
                 {
-                    if (!CursorLine.EndsWith(">") || !Host.AutoEnable || EnableSecret.Length == 0 || enableSent > 0 || (DateTime.Now - lastData).TotalMilliseconds > 2500)
+                    if (!Cisco.NeedsEnable(CursorLine) || !Host.AutoEnable || EnableSecret.Length == 0 || enableSent > 0 || (DateTime.Now - lastData).TotalMilliseconds > 2500)
                         return;
                 }
                 if (!nudged && State == SessionState.Connected && (DateTime.Now - lastData).TotalMilliseconds > 1500 && !AtPrompt && !Asks(CursorLine))
@@ -14664,19 +20403,37 @@ namespace Switchsmith
             }
         }
 
+        private static readonly Regex YesRx = new Regex(@"[\[(]y/n[\])]\s*:?\??$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        public Brand Brand = Brand.Cisco;
+        public string Kept, Snapshot, Version = "";
+
         public void Prepare()
         {
-            if (CursorLine.Contains("(")) Run("end", 8000);
+            Brand b = prepared ? Brand : Brand.FromPrompt(CursorLine) ?? Brand.Cisco;
+            if (b.InConfig(CursorLine)) b.Leave(this);
             if (prepared) return;
-            Run("terminal length 0", 8000);
-            Run("terminal width 512", 8000);
+            if (b == Brand.Cisco)
+            {
+                Run("terminal length 0", 8000);
+                Run("terminal width 512", 8000);
+                Version = Run("show version", 20000);
+                b = Brand.FromVersion(Version);
+            }
+            b = b.Refine(this);
+            b.Prepare(this);
+            Brand = b;
+            Host.Brand = b.Id;
+            string model = Catalog.ModelIn(Version, b);
+            if (model.Length > 0) Host.Model = model;
+            Host saved = Store.FindHost(Host.Id);
+            if (saved != null) { saved.Brand = b.Id; saved.Model = Host.Model; }
             prepared = true;
         }
 
         public void EnsureEnable()
         {
             string l = CursorLine;
-            if (l.EndsWith("#")) return;
+            if (!Cisco.NeedsEnable(l) || prepared && Brand is TagBrand && Brand != Brand.Procurve) return;
             string secret = EnableSecret;
             enabling = true;
             try { Enable(secret); }
@@ -14719,6 +20476,7 @@ namespace Switchsmith
         public string Run(string command, int timeoutMs, bool confirm)
         {
             Check();
+            if (!command.StartsWith("show ")) Kept = null;
             long start = Term.CursorAbs;
             int delay = Store.Settings.LineDelay;
             if (delay > 0) Thread.Sleep(delay);
@@ -14731,14 +20489,14 @@ namespace Switchsmith
                 Check();
                 string cur = CursorLine;
                 double idle = (DateTime.Now - lastData).TotalMilliseconds;
-                if (cur.EndsWith("--More--") || cur.Trim() == "--More--")
+                if (cur.EndsWith("--More--") || cur.StartsWith("More: <space>") || cur.StartsWith("-- MORE --") || cur.EndsWith("---- More ----") || cur.StartsWith("---(more") || cur.StartsWith("More?") || cur.StartsWith("Press <SPACE> to continue"))
                 {
                     RawSend(" ");
                     continue;
                 }
-                if (confirm && idle > 250 && (cur.EndsWith("[confirm]") || cur.EndsWith("]?") || cur.EndsWith("[yes/no]:")))
+                if (confirm && idle > 250 && (cur.EndsWith("[confirm]") || cur.EndsWith("]?") || cur.EndsWith("[yes/no]:") || YesRx.IsMatch(cur)))
                 {
-                    RawSend(cur.EndsWith("[yes/no]:") ? "yes\r" : "\r");
+                    RawSend(cur.EndsWith("[yes/no]:") ? "yes\r" : YesRx.IsMatch(cur) ? "y\r" : "\r");
                     end = DateTime.Now.AddMilliseconds(timeoutMs);
                     continue;
                 }
@@ -14872,13 +20630,18 @@ namespace Switchsmith
 
         public static void CloseAll()
         {
-            Session[] open = All.ToArray();
+            CloseAll(All.ToArray());
+            All.Clear();
+        }
+
+        public static void CloseAll(Session[] open)
+        {
             foreach (Session s in open)
             {
                 try { s.Dispose(); } catch { }
             }
-            foreach (Session s in open) s.WaitClosed(4000);
-            All.Clear();
+            DateTime end = DateTime.Now.AddSeconds(8);
+            foreach (Session s in open) s.WaitClosed(Math.Max(50, Math.Min(4000, (int)(end - DateTime.Now).TotalMilliseconds)));
         }
 
         private static void Raise()
@@ -14907,6 +20670,12 @@ namespace Switchsmith
             ConfigFile f;
             List<string> l;
             return Configs.TryGetValue(hostId, out f) && f != null && f.Ports.TryGetValue(port, out l) ? l : null;
+        }
+
+        public static SortedDictionary<int, string> VlansOf(string hostId)
+        {
+            ConfigFile f;
+            return Configs.TryGetValue(hostId, out f) && f != null ? f.Vlans : null;
         }
 
         public static void SaveResults(string hostId, HistoryEntry e)
@@ -15136,12 +20905,15 @@ namespace Switchsmith
     internal sealed class AboutPage : Pane, IPage
     {
         private readonly NovaLink nova;
+        private readonly Btn tested;
 
         public AboutPage()
         {
             BackColor = Theme.P.Bg;
             nova = new NovaLink("NovaFox", L.T("novaSub"));
             Controls.Add(nova);
+            tested = new Btn(L.T("testedTitle"), "checklist", BtnKind.Secondary, delegate { using (TestedForm f = new TestedForm()) f.ShowDialog(FindForm()); });
+            Controls.Add(tested);
         }
 
         public void Shown() { }
@@ -15159,7 +20931,7 @@ namespace Switchsmith
             int featH = 0;
             string[] feats = { L.T("feat1"), L.T("feat2"), L.T("feat3"), L.T("feat4") };
             foreach (string f in feats) featH += Math.Max(Ui.D(28), Ui.WrapHeight(f, Fonts.Body(13.5f * Ui.Sc), textW - Ui.D(36)) + Ui.D(10));
-            int total = Ui.D(96) + Ui.D(18) + Ui.D(34) + Ui.D(26) + Ui.D(20) + aboutH + Ui.D(26) + featH + Ui.D(30) + nova.Height;
+            int total = Ui.D(96) + Ui.D(18) + Ui.D(34) + Ui.D(26) + Ui.D(20) + aboutH + Ui.D(26) + featH + Ui.D(16) + tested.Height + Ui.D(24) + nova.Height;
             int y = Math.Max(Ui.D(28), (Height - total) / 2);
             using (Bitmap icon = Icons.App(Ui.D(96))) g.DrawImage(icon, (w - icon.Width) / 2, y);
             y += Ui.D(96) + Ui.D(18);
@@ -15180,7 +20952,10 @@ namespace Switchsmith
                 TextRenderer.DrawText(g, feats[i], Fonts.Body(13.5f * Ui.Sc), new Rectangle(tx + Ui.D(36), y + Ui.D(3), textW - Ui.D(36), fh), p.Muted, Ui.Wrap);
                 y += fh;
             }
-            y += Ui.D(30);
+            y += Ui.D(16);
+            Point list = new Point((w - tested.Width) / 2, y);
+            if (tested.Location != list) tested.Location = list;
+            y += tested.Height + Ui.D(24);
             Point at = new Point((w - nova.Width) / 2, y);
             if (nova.Location != at) nova.Location = at;
         }
@@ -15318,7 +21093,7 @@ namespace Switchsmith
                 });
                 ConfigFile config = null;
                 string running;
-                if (found != null && (s.Host.AutoEnable || !s.CursorLine.EndsWith(">")))
+                if (found != null && (s.Host.AutoEnable || !Cisco.NeedsEnable(s.CursorLine)))
                 {
                     try { config = Deployer.Read(s, out running); }
                     catch (StopException) { }
@@ -15342,18 +21117,18 @@ namespace Switchsmith
             PortStatus one = null;
             if (ports.Count == 1) status.TryGetValue(ports[0], out one);
             DeployPlan plan;
-            if (what == "on") plan = DeployPlan.ForAction(s.Host, L.T("portOn"), ports, "no shutdown");
+            if (what == "on") plan = Act(s, L.T("portOn"), ports, status, "on", "");
             else if (what == "desc")
             {
                 List<string> known = ports.Count == 1 ? Sessions.ConfigOf(s.Host.Id, ports[0]) : null;
-                if (known != null) Describe(s, ports, where, PortFacts.Of(known, one).Description);
+                if (known != null) Describe(s, ports, where, Facts(s, ports[0], status).Description);
                 else if (one != null && one.Name.Length >= 16 && !Program.Rendering)
                 {
                     Work(s, L.T("portDesc"), delegate
                     {
                         string old = one.Name;
-                        foreach (string l in Cisco.SplitLines(Deployer.PortConfig(s, ports)))
-                            if (l.Trim().StartsWith("description ")) old = l.Trim().Substring(12);
+                        string now = PortFacts.Of(Cisco.SplitLines(Deployer.PortConfig(s, ports)), one, s.Brand, null).Description;
+                        if (now.Length > 0) old = now;
                         Sessions.Post(delegate { Describe(s, ports, where, old); });
                     });
                 }
@@ -15369,20 +21144,18 @@ namespace Switchsmith
                 string text = Dialogs.Input(main, L.F("vlanOf", where), L.T("vlanHint"), old, "lan");
                 if (text == null) return;
                 if (!int.TryParse(text, out v) || v < 1 || v > 4094) { main.Notify(L.T("vlanBad"), "warn"); return; }
-                plan = DeployPlan.ForAction(s.Host, "VLAN " + v, ports, "switchport mode access", "switchport access vlan " + v);
+                plan = Act(s, "VLAN " + v, ports, status, "vlan", v.ToString());
             }
             else if (what == "access" || what == "trunk")
             {
                 if (!SureOnTrunk(s, ports, where, status)) return;
-                plan = DeployPlan.ForAction(s.Host, L.T("fieldMode") + " " + what, ports, "switchport mode " + what);
+                plan = Act(s, L.T("fieldMode") + " " + what, ports, status, what, "");
             }
             else
             {
                 bool off = what == "off";
                 if (!Program.Rendering && !Dialogs.Ask(main, L.F(off ? "offTitle" : "restartTitle", where), L.T(off ? "offText" : "restartText"), L.T(off ? "portOff" : "portRestart"), L.T("cancel"), off ? "power_off" : "restart_alt", true)) return;
-                plan = off
-                    ? DeployPlan.ForAction(s.Host, L.T("portOff"), ports, "shutdown")
-                    : DeployPlan.ForAction(s.Host, L.T("portRestart"), ports, "shutdown", "no shutdown");
+                plan = Act(s, L.T(off ? "portOff" : "portRestart"), ports, status, off ? "off" : "restart", "");
                 plan.Verify = off;
             }
             plan.WriteMemory = Store.Settings.WriteMemory && what != "restart";
@@ -15393,7 +21166,14 @@ namespace Switchsmith
         {
             PortStatus st;
             status.TryGetValue(port, out st);
-            return PortFacts.Of(Sessions.ConfigOf(s.Host.Id, port), st);
+            return PortFacts.Of(Sessions.ConfigOf(s.Host.Id, port), st, s.Brand, Sessions.VlansOf(s.Host.Id));
+        }
+
+        private static DeployPlan Act(Session s, string name, List<string> ports, Dictionary<string, PortStatus> status, string what, string value)
+        {
+            DeployPlan plan = DeployPlan.ForAction(s.Host, name, ports);
+            foreach (string p in plan.Ports) plan.Lines[p] = s.Brand.Action(what, value, status == null || Sessions.ConfigOf(s.Host.Id, p) == null ? null : Facts(s, p, status));
+            return plan;
         }
 
         private bool SureOnTrunk(Session s, List<string> ports, string where, Dictionary<string, PortStatus> status)
@@ -15414,7 +21194,7 @@ namespace Switchsmith
             text = text.Replace(" ", "").ToLowerInvariant();
             if (text != "all" && (!System.Text.RegularExpressions.Regex.IsMatch(text, @"^\d+(-\d+)?(,\d+(-\d+)?)*$") || ConfigFile.VlanList(text).Count == 0)) { main.Notify(L.T("allowedBad"), "warn"); return; }
             if (!SureOnTrunk(s, ports, where, status)) return;
-            DeployPlan plan = DeployPlan.ForAction(s.Host, L.T("allowedVlans"), ports, "switchport trunk allowed vlan " + text);
+            DeployPlan plan = Act(s, L.T("allowedVlans"), ports, status, "allowed", text);
             plan.WriteMemory = Store.Settings.WriteMemory;
             RunPlan(s, plan, L.F("actionDone", plan.TemplateName, where));
         }
@@ -15423,7 +21203,7 @@ namespace Switchsmith
         {
             string text = Dialogs.Input(main, L.F("descriptionOf", where), L.T("portDescHint"), old, "edit");
             if (text == null) return;
-            DeployPlan plan = DeployPlan.ForAction(s.Host, L.T("portDesc"), ports, text.Trim().Length == 0 ? "no description" : "description " + text.Trim());
+            DeployPlan plan = Act(s, L.T("portDesc"), ports, null, "desc", text.Trim());
             plan.WriteMemory = Store.Settings.WriteMemory;
             RunPlan(s, plan, L.F("actionDone", plan.TemplateName, where));
         }
@@ -17274,6 +23054,876 @@ namespace Switchsmith
 @'
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace Switchsmith
+{
+    internal sealed class TagState
+    {
+        public string Description = "", Untagged = "";
+        public bool Off;
+        public readonly List<string> Tagged = new List<string>();
+        public readonly List<string> Other = new List<string>();
+    }
+
+    internal abstract class TagBrand : Brand
+    {
+        protected const string P = "{{port}}";
+
+        public override string DefaultMode { get { return "access"; } }
+        public override bool CopiesWhole { get { return false; } }
+        public override bool VlansInConfig { get { return true; } }
+        public override List<string> OpenScript { get { return new List<string>(); } }
+        public override List<string> CloseScript { get { return new List<string>(); } }
+        public override string LeavePort { get { return ""; } }
+        public override string EnterCommand(string block) { return ""; }
+        public override List<string> ResetScript(string block) { return new List<string> { Note + L.F("resetEach", string.Join(", ", DeployPlan.BlockPorts(block).ToArray())) }; }
+        public override List<string> Ranges(List<string> ports) { return new List<string>(ports); }
+        public override bool InConfig(string line) { return false; }
+        public override string Escape { get { return ""; } }
+        protected virtual string Note { get { return "! "; } }
+        protected virtual List<string> Pieces(string line) { return new List<string> { line }; }
+        protected virtual bool LeavesOldVlan { get { return false; } }
+        protected virtual string First { get { return "1"; } }
+        protected virtual string ConfigCommand { get { return "show configuration snapshot"; } }
+
+        protected abstract string On { get; }
+        protected abstract string Off { get; }
+        protected abstract string Describe(string text);
+        protected abstract string Untag(string vlan);
+        protected abstract string Tag(string vlan);
+        protected abstract string Drop(string vlan);
+        protected abstract string Read(string line);
+        protected abstract List<PortStatus> States(Session s);
+        protected virtual void Complete(ConfigFile f, string running) { }
+
+        public override void Leave(Session s) { }
+        public override void Open(Session s) { }
+        public override string Enter(Session s, string block) { return null; }
+        public override string Close(Session s) { return null; }
+        public override string Send(Session s, string line) { return FirstError(s.Run(line, 15000)); }
+
+        public override string Running(Session s)
+        {
+            string text = s.Kept;
+            if (text == null)
+            {
+                text = s.Run(ConfigCommand, 120000);
+                s.Kept = text;
+                if (s.Snapshot == null) s.Snapshot = text;
+            }
+            return text;
+        }
+
+        protected ConfigFile Config(Session s)
+        {
+            string running = Running(s);
+            ConfigFile f = ConfigFile.Parse(running);
+            Complete(f, running);
+            return f;
+        }
+
+        public override void AddVlans(Session s, ConfigFile f)
+        {
+            foreach (PortStatus p in States(s)) if (!f.Ports.ContainsKey(p.Port)) f.Ports[p.Port] = new List<string>();
+            Complete(f, Running(s));
+        }
+
+        public override string PortLines(Session s, string port, out string error)
+        {
+            error = null;
+            return Own(Running(s), port);
+        }
+
+        private string Own(string running, string port)
+        {
+            ConfigFile f = ConfigFile.Parse(running);
+            if (!f.Ports.ContainsKey(port)) f.Ports[port] = new List<string>();
+            Complete(f, running);
+            return string.Join("\n", f.Ports[port].ToArray());
+        }
+
+        public override List<PortStatus> Status(Session s)
+        {
+            List<PortStatus> list = States(s);
+            if (list.Count == 0) throw new InvalidOperationException(L.T("noPortsFound"));
+            ConfigFile f = Config(s);
+            foreach (PortStatus p in list) if (!f.Ports.ContainsKey(p.Port)) f.Ports[p.Port] = new List<string>();
+            Complete(f, Running(s));
+            foreach (PortStatus p in list)
+            {
+                PortFacts now = PortFacts.Of(f.Ports[p.Port], null, this, f.Vlans);
+                if (now.Description.Length > 0) p.Name = now.Description;
+                p.Vlan = now.Mode == "trunk" ? "trunk" : now.Vlan;
+            }
+            return list;
+        }
+
+        public TagState State(IEnumerable<string> lines)
+        {
+            TagState t = new TagState();
+            foreach (string whole in lines) foreach (string l in Pieces(whole))
+            {
+                if (l.Trim().Length == 0) continue;
+                string op = Read(Regex.Replace(l.Trim(), @"\s+", " "));
+                if (op == null) { t.Other.Add(l.Trim()); continue; }
+                string v = op.Length > 1 ? op.Substring(1).Trim('"') : "";
+                if (op[0] == '+') t.Off = false;
+                else if (op[0] == '-') t.Off = true;
+                else if (op[0] == 'n') t.Description = v;
+                else if (op[0] == 'u') { t.Untagged = v; Forget(t.Tagged, v); }
+                else if (op[0] == 't') { if (Same(t.Untagged, v)) t.Untagged = ""; Forget(t.Tagged, v); t.Tagged.Add(v); }
+                else { Forget(t.Tagged, v); if (Same(t.Untagged, v)) t.Untagged = ""; }
+            }
+            return t;
+        }
+
+        private static bool Same(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+        private static void Forget(List<string> l, string v) { l.RemoveAll(delegate(string x) { return Same(x, v); }); }
+
+        private static string IdOf(string vlan, SortedDictionary<int, string> known)
+        {
+            if (known != null) foreach (KeyValuePair<int, string> v in known) if (Same(v.Value, vlan) && !Regex.IsMatch(vlan, @"^\d+$")) return Num(v.Key);
+            return Same(vlan, "default") ? "1" : vlan;
+        }
+
+        protected virtual string Token(string id, SortedDictionary<int, string> known) { return id; }
+
+        public PortFacts Facts(List<string> lines, PortStatus st, SortedDictionary<int, string> known)
+        {
+            TagState t = State(lines);
+            PortFacts f = new PortFacts();
+            f.Status = st == null ? "" : st.Status;
+            f.Description = t.Description;
+            f.Known = known;
+            f.Untagged = IdOf(t.Untagged, known);
+            SortedSet<int> ids = new SortedSet<int>();
+            foreach (string v in t.Tagged) { int n; if (int.TryParse(IdOf(v, known), out n)) ids.Add(n); }
+            f.Mode = t.Tagged.Count > 0 ? "trunk" : "access";
+            f.Vlan = t.Tagged.Count > 0 ? string.Join(",", VlanParts(ids, "-").ToArray()) : f.Untagged.Length > 0 ? f.Untagged : "1";
+            return f;
+        }
+
+        public override List<string> Action(string what, string value, PortFacts now)
+        {
+            List<string> l = new List<string>();
+            SortedDictionary<int, string> known = now == null ? null : now.Known;
+            string old = now == null ? "" : now.Untagged;
+            SortedSet<int> have = now != null && now.Mode == "trunk" ? VlanSet(now.Vlan) : new SortedSet<int>();
+            switch (what)
+            {
+                case "on": l.Add(On); break;
+                case "off": l.Add(Off); break;
+                case "restart": l.Add(Off); l.Add(On); break;
+                case "desc": l.Add(Describe(value.Replace("\"", "'"))); break;
+                case "vlan":
+                    foreach (int v in have) if (Num(v) != value) l.Add(Drop(Token(Num(v), known)));
+                    if (LeavesOldVlan && old.Length > 0 && old != value) l.Add(Drop(Token(old, known)));
+                    l.Add(Untag(Token(value, known)));
+                    break;
+                case "access":
+                    if (old.Length == 0) l.Add(Untag(First));
+                    foreach (int v in have) if (old.Length > 0 || v != 1) l.Add(Drop(Token(Num(v), known)));
+                    break;
+                default:
+                    SortedSet<int> want = new SortedSet<int>();
+                    if (what == "allowed" && value != "all") want = VlanSet(value);
+                    else if (known != null) foreach (int v in known.Keys) if (v > 1) want.Add(v);
+                    foreach (int v in have) if (!want.Contains(v)) l.Add(Drop(Token(Num(v), known)));
+                    foreach (int v in want) if (!have.Contains(v) && Num(v) != old && !(old.Length == 0 && v == 1 && what != "allowed")) l.Add(Tag(Token(Num(v), known)));
+                    break;
+            }
+            return l;
+        }
+
+        public override List<string> BackLines(List<string> lines)
+        {
+            List<string> r = new List<string>(lines);
+            if (NoUntagged && State(lines).Untagged.Length == 0) r.Insert(0, Drop(First));
+            return r;
+        }
+
+        protected virtual bool NoUntagged { get { return true; } }
+
+        protected virtual List<string> Undo(List<string> lines)
+        {
+            TagState t = State(lines);
+            List<string> r = new List<string>();
+            if (t.Off) r.Add(On);
+            if (t.Description.Length > 0) r.Add(Describe(""));
+            bool home = !Same(t.Untagged, First) && (t.Untagged.Length > 0 || NoUntagged);
+            if (home && LeavesOldVlan && t.Untagged.Length > 0) r.Add(Drop(t.Untagged));
+            if (home) r.Add(Untag(First));
+            foreach (string v in t.Tagged) if (!home || !Same(v, First)) r.Add(Drop(v));
+            return r;
+        }
+
+        public override string Reset(Session s, string block)
+        {
+            foreach (string port in DeployPlan.BlockPorts(block))
+            {
+                List<string> todo = Undo(Switchsmith.Cisco.SplitLines(Own(s.Snapshot ?? Running(s), port)));
+                if (todo.Count == 0) continue;
+                string error = Enter(s, port);
+                foreach (string l in todo) if (error == null) error = FirstError(s.Run(l.Replace(P, port), 15000));
+                if (LeavePort.Length > 0) s.Run(LeavePort, 5000);
+                if (error != null) return error;
+            }
+            return null;
+        }
+
+        public override string Check(List<string> expected, string after)
+        {
+            TagState now = State(Switchsmith.Cisco.SplitLines(after));
+            List<string> missing = new List<string>(), typed = expected;
+            List<int> from = new List<int>();
+            expected = new List<string>();
+            for (int k = 0; k < typed.Count; k++) foreach (string piece in Pieces(typed[k])) { expected.Add(piece); from.Add(k); }
+            for (int i = 0; i < expected.Count; i++)
+            {
+                string line = Regex.Replace(expected[i].Trim(), @"\s+", " "), op = line.Length == 0 ? null : Read(line);
+                if (op == null) continue;
+                TagState then = State(expected.GetRange(i, 1)), end = State(expected.GetRange(i, expected.Count - i));
+                string v = op.Length > 1 ? op.Substring(1).Trim('"') : "";
+                bool ok = true, tagged = now.Tagged.Exists(delegate(string x) { return Same(x, v); });
+                if (op[0] == '+' || op[0] == '-') ok = end.Off == now.Off || end.Off != then.Off;
+                else if (op[0] == 'n') ok = end.Description != then.Description || now.Description == v;
+                else if (op[0] == 'u') ok = !Same(end.Untagged, v) || Same(now.Untagged, v) || now.Untagged.Length == 0 && Same(v, First);
+                else if (op[0] == 't') ok = !end.Tagged.Exists(delegate(string x) { return Same(x, v); }) || tagged;
+                else ok = !tagged && !Same(now.Untagged, v) || end.Tagged.Exists(delegate(string x) { return Same(x, v); }) || Same(end.Untagged, v);
+                if (!ok && !missing.Contains(typed[from[i]])) missing.Add(typed[from[i]]);
+            }
+            return Missing(missing);
+        }
+    }
+
+    internal class Ale8Brand : TagBrand
+    {
+        private static readonly Regex RowRx = new Regex(@"^\s*[*#]?\s*(\d+/\d+(?:/\d+)?)\s+(enable|disable)\s+(up|down)\s+(.*)$", RegexOptions.Compiled);
+
+        public override string Id { get { return "ale8"; } }
+        public override string Name { get { return "Alcatel AOS 8"; } }
+        public override string Sample { get { return "1/1/1"; } }
+        public override bool IsError(string line) { return line.TrimStart().StartsWith("ERROR", StringComparison.Ordinal); }
+        public override List<string> SaveScript { get { return new List<string> { "write memory flash-synchro" }; } }
+        protected override bool NoUntagged { get { return false; } }
+
+        protected override string On { get { return "interfaces port " + P + " admin-state enable"; } }
+        protected override string Off { get { return "interfaces port " + P + " admin-state disable"; } }
+        protected override string Describe(string text) { return "interfaces port " + P + " alias \"" + text + "\""; }
+        protected override string Untag(string vlan) { return "vlan " + vlan + " members port " + P + " untagged"; }
+        protected override string Tag(string vlan) { return "vlan " + vlan + " members port " + P + " tagged"; }
+        protected override string Drop(string vlan) { return "no vlan " + vlan + " members port " + P; }
+        protected virtual string StateCommand { get { return "show interfaces alias"; } }
+
+        public override Brand Refine(Session s)
+        {
+            string o = s.Run("show system", 20000);
+            s.Version = o;
+            return Regex.IsMatch(o, @"\s6\.\d+\.\d+\.\d+") ? Ale6 : Ale8;
+        }
+
+        protected override string Read(string l)
+        {
+            Match m = Regex.Match(l, @"^interfaces (?:port )?\S+ (admin-state|admin|alias) (.+)$", RegexOptions.IgnoreCase);
+            if (m.Success) return m.Groups[1].Value.ToLowerInvariant() == "alias" ? "n" + m.Groups[2].Value : Regex.IsMatch(m.Groups[2].Value, "^(enable|up)") ? "+" : "-";
+            m = Regex.Match(l, @"^vlan (\d+) (?:members port \S+ (untagged|tagged)|(port default|802\.1q) \S+.*)$", RegexOptions.IgnoreCase);
+            if (m.Success) return (m.Groups[2].Value.ToLowerInvariant() == "untagged" || m.Groups[3].Value.ToLowerInvariant() == "port default" ? "u" : "t") + m.Groups[1].Value;
+            m = Regex.Match(l, @"^(?:no vlan (\d+) members port|vlan (\d+) no (?:802\.1q|port default)) \S+$", RegexOptions.IgnoreCase);
+            return m.Success ? "d" + m.Groups[1].Value + m.Groups[2].Value : null;
+        }
+
+        public static List<PortStatus> ParseStates(string output)
+        {
+            List<PortStatus> list = new List<PortStatus>();
+            foreach (string l in Switchsmith.Cisco.SplitLines(output))
+            {
+                Match m = RowRx.Match(l.TrimEnd());
+                string port = m.Success ? Ports.Normalize(m.Groups[1].Value) : null;
+                if (port == null) continue;
+                Match name = Regex.Match(m.Groups[4].Value, "\"(.*)\"\\s*$");
+                list.Add(new PortStatus { Port = port, Name = name.Groups[1].Value, Status = m.Groups[2].Value == "disable" ? "disabled" : m.Groups[3].Value == "up" ? "connected" : "notconnect" });
+            }
+            return list;
+        }
+
+        protected override List<PortStatus> States(Session s) { return ParseStates(s.Run(StateCommand, 30000)); }
+
+        public override List<string> VlanScript(int id, string name)
+        {
+            return new List<string> { "vlan " + Num(id) + (name.Length > 0 ? " name \"" + name + "\"" : "") };
+        }
+
+        public override string AddVlan(Session s, int id, string name) { return FirstError(s.Run(VlanScript(id, name)[0], 15000)); }
+
+        public override bool Save(Session s, out string output)
+        {
+            output = s.Run("write memory flash-synchro", 180000, true);
+            return FirstError(output) == null;
+        }
+
+        public override string Starter { get { return "interfaces port {{port}} alias \"{{description}}\"\nvlan {{vlan}} members port {{port}} untagged\ninterfaces port {{port}} admin-state enable"; } }
+    }
+
+    internal sealed class Ale6Brand : Ale8Brand
+    {
+        public override string Id { get { return "ale6"; } }
+        public override string Name { get { return "Alcatel AOS 6"; } }
+        public override string Sample { get { return "1/1"; } }
+        protected override string On { get { return "interfaces " + P + " admin up"; } }
+        protected override string Off { get { return "interfaces " + P + " admin down"; } }
+        protected override string Describe(string text) { return "interfaces " + P + " alias \"" + text + "\""; }
+        protected override string Untag(string vlan) { return "vlan " + vlan + " port default " + P; }
+        protected override string Tag(string vlan) { return "vlan " + vlan + " 802.1q " + P; }
+        protected override string Drop(string vlan) { return "vlan " + vlan + " no 802.1q " + P; }
+        protected override string StateCommand { get { return "show interfaces port"; } }
+
+        public override List<string> VlanScript(int id, string name)
+        {
+            return new List<string> { "vlan " + Num(id) + " enable" + (name.Length > 0 ? " name \"" + name + "\"" : "") };
+        }
+
+        public override string Starter { get { return "interfaces {{port}} alias \"{{description}}\"\nvlan {{vlan}} port default {{port}}\ninterfaces {{port}} admin up"; } }
+    }
+
+    internal sealed class ExosBrand : TagBrand
+    {
+        private static readonly Regex RowRx = new Regex(@"^(\d+(?::\d+)?)\s+([ED])[A-Za-z\-]+\s+(\S+)", RegexOptions.Compiled);
+
+        public override string Id { get { return "exos"; } }
+        public override string Name { get { return "Extreme EXOS"; } }
+        public override string Sample { get { return "1"; } }
+        protected override string Note { get { return "# "; } }
+        protected override bool LeavesOldVlan { get { return true; } }
+        protected override string First { get { return "Default"; } }
+        protected override string ConfigCommand { get { return "show configuration"; } }
+        public override List<string> SaveScript { get { return new List<string> { "save configuration" }; } }
+
+        public override bool IsError(string line)
+        {
+            string t = line.TrimStart();
+            return t.StartsWith("Error", StringComparison.OrdinalIgnoreCase) || t.StartsWith("%%") || t.StartsWith("Invalid ");
+        }
+
+        protected override string On { get { return "enable ports " + P; } }
+        protected override string Off { get { return "disable ports " + P; } }
+        protected override string Describe(string text) { return text.Length == 0 ? "unconfigure ports " + P + " description-string" : "configure ports " + P + " description-string \"" + text + "\""; }
+        protected override string Untag(string vlan) { return "configure vlan " + vlan + " add ports " + P + " untagged"; }
+        protected override string Tag(string vlan) { return "configure vlan " + vlan + " add ports " + P + " tagged"; }
+        protected override string Drop(string vlan) { return "configure vlan " + vlan + " delete ports " + P; }
+
+        protected override string Token(string id, SortedDictionary<int, string> known)
+        {
+            string name;
+            int v;
+            if (id == "1") return First;
+            return known != null && int.TryParse(id, out v) && known.TryGetValue(v, out name) && name.Length > 0 ? name : id;
+        }
+
+        protected override string Read(string l)
+        {
+            Match m = Regex.Match(l, @"^(enable|disable) ports? \S+$", RegexOptions.IgnoreCase);
+            if (m.Success) return m.Groups[1].Value.ToLowerInvariant() == "enable" ? "+" : "-";
+            if (Regex.IsMatch(l, @"^unconfigure ports \S+ description-string$", RegexOptions.IgnoreCase)) return "n";
+            m = Regex.Match(l, @"^configure ports \S+ description-string (.+)$", RegexOptions.IgnoreCase);
+            if (m.Success) return "n" + m.Groups[1].Value;
+            m = Regex.Match(l, @"^configure vlan (\S+) (add|delete) ports \S+(?: (tagged|untagged))?$", RegexOptions.IgnoreCase);
+            if (!m.Success) return null;
+            return (m.Groups[2].Value.ToLowerInvariant() == "delete" ? "d" : m.Groups[3].Value.ToLowerInvariant() == "tagged" ? "t" : "u") + m.Groups[1].Value;
+        }
+
+        public override void Prepare(Session s)
+        {
+            s.Run("disable clipaging", 8000);
+            s.Version = s.Run("show switch", 20000);
+        }
+
+        public static List<PortStatus> ParseStates(string output)
+        {
+            List<PortStatus> list = new List<PortStatus>();
+            foreach (string l in Switchsmith.Cisco.SplitLines(output))
+            {
+                Match m = RowRx.Match(l);
+                string port = m.Success ? Ports.Normalize(m.Groups[1].Value) : null;
+                if (port != null) list.Add(new PortStatus { Port = port, Status = m.Groups[2].Value == "D" ? "disabled" : m.Groups[3].Value == "active" ? "connected" : "notconnect" });
+            }
+            return list;
+        }
+
+        protected override List<PortStatus> States(Session s)
+        {
+            string o = s.Run("show ports information port-number", 30000);
+            return ParseStates(FirstError(o) == null ? o : s.Run("show ports information", 30000));
+        }
+
+        protected override void Complete(ConfigFile f, string running)
+        {
+            Match gone = Regex.Match(running, @"^configure vlan ""?default""? delete ports (.+)$", RegexOptions.IgnoreCase | RegexOptions.Multiline);
+            if (gone.Success && gone.Groups[1].Value.Trim() == "all") return;
+            List<string> without = gone.Success ? Ports.Expand(gone.Groups[1].Value.Trim(), null) : new List<string>();
+            foreach (KeyValuePair<string, List<string>> p in f.Ports)
+                if (!without.Contains(p.Key) && State(p.Value).Untagged.Length == 0) p.Value.Add(Untag(First).Replace(P, p.Key));
+        }
+
+        public override List<string> Exact(Session s, List<string> lines)
+        {
+            SortedDictionary<int, string> known = Config(s).Vlans;
+            return lines.ConvertAll(delegate(string l) { return Regex.Replace(l, @"^(\s*configure vlan )(\d+) ", delegate(Match m) { return m.Groups[1].Value + Token(m.Groups[2].Value, known) + " "; }, RegexOptions.IgnoreCase); });
+        }
+
+        public override string Send(Session s, string line)
+        {
+            string error = base.Send(s, line), op = Read(line);
+            Match m = Regex.Match(line, @" add ports (\S+)");
+            if (error == null || op == null || op[0] != 'u' || !m.Success || !Regex.IsMatch(error, "conflict|already", RegexOptions.IgnoreCase)) return error;
+            string old = State(Switchsmith.Cisco.SplitLines(PortLines(s, m.Groups[1].Value))).Untagged;
+            if (old.Length == 0) return error;
+            return base.Send(s, Drop(old).Replace(P, m.Groups[1].Value)) ?? base.Send(s, line);
+        }
+
+        public override List<string> VlanScript(int id, string name)
+        {
+            string n = name.Length > 0 ? name : "VLAN" + Num(id);
+            return new List<string> { "create vlan \"" + n + "\"", "configure vlan " + n + " tag " + Num(id) };
+        }
+
+        public override string AddVlan(Session s, int id, string name)
+        {
+            foreach (string l in VlanScript(id, name))
+            {
+                string error = FirstError(s.Run(l, 15000));
+                if (error != null) return error;
+            }
+            return null;
+        }
+
+        public override bool Save(Session s, out string output)
+        {
+            output = s.Run("save configuration", 180000, true);
+            return FirstError(output) == null;
+        }
+
+        public override string Starter { get { return "configure ports {{port}} description-string \"{{description}}\"\nconfigure vlan {{vlan}} add ports {{port}} untagged\nenable ports {{port}}"; } }
+    }
+
+    internal sealed class ProcurveBrand : TagBrand
+    {
+        private static readonly Regex RowRx = new Regex(@"^\s*((?:\d+/)?[A-L]?\d+)(?:-\S+)?\*?\s+(.*?)\s*\|\s*(?:Yes|No)\s+(Yes|No)\s+(Up|Down)\s+(\S+)", RegexOptions.Compiled);
+
+        public override string Id { get { return "procurve"; } }
+        public override string Name { get { return "Aruba AOS-S"; } }
+        public override string Sample { get { return "1"; } }
+        public override List<string> OpenScript { get { return new List<string> { "configure terminal" }; } }
+        public override List<string> CloseScript { get { return new List<string> { "end" }; } }
+        public override string LeavePort { get { return "exit"; } }
+        protected override string ConfigCommand { get { return "show running-config"; } }
+        public override bool InConfig(string line) { return line.Contains("("); }
+        public override void Leave(Session s) { s.Run("end", 8000); }
+
+        public override bool IsError(string line)
+        {
+            return Regex.IsMatch(line.TrimStart(), @"^(Invalid input|Ambiguous input|Incomplete input|Module not present|Error|Unknown VLAN|VLAN .*(not|invalid)|.*does not exist)", RegexOptions.IgnoreCase);
+        }
+
+        protected override string On { get { return "enable"; } }
+        protected override string Off { get { return "disable"; } }
+        protected override string Describe(string text) { return text.Length == 0 ? "no name" : "name \"" + text + "\""; }
+        protected override string Untag(string vlan) { return "untagged vlan " + vlan; }
+        protected override string Tag(string vlan) { return "tagged vlan " + vlan; }
+        protected override string Drop(string vlan) { return "no tagged vlan " + vlan; }
+
+        protected override List<string> Pieces(string line)
+        {
+            Match m = Regex.Match(line.Trim(), @"^((?:no )?(?:un)?tagged (?:vlan )?)(\d[\d,\-]*)$", RegexOptions.IgnoreCase);
+            return m.Success ? ConfigFile.VlanList(m.Groups[2].Value).ConvertAll(delegate(int v) { return m.Groups[1].Value + Num(v); }) : base.Pieces(line);
+        }
+
+        protected override string Read(string l)
+        {
+            string n = l.ToLowerInvariant();
+            if (n == "enable") return "+";
+            if (n == "disable") return "-";
+            if (n == "no name") return "n";
+            if (n.StartsWith("name ")) return "n" + l.Substring(5);
+            Match m = Regex.Match(n, @"^(no )?(tagged|untagged) (?:vlan )?(\d+)$");
+            if (!m.Success) return null;
+            return (m.Groups[1].Success ? "d" : m.Groups[2].Value == "tagged" ? "t" : "u") + m.Groups[3].Value;
+        }
+
+        public override void Prepare(Session s) { s.Run("no page", 8000); }
+
+        public static List<PortStatus> ParseStates(string output)
+        {
+            List<PortStatus> list = new List<PortStatus>();
+            foreach (string l in Switchsmith.Cisco.SplitLines(output))
+            {
+                Match m = RowRx.Match(l);
+                string port = m.Success ? Ports.Normalize(m.Groups[1].Value) : null;
+                if (port == null) continue;
+                bool up = m.Groups[4].Value == "Up";
+                list.Add(new PortStatus { Port = port, Type = m.Groups[2].Value, Speed = up ? m.Groups[5].Value : "", Status = m.Groups[3].Value == "No" ? "disabled" : up ? "connected" : "notconnect" });
+            }
+            return list;
+        }
+
+        protected override List<PortStatus> States(Session s) { return ParseStates(s.Run("show interfaces brief", 30000)); }
+
+        private static string Span(string block)
+        {
+            List<string> ports = DeployPlan.BlockPorts(block);
+            return ports.Count < 2 ? Spec(block) : ports[0] + "-" + ports[ports.Count - 1];
+        }
+
+        public override List<string> Ranges(List<string> ports) { return OneByOne(ports); }
+        public override string EnterCommand(string block) { return "interface " + Span(block); }
+
+        public override void Open(Session s)
+        {
+            string o = s.Run("configure terminal", 10000);
+            if (!s.CursorLine.Contains("(config")) throw new InvalidOperationException(FirstError(o) ?? L.T("noConfigMode"));
+        }
+
+        public override string Enter(Session s, string block)
+        {
+            string error = FirstError(s.Run(EnterCommand(block), 10000));
+            return error == null && !s.CursorLine.Contains("(eth-") ? L.T("noIfMode") : error;
+        }
+
+        public override string Close(Session s) { s.Run("end", 10000); return null; }
+
+        protected override List<string> Undo(List<string> lines)
+        {
+            List<string> r = base.Undo(lines);
+            foreach (string l in State(lines).Other) r.Add(l.StartsWith("no ") ? l.Substring(3) : "no " + l);
+            return r;
+        }
+
+        public override List<string> BackLines(List<string> lines)
+        {
+            List<string> r = new List<string>(lines);
+            if (State(lines).Untagged.Length == 0) r.Add("no untagged vlan 1");
+            return r;
+        }
+
+        public override List<string> VlanScript(int id, string name)
+        {
+            List<string> l = new List<string> { "vlan " + Num(id) };
+            if (name.Length > 0) l.Add("name \"" + name + "\"");
+            l.Add("exit");
+            return l;
+        }
+
+        public override string AddVlan(Session s, int id, string name)
+        {
+            string error = FirstError(s.Run("vlan " + Num(id), 10000));
+            if (error == null && name.Length > 0) error = FirstError(s.Run("name \"" + name + "\"", 10000));
+            if (s.CursorLine.Contains("(vlan-")) s.Run("exit", 10000);
+            return error;
+        }
+
+        public override bool Save(Session s, out string output)
+        {
+            output = s.Run("write memory", 120000, true);
+            return FirstError(output) == null;
+        }
+
+        public override string Starter { get { return "name \"{{description}}\"\nuntagged vlan {{vlan}}\nenable"; } }
+    }
+
+    internal sealed class ComwareBrand : HuaweiBrand
+    {
+        private const string Allow = "port trunk permit vlan ";
+        private static readonly Regex RowRx = new Regex(@"^([A-Za-z]*GE\d+(?:/\d+)+)\s+(UP|DOWN|ADM|Stby)\s+(\S+)\s+(\S+)\s+([ATH]|--)\s+(\d+|--)\s?(.*)$", RegexOptions.Compiled);
+
+        public override string Id { get { return "comware"; } }
+        public override string Name { get { return "HPE Comware"; } }
+        public override string DefaultMode { get { return "access"; } }
+        public override bool IsError(string line) { return Regex.IsMatch(line, @"^\s*(% |Error)", RegexOptions.IgnoreCase); }
+        public override Brand Refine(Session s) { return this; }
+        public override void Prepare(Session s) { s.Run("screen-length disable", 8000); }
+
+        public static List<PortStatus> ParseBrief(string output)
+        {
+            List<PortStatus> list = new List<PortStatus>();
+            foreach (string l in Switchsmith.Cisco.SplitLines(output))
+            {
+                Match m = RowRx.Match(l.TrimEnd());
+                string name = m.Success ? m.Groups[1].Value : "", port = !m.Success ? null : Ports.Normalize(name.StartsWith("GE") ? "Gi" + name.Substring(2) : name.StartsWith("HGE") ? "Hu" + name.Substring(3) : name);
+                if (port == null) continue;
+                PortStatus p = new PortStatus { Port = port, Name = m.Groups[7].Value.Trim() };
+                p.Status = m.Groups[2].Value == "UP" ? "connected" : m.Groups[2].Value == "ADM" ? "disabled" : "notconnect";
+                if (p.Status == "connected") p.Speed = m.Groups[3].Value;
+                p.Vlan = m.Groups[5].Value == "T" ? "trunk" : m.Groups[6].Value.Trim('-');
+                list.Add(p);
+            }
+            return list;
+        }
+
+        public override List<PortStatus> Status(Session s)
+        {
+            string o = s.Run("display interface brief", 30000);
+            List<PortStatus> list = ParseBrief(o);
+            if (list.Count == 0) throw new InvalidOperationException(FirstError(o) ?? L.T("noPortsFound"));
+            return list;
+        }
+
+        public override string EnterCommand(string block)
+        {
+            List<string> ports = DeployPlan.BlockPorts(block);
+            return ports.Count < 2 ? "interface " + LongName(ports.Count == 1 ? ports[0] : block) : "interface range " + LongName(ports[0]) + " to " + LongName(ports[ports.Count - 1]);
+        }
+
+        public override List<string> ResetScript(string block) { return new List<string> { EnterCommand(block), " default", " undo shutdown", " quit" }; }
+
+        public override string Reset(Session s, string block)
+        {
+            string error = Enter(s, block) ?? FirstError(s.Run("default", 30000, true)) ?? FirstError(s.Run("undo shutdown", 15000));
+            if (InConfig(s.CursorLine)) s.Run("quit", 5000);
+            return error;
+        }
+
+        public override string Send(Session s, string line) { return FirstError(s.Run(line, 15000)); }
+        public override List<string> SaveScript { get { return new List<string> { "save force" }; } }
+
+        public override bool Save(Session s, out string output)
+        {
+            output = s.Run("save force", 120000, true);
+            return FirstError(output) == null && output.IndexOf("successfully", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public override List<string> Action(string what, string value, PortFacts now)
+        {
+            switch (what)
+            {
+                case "vlan": return new List<string> { "port link-type access", "port access vlan " + value };
+                case "trunk": return new List<string> { "port link-type trunk", Allow + "all" };
+                case "allowed":
+                    if (value == "all") return new List<string> { Allow + "all" };
+                    List<string> l = VlanLines(Allow, VlanParts(VlanSet(value), " to "), 10, " ");
+                    l.AddRange(VlanLines("undo " + Allow, Extra(value, now, " to "), 10, " "));
+                    return l;
+                default: return base.Action(what, value, now);
+            }
+        }
+
+        public override string Check(List<string> expected, string after)
+        {
+            List<string> have = Normal(after);
+            bool plain = !have.Exists(delegate(string l) { return l.StartsWith("port link-type "); }), first = !have.Exists(delegate(string l) { return l.StartsWith("port access vlan "); });
+            List<string> want = expected.FindAll(delegate(string l)
+            {
+                string n = Switchsmith.Cisco.Norm(l);
+                return !(plain && n == "port link-type access" || first && n == "port access vlan 1");
+            });
+            string missing = base.Check(want.ConvertAll(delegate(string l) { return Translate(l); }), Translate(after));
+            return missing == null ? null : missing.Replace("allow-pass", "permit");
+        }
+
+        private static string Translate(string text) { return text.Replace("port trunk permit vlan all", "port trunk permit vlan 1 to 4094").Replace("port trunk permit vlan", "port trunk allow-pass vlan"); }
+
+        public override string Starter { get { return "description {{description}}\nport link-type access\nport access vlan {{vlan}}\nstp edged-port\nundo shutdown"; } }
+    }
+
+    internal abstract class DellBrand : Brand
+    {
+        public override string DefaultMode { get { return "access"; } }
+        public override bool CopiesWhole { get { return false; } }
+        public override bool VlansInConfig { get { return true; } }
+        public override List<string> Ranges(List<string> ports) { return OneByOne(ports); }
+        public override void AddVlans(Session s, ConfigFile f)
+        {
+            foreach (PortStatus p in Status(s)) if (!f.Ports.ContainsKey(p.Port)) f.Ports[p.Port] = new List<string>();
+        }
+
+        public override bool IsError(string line)
+        {
+            string t = line.TrimStart();
+            return t.StartsWith("% ") || t.StartsWith("Error", StringComparison.OrdinalIgnoreCase) || t.StartsWith("Invalid ", StringComparison.OrdinalIgnoreCase) || t.StartsWith("An invalid ") || t.StartsWith("VLAN ID not found", StringComparison.OrdinalIgnoreCase);
+        }
+
+        protected void Mark(Session s, List<PortStatus> list)
+        {
+            ConfigFile f = ConfigFile.Parse(Running(s));
+            foreach (PortStatus p in list)
+            {
+                List<string> lines;
+                if (!f.Ports.TryGetValue(p.Port, out lines)) continue;
+                if (p.Status != "connected" && lines.Contains("shutdown")) p.Status = "disabled";
+                string name = PortFacts.Of(lines, null, this, f.Vlans).Description;
+                if (name.Length > 0) p.Name = name;
+            }
+        }
+
+        protected virtual string Short(string port) { return port; }
+
+        protected virtual string Span(string block)
+        {
+            List<string> ports = DeployPlan.BlockPorts(block);
+            return ports.Count < 2 ? Short(ports.Count == 1 ? ports[0] : block) : "range " + Short(ports[0]) + "-" + Ports.Parse(ports[ports.Count - 1]).Number.ToString(CultureInfo.InvariantCulture);
+        }
+
+        public override string EnterCommand(string block) { return "interface " + Span(block); }
+        public override List<string> ResetScript(string block) { return new List<string> { "! " + L.F("resetEach", Spec(block)) }; }
+        protected virtual bool Plain(string line) { return line == "no shutdown"; }
+
+        public override string Reset(Session s, string block)
+        {
+            foreach (string port in DeployPlan.BlockPorts(block))
+            {
+                string error;
+                List<string> lines = Switchsmith.Cisco.SplitLines(PortLines(s, port, out error)).FindAll(delegate(string l) { return l.Trim().Length > 0 && !Plain(l.Trim()); });
+                if (error != null) return error;
+                if (lines.Count == 0) continue;
+                error = Enter(s, port);
+                if (error != null) return error;
+                foreach (string l in lines) s.Run(Negate(l), 15000);
+                s.Run("exit", 5000);
+                List<string> left = Switchsmith.Cisco.SplitLines(PortLines(s, port)).FindAll(delegate(string l) { return l.Trim().Length > 0 && !Plain(l.Trim()); });
+                if (left.Count > 0) return L.F("resetLeft", string.Join(", ", left.ToArray()));
+            }
+            return null;
+        }
+
+        protected virtual string Negate(string line)
+        {
+            if (line.StartsWith("no ")) return line.Substring(3);
+            if (line.StartsWith("description ")) return "no description";
+            if (line.StartsWith("switchport mode ")) return "no switchport mode";
+            if (line.StartsWith("switchport access vlan ")) return "no switchport access vlan";
+            return line.StartsWith("switchport trunk allowed vlan ") ? "switchport trunk allowed vlan all" : "no " + line;
+        }
+
+        public override string Enter(Session s, string block)
+        {
+            string error = FirstError(s.Run(EnterCommand(block), 10000));
+            return error == null && !Regex.IsMatch(s.CursorLine, @"\((config-if|conf-if|conf-range)") ? L.T("noIfMode") : error;
+        }
+
+        public override bool Save(Session s, out string output)
+        {
+            output = s.Run("write memory", 120000, true);
+            return FirstError(output) == null;
+        }
+
+        public override List<string> Action(string what, string value, PortFacts now)
+        {
+            if (what == "desc" && value.Contains(" ")) return new List<string> { "description \"" + value.Replace("\"", "'") + "\"" };
+            return base.Action(what, value, now);
+        }
+
+        public override string Check(List<string> expected, string after) { return base.Check(expected.ConvertAll(delegate(string l) { return l.Replace("\"", ""); }).FindAll(delegate(string l) { return !(Switchsmith.Cisco.Norm(l) == "switchport mode access" && after.IndexOf("switchport mode", StringComparison.Ordinal) < 0); }), after.Replace("\"", "")); }
+    }
+
+    internal sealed class Dell10Brand : DellBrand
+    {
+        private static readonly Regex RowRx = new Regex(@"^Eth\s?(\d+/\d+/\d+)\s+(.*?)\s*\b(up|down)\s+(\S+)\s+(\S+)\s+(A|T|-)\s+(\S+)\s*(\S*)$", RegexOptions.Compiled);
+
+        public override string Id { get { return "dell10"; } }
+        public override string Name { get { return "Dell OS10"; } }
+        protected override string Short(string port) { return LongName(port).ToLowerInvariant(); }
+
+        protected override string Span(string block)
+        {
+            List<string> ports = DeployPlan.BlockPorts(block);
+            return ports.Count < 2 ? base.Span(block) : "range " + Short(ports[0]) + "-" + Ports.Parse(ports[ports.Count - 1]).Short.Substring(2);
+        }
+
+        protected override bool Plain(string line) { return line == "no shutdown" || line == "switchport access vlan 1" || line.StartsWith("flowcontrol "); }
+
+        protected override string Negate(string line)
+        {
+            if (line.StartsWith("switchport mode trunk")) return "switchport mode access";
+            if (line.StartsWith("switchport access vlan ")) return "switchport access vlan 1";
+            return line == "shutdown" ? "no shutdown" : line.StartsWith("switchport trunk allowed vlan ") ? "no " + line : base.Negate(line);
+        }
+
+        public static List<PortStatus> ParseStates(string output)
+        {
+            List<PortStatus> list = new List<PortStatus>();
+            foreach (string l in Switchsmith.Cisco.SplitLines(output))
+            {
+                Match m = RowRx.Match(l.TrimEnd());
+                string port = m.Success ? Ports.Normalize("Et" + m.Groups[1].Value) : null;
+                if (port == null) continue;
+                bool up = m.Groups[3].Value == "up";
+                list.Add(new PortStatus { Port = port, Name = m.Groups[2].Value, Status = up ? "connected" : "notconnect", Speed = up ? m.Groups[4].Value : "", Vlan = m.Groups[6].Value == "T" ? "trunk" : m.Groups[6].Value == "A" ? m.Groups[7].Value : "routed" });
+            }
+            return list;
+        }
+
+        public override List<PortStatus> Status(Session s)
+        {
+            string o = s.Run("show interface status", 30000);
+            List<PortStatus> list = ParseStates(o);
+            if (list.Count == 0) throw new InvalidOperationException(FirstError(o) ?? L.T("noPortsFound"));
+            Mark(s, list);
+            return list;
+        }
+
+        public override string Running(Session s)
+        {
+            string text = s.Kept;
+            if (text == null) { text = s.Run("show running-configuration", 120000); s.Kept = text; }
+            return text;
+        }
+
+        public override string PortLines(Session s, string port, out string error)
+        {
+            string o = s.Run("show running-configuration interface " + Short(port).Replace("ethernet", "ethernet "), 20000);
+            error = FirstError(o);
+            return Switchsmith.Cisco.InterfaceBody(o);
+        }
+
+        public override List<string> VlanScript(int id, string name)
+        {
+            List<string> l = new List<string> { "interface vlan " + Num(id) };
+            if (name.Length > 0) l.Add("description \"" + name + "\"");
+            l.Add("exit");
+            return l;
+        }
+
+        public override string RemoveVlan(int id) { return "no interface vlan " + Num(id); }
+
+        public override string AddVlan(Session s, int id, string name)
+        {
+            string error = null;
+            foreach (string l in VlanScript(id, name)) error = error ?? FirstError(s.Run(l, 10000));
+            return error;
+        }
+
+        public override List<string> Action(string what, string value, PortFacts now)
+        {
+            if (what == "vlan" && now != null && now.Mode != "trunk") return new List<string> { "switchport access vlan " + value };
+            if (what != "trunk" && what != "allowed") return base.Action(what, value, now);
+            SortedSet<int> have = now != null && now.Mode == "trunk" ? VlanSet(now.Vlan == "none" ? "" : now.Vlan) : new SortedSet<int>(), want = new SortedSet<int>();
+            if (what == "allowed" && value != "all") want = VlanSet(value);
+            else if (now != null && now.Known != null) foreach (int v in now.Known.Keys) if (v > 1) want.Add(v);
+            List<string> l = new List<string>();
+            if (what == "trunk") l.Add("switchport mode trunk");
+            SortedSet<int> gone = new SortedSet<int>(have);
+            gone.ExceptWith(want);
+            want.ExceptWith(have);
+            if (want.Count > 0) l.Add("switchport trunk allowed vlan " + string.Join(",", VlanParts(want, "-").ToArray()));
+            if (gone.Count > 0) l.Add("no switchport trunk allowed vlan " + string.Join(",", VlanParts(gone, "-").ToArray()));
+            return l;
+        }
+
+        public override string Check(List<string> expected, string after)
+        {
+            const string allow = "switchport trunk allowed vlan ";
+            List<string> want = expected.ConvertAll(delegate(string l) { return Switchsmith.Cisco.Norm(l); });
+            string rest = base.Check(expected.FindAll(delegate(string l) { return !Switchsmith.Cisco.Norm(l).Contains(allow.Trim()); }), after);
+            if (SameVlans(want, Normal(after), allow, "no " + allow, false)) return rest;
+            string lost = string.Join("\n", expected.FindAll(delegate(string l) { return Switchsmith.Cisco.Norm(l).Contains(allow.Trim()); }).ToArray());
+            return rest == null ? lost : rest + "\n" + lost;
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -17866,7 +24516,8 @@ namespace Switchsmith
                 using (SolidBrush br = new SolidBrush(p.Orange)) g.FillEllipse(br, r.Right - D(26), r.Y + D(17), D(8), D(8));
             int lines = t.Lines.Count;
             List<string> vars = Cisco.Variables(t.Body);
-            string sub = t.Description.Length > 0 ? t.Description : L.F("linesCount", lines);
+            string sub = t.Description.Length > 0 ? t.Description : L.F("linesCount", lines), target = t.TargetLabel;
+            if (target.Length > 0) sub = target + ", " + sub;
             Ui.Text(g, sub, Fonts.Body(12.5f * Ui.Sc), new Rectangle(tx, r.Y + D(32), r.Right - tx - D(14), D(20)), p.Muted, Ui.Left);
         }
 
@@ -17880,12 +24531,16 @@ namespace Switchsmith
             name.Changed += delegate { Changed(); list.Invalidate(); };
             editor.Controls.Add(name);
             iconPick = new Dropdown();
-            foreach (string ic in IconChoices) iconPick.Items.Add(new DropItem(L.IconName(ic), ic) { Icon = ic });
+            foreach (string ic in IconChoices) iconPick.Items.Add(new DropItem(L.IconName(ic), ic) { Icon = ic, Short = "" });
             iconPick.Changed += delegate { Changed(); };
             editor.Controls.Add(iconPick);
             colors = new ColorPicker();
             colors.Changed += delegate { Changed(); };
             editor.Controls.Add(colors);
+            made = new Dropdown();
+            made.Changed += delegate { MadeChanged(); };
+            Tips.Set(made, L.T("madeForTip"));
+            editor.Controls.Add(made);
             description = new TextField("", L.T("phTemplateDesc"), "description", false, false);
             description.Changed += delegate { Changed(); };
             editor.Controls.Add(description);
@@ -17971,6 +24626,8 @@ namespace Switchsmith
         }
 
         private bool ctrlKeys;
+        private Dropdown made;
+        private string madeModel = "", madeBefore = "";
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
@@ -18000,13 +24657,14 @@ namespace Switchsmith
             int ew = area.Width - colW - D(16);
             editor.Bounds = new Rectangle(0, 0, ew, area.Height);
             int x = D(22), w = ew - D(44);
-            int iconW = D(150);
+            int iconW = D(76);
             name.Bounds = new Rectangle(x, D(22), w, D(44));
             int ry = name.Bottom + D(12);
             description.Bounds = new Rectangle(x, ry, w, D(40));
             ry = description.Bottom + D(12);
             iconPick.Bounds = new Rectangle(x, ry, iconW, D(40));
             colors.Location = new Point(iconPick.Right + D(14), ry - D(4));
+            made.Bounds = new Rectangle(colors.Right + D(14), ry, x + w - colors.Right - D(14), D(40));
             Control ct = editor.Controls["cmdTitle"];
             scope.Location = new Point(x + w - scope.Width, iconPick.Bottom + D(12));
             ct.Location = new Point(x, scope.Top + (scope.Height - ct.Height) / 2);
@@ -18097,6 +24755,10 @@ namespace Switchsmith
             colors.Selected = editing.Color;
             iconPick.SelectValue(editing.Icon);
             if (iconPick.SelectedIndex < 0) iconPick.SelectedIndex = 0;
+            madeModel = editing.Model;
+            madeBefore = editing.Model.Length > 0 ? "model:" + editing.Model : editing.Brand;
+            FillMade();
+            made.SelectValue(madeBefore);
             loading = false;
             SetDirty(false);
             DropVars();
@@ -18105,6 +24767,46 @@ namespace Switchsmith
             UpdatePreview();
             list.SelectItem(FindInList(editing));
             Lay();
+        }
+
+        private void FillMade()
+        {
+            object now = made.Value;
+            made.Items.Clear();
+            Brand seen = Brand.FromCommands(new Template { Body = body.Text }.Lines);
+            made.Items.Add(new DropItem(L.F("madeAuto", seen == null ? L.T("madeAny") : seen.Name), "") { Icon = "auto_awesome", Short = seen == null ? L.T("madeAnyShort") : seen.Name });
+            made.Items.Add(new DropItem(L.T("madeAnyShort"), "any") { Icon = "router" });
+            foreach (Brand b in Brand.All) made.Items.Add(new DropItem(b.Name, b.Id) { Icon = "router" });
+            SwitchModel m = Catalog.Find(madeModel);
+            if (m != null) made.Items.Add(new DropItem(m.Family, "model:" + m.Id) { Icon = "router" });
+            made.Items.Add(new DropItem(L.T("madeModel"), "pick") { Icon = "tune" });
+            made.SelectValue(now);
+        }
+
+        private void MadeChanged()
+        {
+            string v = made.Value as string ?? "";
+            if (v == "pick")
+            {
+                using (MadeForForm f = new MadeForForm(madeModel, madeBefore))
+                {
+                    if (f.ShowDialog(main) == DialogResult.OK) madeModel = f.Model;
+                    else { made.SelectValue(madeBefore); return; }
+                }
+                FillMade();
+                v = "model:" + madeModel;
+                made.SelectValue(v);
+            }
+            madeBefore = v;
+            Brand now = v.StartsWith("model:") ? Catalog.Find(madeModel).Brand : v == "" || v == "any" ? null : Brand.Get(v);
+            string typed = body.Text.Replace("\r\n", "\n").Trim();
+            if (now != null && scope.SelectedIndex == 0 && typed != now.Starter && Array.Exists(Brand.All, delegate(Brand b) { return b.Starter == typed; }))
+            {
+                body.Text = now.Starter;
+                BuildVars();
+                ShowMethod();
+            }
+            Changed();
         }
 
         private void Changed()
@@ -18128,7 +24830,16 @@ namespace Switchsmith
             foreach (Control c in new Control[] { reset, method, portCount, editor.Controls["resetLabel"], editor.Controls["methodLabel"], editor.Controls["portsLabel"] })
                 c.Visible = !whole;
             editor.Controls["cmdTitle"].Text = L.T(whole ? "switchCommandsTitle" : "commandsTitle");
-            bodyHint.Text = L.T(whole ? "switchCommandsHint" : "commandsHint");
+            ShowHint();
+            Lay();
+        }
+
+        private void ShowHint()
+        {
+            Brand b = editing == null ? null : Current().Target;
+            string text = L.T(scope.SelectedIndex == 1 ? "switchCommandsHint" : b != null && b.Flat ? "flatCommandsHint" : "commandsHint");
+            if (bodyHint.Text == text) return;
+            bodyHint.Text = text;
             Lay();
         }
 
@@ -18236,6 +24947,9 @@ namespace Switchsmith
         {
             if (editing == null || preview == null) return;
             Template t = Current();
+            if (madeBody != t.Body) { madeBody = t.Body; FillMade(); }
+            Brand b = t.Target ?? Brand.Cisco;
+            ShowHint();
             List<string> lines = new List<string>();
             if (t.ForSwitch)
             {
@@ -18244,12 +24958,13 @@ namespace Switchsmith
                 FitPreview();
                 return;
             }
-            string where = t.ForcedMode == "single" ? "Gi1/0/1" : "range Gi1/0/1-4";
-            lines.Add("interface " + where);
+            bool range = t.ForcedMode != "single" && b.Sample.StartsWith("Gi1");
+            string where = range ? "range Gi1/0/1-4" : b.Sample;
+            if (t.ResetFirst) lines.AddRange(b.ResetScript(where));
+            if (!b.Flat) lines.Add(b.EnterCommand(where));
             Dictionary<string, string> vals = t.Resolve(Values());
-            foreach (string l in t.Lines) lines.Add(" " + Cisco.Render(l, vals, "Gi1/0/1"));
-            lines.Add(" exit");
-            if (t.ResetFirst) lines.Insert(0, "default interface " + where);
+            foreach (string l in t.Lines) lines.Add((b.Flat ? "" : " ") + Cisco.Render(l, vals, b.Sample));
+            if (!b.Flat) lines.Add(" " + b.LeavePort);
             preview.Text = string.Join("\n", lines.ToArray());
             FitPreview();
         }
@@ -18266,6 +24981,8 @@ namespace Switchsmith
             if (Math.Abs(preview.Box.Font.Size - size * Ui.Sc) > 0.05f) preview.Box.Font = Fonts.Mono(size * Ui.Sc);
         }
 
+        private string madeBody;
+
         private Template Current()
         {
             Template t = editing.Clone();
@@ -18278,6 +24995,8 @@ namespace Switchsmith
             t.Method = wantedMethod == 1 ? "range" : wantedMethod == 2 ? "single" : "both";
             t.OnePort = portCount.SelectedIndex == 1;
             t.ForSwitch = scope.SelectedIndex == 1;
+            t.Model = madeBefore.StartsWith("model:") ? madeBefore.Substring(6) : "";
+            t.Brand = t.Model.Length > 0 ? Catalog.Find(t.Model).Brand.Id : madeBefore;
             t.Ask.Clear();
             foreach (KeyValuePair<string, Toggle> kv in askToggles) if (kv.Value.Checked) t.Ask.Add(kv.Key);
             t.Defaults.Clear();
@@ -18322,6 +25041,7 @@ namespace Switchsmith
                 main.Notify(L.F("badDefault", L.Pretty(kv.Key), wrong), "warn");
                 return false;
             }
+            if (!t.ForSwitch && t.Target != null && t.Target.Flat && !Cisco.UsesPort(t.Body)) { main.Notify(L.F("portNeeded", t.Target.Name), "warn"); body.Box.Focus(); return false; }
             string bad = t.ForSwitch ? null : BadLine(t);
             if (bad != null && !Dialogs.Ask(main, L.T("checkCommands"), L.F("badLineText", bad), L.T("saveAnyway"), L.T("cancel"), "warning", false)) return false;
             t.Modified = DateTime.Now;
@@ -18337,6 +25057,8 @@ namespace Switchsmith
 
         internal static string NeedsConfig(Template t)
         {
+            Brand made = t.Target;
+            if (made != null && (made.Flat || made.OpenScript[0] != "configure terminal")) return null;
             string[] config = { "vlan", "interface", "hostname", "ip", "no", "ntp", "snmp-server", "logging", "banner", "line", "username", "spanning-tree", "aaa", "vtp", "name", "service", "lldp", "cdp" };
             foreach (string l in t.Lines)
             {
@@ -18349,6 +25071,7 @@ namespace Switchsmith
 
         private static string BadLine(Template t)
         {
+            if (t.Target != null && t.Target.Flat) return null;
             foreach (string l in t.Lines)
             {
                 string n = Cisco.Norm(l);
@@ -18373,7 +25096,7 @@ namespace Switchsmith
             if (!ConfirmLeave()) return;
             Template t = new Template();
             t.Name = UniqueName(L.T("newTemplateName"));
-            t.Body = "description {{description}}\nswitchport mode access\nswitchport access vlan {{vlan}}\nspanning-tree portfast\nno shutdown";
+            t.Body = Brand.Cisco.Starter;
             t.Defaults["description"] = "";
             t.Defaults["vlan"] = "10";
             t.Color = Store.Templates.Count % Theme.Accents.Length;
@@ -19131,6 +25854,68 @@ namespace Switchsmith
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Windows.Forms;
+
+namespace Switchsmith
+{
+    internal sealed class TestedForm : DialogForm
+    {
+        private readonly ScrollPanel scroll;
+
+        public TestedForm() : base(L.T("testedTitle"), "checklist", 620, 600)
+        {
+            int left = Ui.D(24), width = Ui.D(572);
+            int noteH = Ui.WrapHeight(L.T("testedNote"), Fonts.Body(13f * Ui.Sc), width);
+            Label note = Ui.Label(L.T("testedNote"), Fonts.Body(13f * Ui.Sc), Theme.P.Muted);
+            note.AutoSize = false;
+            note.Bounds = new Rectangle(left, Ui.D(14), width, noteH + Ui.D(6));
+            Body.Controls.Add(note);
+            scroll = new ScrollPanel();
+            scroll.BackColor = scroll.Content.BackColor = Theme.P.Surface;
+            Body.Controls.Add(scroll);
+            Rows rows = new Rows();
+            scroll.Content.Controls.Add(rows);
+            Body.Resize += delegate
+            {
+                scroll.Bounds = new Rectangle(left, note.Bottom + Ui.D(8), Body.Width - left - Ui.D(14), Math.Max(Ui.D(40), Body.Height - note.Bottom - Ui.D(12)));
+                scroll.SetContentHeight(rows.Need);
+                rows.Bounds = new Rectangle(0, 0, scroll.Content.Width - Ui.D(8), rows.Need);
+            };
+            AddButton(L.T("close"), null, BtnKind.Primary, DialogResult.OK);
+        }
+
+        private sealed class Rows : Pane
+        {
+            private const int RowH = 52;
+
+            public Rows() { BackColor = Theme.P.Surface; }
+
+            public int Need { get { return Ui.D(RowH) * Catalog.Models.Count; } }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                Palette p = Theme.P;
+                int y = 0, stateW = Ui.D(110), softW = Ui.D(120);
+                foreach (SwitchModel m in Catalog.Models)
+                {
+                    int textW = Width - stateW - softW - Ui.D(8);
+                    Ui.Text(e.Graphics, m.Title, Fonts.Strong(14f * Ui.Sc), new Rectangle(0, y + Ui.D(7), textW, Ui.D(20)), p.Text, Ui.Left);
+                    Ui.Text(e.Graphics, L.F("testedCovers", m.Covers), Fonts.Body(12.5f * Ui.Sc), new Rectangle(0, y + Ui.D(27), textW, Ui.D(18)), p.Muted, Ui.Left);
+                    Ui.Text(e.Graphics, m.Software, Fonts.Body(13f * Ui.Sc), new Rectangle(textW + Ui.D(8), y, softW, Ui.D(RowH)), p.Muted, Ui.Left);
+                    Ui.Text(e.Graphics, L.T(m.ConsoleOnly ? "testedConsole" : "testedWorks"), Fonts.Strong(13f * Ui.Sc), new Rectangle(Width - stateW, y, stateW, Ui.D(RowH)), m.ConsoleOnly ? p.Muted : p.Success, Ui.Left);
+                    y += Ui.D(RowH);
+                    using (Pen pen = new Pen(p.Border)) e.Graphics.DrawLine(pen, 0, y - 1, Width, y - 1);
+                }
+            }
+        }
+    }
+}
+'@,
+@'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
 using System.Drawing.Text;
 using System.IO;
 using Microsoft.Win32;
@@ -19274,7 +26059,7 @@ namespace Switchsmith
             if (loaded) return;
             loaded = true;
             string[] files = { "Poppins-SemiBold.ttf", "Poppins-Medium.ttf", "Inter-Regular.ttf", "Inter-SemiBold.ttf",
-                               "JetBrainsMono-Regular.ttf", "JetBrainsMono-Bold.ttf", "Symbols.ttf", "Symbols-Fill.ttf" };
+                               "JetBrainsMono-Regular.ttf", "JetBrainsMono-Bold.ttf", "Icons.ttf", "Icons-Fill.ttf" };
             foreach (string f in files)
             {
                 string path = Path.Combine(dir, f);
@@ -19292,8 +26077,8 @@ namespace Switchsmith
             strong = Pick("SD Inter SemiBold", "Segoe UI Semibold");
             mono = Pick("SD JetBrains Mono", "Consolas");
             monoBold = Pick("SD JetBrains Mono Bold", "Consolas");
-            symbols = Pick("SD Symbols", null);
-            symbolsFill = Pick("SD Symbols Fill", symbols);
+            symbols = Pick("SD Icons", null);
+            symbolsFill = Pick("SD Icons Fill", symbols);
         }
 
         public static bool HasSymbols { get { return symbols != null; } }
@@ -20323,7 +27108,7 @@ namespace Switchsmith
                 PortStatus st;
                 plate.Status.TryGetValue(port, out st);
                 List<string> lines = Sessions.ConfigOf(session.Host.Id, port);
-                facts.Add(PortFacts.Of(lines, st));
+                facts.Add(PortFacts.Of(lines, st, session.Brand, Sessions.VlansOf(session.Host.Id)));
                 if (lines == null) { read = false; continue; }
                 if (sel.Count > 1) text.Add((text.Count > 0 ? "\n" : "") + "interface " + port);
                 foreach (string l in lines) text.Add(sel.Count > 1 ? " " + l : l);
@@ -20451,9 +27236,19 @@ namespace Switchsmith
 
     internal sealed class PortFacts
     {
-        public string Description = "", Mode = "auto", Vlan = "", Status = "";
+        public string Description = "", Mode = "auto", Vlan = "", Status = "", Untagged = "";
+        public SortedDictionary<int, string> Known;
 
-        public static PortFacts Of(List<string> lines, PortStatus st)
+        public static PortFacts Of(List<string> lines, PortStatus st) { return Of(lines, st, Brand.Cisco, null); }
+
+        private static string VlanId(string name, SortedDictionary<int, string> vlans)
+        {
+            name = name.Trim('"');
+            if (vlans != null) foreach (KeyValuePair<int, string> v in vlans) if (v.Value == name) return v.Key.ToString();
+            return name == "default" ? "1" : name;
+        }
+
+        public static PortFacts Of(List<string> lines, PortStatus st, Brand brand, SortedDictionary<int, string> vlans)
         {
             PortFacts f = new PortFacts();
             string seen = st == null ? "" : st.Vlan;
@@ -20465,7 +27260,11 @@ namespace Switchsmith
                 f.Vlan = f.Mode == "access" ? seen : "";
                 return f;
             }
+            if (brand is TagBrand) return ((TagBrand)brand).Facts(lines, st, vlans);
+            f.Known = vlans;
             string access = "", allowed = "";
+            const string junos = "set unit 0 family ethernet-switching ";
+            f.Mode = brand.DefaultMode;
             foreach (string raw in lines)
             {
                 string l = Cisco.Norm(raw);
@@ -20476,6 +27275,32 @@ namespace Switchsmith
                 else if (l.StartsWith("switchport access vlan ")) access = l.Substring(23);
                 else if (l.StartsWith("switchport trunk allowed vlan add ")) allowed += "," + l.Substring(34);
                 else if (l.StartsWith("switchport trunk allowed vlan ")) allowed = l.Substring(30);
+                else if (l.StartsWith("vlan access ")) { f.Mode = "access"; access = l.Substring(12); }
+                else if (l.StartsWith("vlan trunk allowed ")) { f.Mode = "trunk"; allowed += (allowed.Length > 0 ? "," : "") + l.Substring(19); }
+                else if (l.StartsWith("vlan trunk native ")) f.Mode = "trunk";
+                else if (l == "port link-type access") f.Mode = "access";
+                else if (l == "port link-type trunk") f.Mode = "trunk";
+                else if (l == "undo portswitch" || l == "routing" || l.StartsWith("set unit 0 family inet")) f.Mode = "routed";
+                else if (l.StartsWith("port default vlan ")) access = l.Substring(18);
+                else if (l.StartsWith("port access vlan ")) access = l.Substring(17);
+                else if (l.StartsWith("port trunk permit vlan ")) allowed += (allowed.Length > 0 ? "," : "") + l.Substring(23).Replace(" to ", "-").Replace(" ", ",");
+                else if (l.StartsWith("port trunk allow-pass vlan ")) allowed += (allowed.Length > 0 ? "," : "") + l.Substring(27).Replace(" to ", "-").Replace(" ", ",");
+                else if (l.StartsWith("set description ")) f.Description = raw.Trim().Substring(16).Trim().Trim('"');
+                else if (l.StartsWith(junos + "interface-mode ")) f.Mode = l.Substring(junos.Length + 15);
+                else if (l.StartsWith(junos + "vlan members ")) allowed += (allowed.Length > 0 ? "," : "") + VlanId(raw.Trim().Substring(junos.Length + 13), vlans);
+            }
+            if (brand == Brand.Juniper && f.Mode == "access") access = allowed;
+            if (brand == Brand.Huawei && f.Mode == "trunk") 
+            {
+                bool first = !lines.Exists(delegate(string x) { return Cisco.Norm(x) == "undo port trunk allow-pass vlan 1"; });
+                allowed = first && allowed == "2-4094" ? "all" : !first ? (allowed.Length == 0 ? "none" : allowed) : allowed.Length == 0 ? "1" : "1," + allowed;
+            }
+            if (brand == Brand.Comware && f.Mode == "trunk")
+                allowed = allowed == "1-4094" ? "all" : allowed.Length > 0 ? allowed : lines.Exists(delegate(string x) { return Cisco.Norm(x) == "undo port trunk permit vlan 1"; }) ? "none" : "1";
+            if (brand == Brand.Dell10)
+            {
+                f.Description = f.Description.Trim('"');
+                if (f.Mode == "trunk" && allowed.Length == 0) allowed = "none";
             }
             if (f.Mode == "trunk") f.Vlan = allowed.Length == 0 ? "all" : allowed;
             else if (f.Mode != "routed") f.Vlan = access.Length > 0 ? access : "1";
@@ -20521,9 +27346,14 @@ namespace Switchsmith
 
         public string Text(int cols)
         {
+            return Text(cols, false);
+        }
+
+        public string Text(int cols, bool keepSpaces)
+        {
             int n = Math.Min(cols, Cells.Length);
             int end = n;
-            while (end > 0 && (Cells[end - 1].C == '\0' || Cells[end - 1].C == ' ')) end--;
+            while (end > 0 && (Cells[end - 1].C == '\0' || (!keepSpaces && Cells[end - 1].C == ' '))) end--;
             StringBuilder sb = new StringBuilder(end);
             for (int i = 0; i < end; i++) sb.Append(Cells[i].C == '\0' ? ' ' : Cells[i].C);
             return sb.ToString();
@@ -20619,7 +27449,7 @@ namespace Switchsmith
                 for (long a = from; a < to; a++)
                 {
                     TermLine l = lines[(int)(a - trimmed)];
-                    sb.Append(l.Text(cols));
+                    sb.Append(l.Text(cols, l.Wrapped));
                     if (!l.Wrapped) sb.Append('\n');
                 }
                 return sb.ToString();
@@ -20635,7 +27465,7 @@ namespace Switchsmith
                 for (long a = Math.Max(a1, trimmed); a <= a2 && a < trimmed + lines.Count; a++)
                 {
                     TermLine l = lines[(int)(a - trimmed)];
-                    string t = l.Text(cols);
+                    string t = l.Text(cols, l.Wrapped);
                     int s = a == a1 ? Math.Min(c1, t.Length) : 0;
                     int e = a == a2 ? Math.Min(c2 + 1, t.Length) : t.Length;
                     if (e > s) sb.Append(t, s, e - s);

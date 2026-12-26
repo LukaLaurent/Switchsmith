@@ -402,12 +402,12 @@ namespace Switchsmith
                 }
                 NeedsInput = false;
                 Hostname = Cisco.Hostname(trimmed);
-                if (trimmed.EndsWith(">") && !enableTried && Host.AutoEnable && EnableSecret.Length > 0 && !busy)
+                if (Cisco.NeedsEnable(trimmed) && !enableTried && Host.AutoEnable && EnableSecret.Length > 0 && !busy)
                 {
                     enableTried = true;
                     RawSend("enable\r");
                 }
-                else if (trimmed.EndsWith("#") && !enableTried) enableTried = true;
+                else if (!trimmed.EndsWith(">") && !enableTried) enableTried = true;
             }
         }
 
@@ -510,6 +510,7 @@ namespace Switchsmith
             turn.Wait();
             busyDrops = drops;
             busy = true;
+            Kept = Snapshot = null;
             stopRequested = false;
             Status = status;
             Raise();
@@ -583,7 +584,7 @@ namespace Switchsmith
                 }
                 if (State == SessionState.Connected && AtPrompt && (DateTime.Now - lastData).TotalMilliseconds > 250)
                 {
-                    if (!CursorLine.EndsWith(">") || !Host.AutoEnable || EnableSecret.Length == 0 || enableSent > 0 || (DateTime.Now - lastData).TotalMilliseconds > 2500)
+                    if (!Cisco.NeedsEnable(CursorLine) || !Host.AutoEnable || EnableSecret.Length == 0 || enableSent > 0 || (DateTime.Now - lastData).TotalMilliseconds > 2500)
                         return;
                 }
                 if (!nudged && State == SessionState.Connected && (DateTime.Now - lastData).TotalMilliseconds > 1500 && !AtPrompt && !Asks(CursorLine))
@@ -596,19 +597,37 @@ namespace Switchsmith
             }
         }
 
+        private static readonly Regex YesRx = new Regex(@"[\[(]y/n[\])]\s*:?\??$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        public Brand Brand = Brand.Cisco;
+        public string Kept, Snapshot, Version = "";
+
         public void Prepare()
         {
-            if (CursorLine.Contains("(")) Run("end", 8000);
+            Brand b = prepared ? Brand : Brand.FromPrompt(CursorLine) ?? Brand.Cisco;
+            if (b.InConfig(CursorLine)) b.Leave(this);
             if (prepared) return;
-            Run("terminal length 0", 8000);
-            Run("terminal width 512", 8000);
+            if (b == Brand.Cisco)
+            {
+                Run("terminal length 0", 8000);
+                Run("terminal width 512", 8000);
+                Version = Run("show version", 20000);
+                b = Brand.FromVersion(Version);
+            }
+            b = b.Refine(this);
+            b.Prepare(this);
+            Brand = b;
+            Host.Brand = b.Id;
+            string model = Catalog.ModelIn(Version, b);
+            if (model.Length > 0) Host.Model = model;
+            Host saved = Store.FindHost(Host.Id);
+            if (saved != null) { saved.Brand = b.Id; saved.Model = Host.Model; }
             prepared = true;
         }
 
         public void EnsureEnable()
         {
             string l = CursorLine;
-            if (l.EndsWith("#")) return;
+            if (!Cisco.NeedsEnable(l) || prepared && Brand is TagBrand && Brand != Brand.Procurve) return;
             string secret = EnableSecret;
             enabling = true;
             try { Enable(secret); }
@@ -651,6 +670,7 @@ namespace Switchsmith
         public string Run(string command, int timeoutMs, bool confirm)
         {
             Check();
+            if (!command.StartsWith("show ")) Kept = null;
             long start = Term.CursorAbs;
             int delay = Store.Settings.LineDelay;
             if (delay > 0) Thread.Sleep(delay);
@@ -663,14 +683,14 @@ namespace Switchsmith
                 Check();
                 string cur = CursorLine;
                 double idle = (DateTime.Now - lastData).TotalMilliseconds;
-                if (cur.EndsWith("--More--") || cur.Trim() == "--More--")
+                if (cur.EndsWith("--More--") || cur.StartsWith("More: <space>") || cur.StartsWith("-- MORE --") || cur.EndsWith("---- More ----") || cur.StartsWith("---(more") || cur.StartsWith("More?") || cur.StartsWith("Press <SPACE> to continue"))
                 {
                     RawSend(" ");
                     continue;
                 }
-                if (confirm && idle > 250 && (cur.EndsWith("[confirm]") || cur.EndsWith("]?") || cur.EndsWith("[yes/no]:")))
+                if (confirm && idle > 250 && (cur.EndsWith("[confirm]") || cur.EndsWith("]?") || cur.EndsWith("[yes/no]:") || YesRx.IsMatch(cur)))
                 {
-                    RawSend(cur.EndsWith("[yes/no]:") ? "yes\r" : "\r");
+                    RawSend(cur.EndsWith("[yes/no]:") ? "yes\r" : YesRx.IsMatch(cur) ? "y\r" : "\r");
                     end = DateTime.Now.AddMilliseconds(timeoutMs);
                     continue;
                 }

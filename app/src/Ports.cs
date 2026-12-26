@@ -16,7 +16,7 @@ namespace Switchsmith
         public string Short { get { return Type + Prefix + Number.ToString(CultureInfo.InvariantCulture); } }
         public string Long { get { return Ports.LongType(Type) + Prefix + Number.ToString(CultureInfo.InvariantCulture); } }
         public string GroupKey { get { return Type + Prefix; } }
-        public int Member { get { return Parts.Length > 1 ? Parts[0] : 1; } }
+        public int Member { get { return Parts.Length > 1 && Parts[0] < 1000 ? Parts[0] : 1; } }
 
         public int CompareTo(PortName o)
         {
@@ -41,16 +41,35 @@ namespace Switchsmith
             new[] { "Te", "TenGigabitEthernet" },
             new[] { "Twe", "TwentyFiveGigE" },
             new[] { "Fo", "FortyGigabitEthernet" },
+            new[] { "Fif", "FiftyGigE" },
             new[] { "Hu", "HundredGigE" },
+            new[] { "Fou", "FourHundredGigE" },
             new[] { "Ap", "AppGigabitEthernet" },
             new[] { "Et", "Ethernet" },
+            new[] { "MuGE", "MultiGE" },
+            new[] { "XG", "XGigabitEthernet" },
+            new[] { "10GE", "10GE" },
+            new[] { "25GE", "25GE" },
+            new[] { "40GE", "40GE" },
+            new[] { "100GE", "100GE" },
+            new[] { "ge-", "ge-" },
+            new[] { "mge-", "mge-" },
+            new[] { "xe-", "xe-" },
+            new[] { "et-", "et-" },
             new[] { "Po", "Port-channel" },
+            new[] { "XGE", "Ten-GigabitEthernet" },
+            new[] { "WGE", "Twenty-FiveGigE" },
+            new[] { "FGE", "FortyGigE" },
         };
 
         private static readonly string[] Virtual = { "vl", "vlan", "lo", "loopback", "tu", "tunnel", "nu", "null", "bd", "bdi", "mgmt" };
 
-        private static readonly Regex NameRx = new Regex(@"^\s*([A-Za-z][A-Za-z\-]*)\s*(\d+(?:/\d+)*)\s*$", RegexOptions.Compiled);
-        private static readonly Regex RangeRx = new Regex(@"^\s*([A-Za-z][A-Za-z\-]*)\s*((?:\d+/)*)(\d+)\s*-\s*(?:([A-Za-z][A-Za-z\-]*)\s*((?:\d+/)*))?(\d+)\s*$", RegexOptions.Compiled);
+        private static readonly Regex NameRx = new Regex(@"^\s*(\d+GE|[A-Za-z][A-Za-z\-]*|(?=\d+/[1-9]\d*/\d+\s*$))\s*(\d+(?:/\d+)*)\s*$", RegexOptions.Compiled);
+        private static readonly Regex RangeRx = new Regex(@"^\s*(\d+GE|[A-Za-z][A-Za-z\-]*|(?=\d+/[1-9]\d*/\d))\s*((?:\d+/)*)(\d+)\s*-\s*(?:(\d+GE|[A-Za-z][A-Za-z\-]*|)\s*((?:\d+/)*))?(\d+)\s*$", RegexOptions.Compiled);
+
+        private const string BareStart = @"(?:\d+/)?[A-L]|\d+/[1-9]\d*/|\d+[/:]|";
+        private static readonly Regex BareRx = new Regex(@"^\s*(" + BareStart + @")(\d+)\s*$", RegexOptions.Compiled);
+        private static readonly Regex BareRangeRx = new Regex(@"^\s*(" + BareStart + @")(\d+)\s*-\s*(" + BareStart + @")(\d+)\s*$", RegexOptions.Compiled);
 
         public static string LongType(string shortType)
         {
@@ -66,6 +85,7 @@ namespace Switchsmith
 
         public static string ResolveType(string word)
         {
+            if (word == "") return "";
             if (string.IsNullOrEmpty(word)) return null;
             string w = word.Trim();
             foreach (string[] t in Types) if (string.Equals(t[0], w, StringComparison.OrdinalIgnoreCase)) return t[0];
@@ -73,7 +93,7 @@ namespace Switchsmith
             string found = null;
             foreach (string[] t in Types)
             {
-                if (t[1].StartsWith(w, StringComparison.OrdinalIgnoreCase))
+                if (!t[1].EndsWith("-") && !t[0].EndsWith("GE") && !char.IsDigit(t[1][0]) && t[1].StartsWith(w, StringComparison.OrdinalIgnoreCase))
                 {
                     if (found != null && found != t[0]) return null;
                     found = t[0];
@@ -93,11 +113,33 @@ namespace Switchsmith
         public static PortName Parse(string text)
         {
             if (string.IsNullOrEmpty(text)) return null;
-            Match m = NameRx.Match(text);
+            Match m = BareRx.Match(text);
+            if (m.Success) return Bare(m.Groups[1].Value, m.Groups[2].Value);
+            m = NameRx.Match(text);
             if (!m.Success) return null;
             string type = ResolveType(m.Groups[1].Value);
             if (type == null) return null;
             return Make(type, m.Groups[2].Value);
+        }
+
+        private static PortName Bare(string prefix, string number)
+        {
+            PortName p = new PortName();
+            int n;
+            if (!int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out n)) return null;
+            List<int> parts = new List<int>();
+            foreach (Match m in Regex.Matches(prefix, @"\d+|[A-L]"))
+            {
+                int v;
+                if (char.IsLetter(m.Value[0])) v = 1000 + m.Value[0];
+                else if (!int.TryParse(m.Value, out v)) return null;
+                parts.Add(v);
+            }
+            parts.Add(n);
+            p.Prefix = prefix;
+            p.Number = n;
+            p.Parts = parts.ToArray();
+            return p;
         }
 
         private static PortName Make(string type, string numbers)
@@ -135,9 +177,28 @@ namespace Switchsmith
             {
                 string part = rawPart.Trim();
                 if (part.Length == 0) continue;
-                if (char.IsDigit(part[0]) && lastType != null && part.IndexOf('/') < 0) part = lastType + part;
-                else if (char.IsDigit(part[0]) && lastType != null) part = Regex.Match(lastType, @"^[A-Za-z\-]+").Value + part;
-                Match r = RangeRx.Match(part);
+                bool bare = char.IsDigit(part[0]) && !Regex.IsMatch(part, @"^\d+GE", RegexOptions.IgnoreCase);
+                if (bare && lastType != null && part.IndexOfAny(new[] { '/', ':' }) < 0 && !Regex.IsMatch(part, "[A-L]")) part = lastType + part;
+                else if (bare && lastType != null) part = Regex.Match(lastType, @"^(\d+GE|[A-Za-z\-]*)").Value + part;
+                Match r = BareRangeRx.Match(part);
+                if (r.Success)
+                {
+                    string start = r.Groups[1].Value;
+                    int first, last;
+                    if (!int.TryParse(r.Groups[2].Value, out first) || !int.TryParse(r.Groups[4].Value, out last) || last < first || last - first > 512 || r.Groups[3].Value.Length > 0 && r.Groups[3].Value != start)
+                    {
+                        if (errors != null) errors.Add(part);
+                        continue;
+                    }
+                    lastType = start;
+                    for (int i = first; i <= last; i++)
+                    {
+                        string name = start + i.ToString(CultureInfo.InvariantCulture);
+                        if (seen.Add(name)) result.Add(name);
+                    }
+                    continue;
+                }
+                r = RangeRx.Match(part);
                 if (r.Success)
                 {
                     string type = ResolveType(r.Groups[1].Value);
@@ -235,13 +296,27 @@ namespace Switchsmith
             switch (type)
             {
                 case "Fa": return "100M";
+                case "ge-":
                 case "Gi": return "1G";
+                case "mge-":
+                case "MuGE":
                 case "Tw": return "2.5G";
                 case "Fi": return "5G";
+                case "xe-":
+                case "XG":
+                case "XGE":
+                case "10GE":
                 case "Te": return "10G";
+                case "25GE":
+                case "WGE":
                 case "Twe": return "25G";
+                case "40GE":
+                case "FGE":
                 case "Fo": return "40G";
+                case "Fif": return "50G";
+                case "100GE":
                 case "Hu": return "100G";
+                case "Fou": return "400G";
                 default: return "";
             }
         }

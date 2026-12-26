@@ -144,7 +144,7 @@ namespace Switchsmith
             if (loaded) return;
             loaded = true;
             string[] files = { "Poppins-SemiBold.ttf", "Poppins-Medium.ttf", "Inter-Regular.ttf", "Inter-SemiBold.ttf",
-                               "JetBrainsMono-Regular.ttf", "JetBrainsMono-Bold.ttf", "Symbols.ttf", "Symbols-Fill.ttf" };
+                               "JetBrainsMono-Regular.ttf", "JetBrainsMono-Bold.ttf", "Icons.ttf", "Icons-Fill.ttf" };
             foreach (string f in files)
             {
                 string path = Path.Combine(dir, f);
@@ -162,8 +162,8 @@ namespace Switchsmith
             strong = Pick("SD Inter SemiBold", "Segoe UI Semibold");
             mono = Pick("SD JetBrains Mono", "Consolas");
             monoBold = Pick("SD JetBrains Mono Bold", "Consolas");
-            symbols = Pick("SD Symbols", null);
-            symbolsFill = Pick("SD Symbols Fill", symbols);
+            symbols = Pick("SD Icons", null);
+            symbolsFill = Pick("SD Icons Fill", symbols);
         }
 
         public static bool HasSymbols { get { return symbols != null; } }

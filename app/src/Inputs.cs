@@ -158,6 +158,7 @@ namespace Switchsmith
     {
         public string Text;
         public string Sub;
+        public string Short;
         public string Icon;
         public Color Dot = Color.Empty;
         public object Value;
@@ -270,8 +271,9 @@ namespace Switchsmith
             else
             {
                 Font f = Fonts.Body(14f * Sc);
-                int tw = Ui.Measure(d.Text, f).Width;
-                Ui.Text(g, d.Text, f, new Rectangle(x, 0, Width - x - D(36), Height), tc, Ui.Left);
+                string shown = d.Short ?? d.Text;
+                int tw = Ui.Measure(shown, f).Width;
+                Ui.Text(g, shown, f, new Rectangle(x, 0, Width - x - D(36), Height), tc, Ui.Left);
                 if (d.Sub != null && x + tw + D(10) < Width - D(60))
                     Ui.Text(g, d.Sub, Fonts.Body(12.5f * Sc), new Rectangle(x + tw + D(10), 0, Width - x - tw - D(46), Height), p.Faint, Ui.Left);
             }

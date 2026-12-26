@@ -118,7 +118,7 @@ namespace Switchsmith
                 if (!byKey.TryGetValue(key, out sec))
                 {
                     sec = new Section();
-                    sec.Label = s.P == null ? L.T("otherPorts") : s.P.Type + s.P.Prefix.TrimEnd('/');
+                    sec.Label = s.P == null ? L.T("otherPorts") : s.P.Type + s.P.Prefix.TrimEnd('/', ':');
                     byKey[key] = sec;
                     groups.Add(sec);
                 }
@@ -141,6 +141,13 @@ namespace Switchsmith
                     List<Slot> chunk = grp.Slots.GetRange(start, Math.Min(perChunk, grp.Slots.Count - start));
                     int ccols = (chunk.Count + 1) / 2;
                     int w = ccols * (PortW + Gap) - Gap;
+                    if (start == 0)
+                    {
+                        string speed = chunk[0].P == null ? "" : Ports.Speed(chunk[0].P.Type);
+                        int labelW = Ui.Measure(grp.Label, Fonts.Strong(12f * Sc)).Width;
+                        if (speed.Length > 0) labelW += D(6) + Ui.Measure(speed, Fonts.Body(11.5f * Sc)).Width;
+                        w = Math.Max(w, Math.Min(width, labelW));
+                    }
                     int h = labelH + PortH * 2 + Gap;
                     if (x > 0 && x + w > width)
                     {
@@ -386,7 +393,7 @@ namespace Switchsmith
             }
             Ui.FillRound(g, r, 6 * Sc, fill);
             Ui.StrokeRound(g, r, 6 * Sc, border, (result != null || sel) ? 1.5f * Sc : Math.Max(1f, Sc));
-            bool sfp = s.P != null && (s.P.Type == "Te" || s.P.Type == "Twe" || s.P.Type == "Fo" || s.P.Type == "Hu");
+            bool sfp = s.P != null && (s.P.Type == "Te" || s.P.Type == "Twe" || s.P.Type == "Fo" || s.P.Type == "Fif" || s.P.Type == "Hu" || s.P.Type == "Fou" || s.P.Type == "XG" || s.P.Type == "xe-" || s.P.Type == "et-" || s.P.Type.EndsWith("0GE") || s.P.Type == "25GE");
             if (!sfp && s.P != null && s.P.Type != "Po")
             {
                 float nw = r.Width * 0.36f, nh = D(4);

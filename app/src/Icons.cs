@@ -46,6 +46,7 @@ namespace Switchsmith
             { "difference", 0xEB7D }, { "compare_arrows", 0xE915 }, { "wrap_text", 0xE25B }, { "text_fields", 0xE262 },
             { "pin", 0xF045 }, { "numbers", 0xEAC7 }, { "priority_high", 0xE645 }, { "restart_alt", 0xF053 },
             { "unfold_more", 0xE5D7 }, { "open_in_full", 0xF1CE },
+            { "map", 0xE55B }, { "image", 0xE3F4 }, { "fit_screen", 0xEA10 }, { "remove", 0xE15B },
         };
 
         public static string Glyph(string name)
